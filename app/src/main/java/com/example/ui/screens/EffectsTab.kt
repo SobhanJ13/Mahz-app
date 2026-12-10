@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -42,6 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,17 +53,18 @@ import androidx.compose.ui.unit.dp
 import com.example.model.EffectStep
 import com.example.model.LightEffect
 import com.example.model.PresetEffects
+import com.example.ui.LampVisualState
 import com.example.ui.theme.LedAmber
 import com.example.ui.theme.LedCyan
 import com.example.ui.theme.StatusOffline
+import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.roundToInt
 
 @Composable
 fun EffectsTab(
     ch0Name: String,
     ch1Name: String,
-    lamp0On: Boolean,
-    lamp1On: Boolean,
+    lampStateFlow: StateFlow<LampVisualState>,
     activeEffectName: String?,
     speedMultiplier: Float,
     customEffects: List<LightEffect>,
@@ -80,8 +81,9 @@ fun EffectsTab(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Quick Manual Control Pad
+        // Quick Manual Control Pad (collects lampState locally so effect list doesn't recompose on every LED tick)
         item {
+            val lamps by lampStateFlow.collectAsStateWithLifecycle()
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surface,
@@ -110,7 +112,7 @@ fun EffectsTab(
                     ) {
                         QuickToggleButton(
                             label = ch0Name,
-                            active = lamp0On,
+                            active = lamps.lamp0On,
                             accent = LedCyan,
                             modifier = Modifier
                                 .weight(1f)
@@ -119,7 +121,7 @@ fun EffectsTab(
                         )
                         QuickToggleButton(
                             label = ch1Name,
-                            active = lamp1On,
+                            active = lamps.lamp1On,
                             accent = LedAmber,
                             modifier = Modifier
                                 .weight(1f)
@@ -128,7 +130,7 @@ fun EffectsTab(
                         )
                         QuickToggleButton(
                             label = "هر دو",
-                            active = lamp0On && lamp1On,
+                            active = lamps.lamp0On && lamps.lamp1On,
                             accent = MaterialTheme.colorScheme.primary,
                             modifier = Modifier
                                 .weight(0.85f)
@@ -305,14 +307,8 @@ private fun EffectCard(
     onEdit: () -> Unit,
     onDelete: (() -> Unit)?
 ) {
-    val borderColor by animateColorAsState(
-        targetValue = if (isActive) LedAmber else MaterialTheme.colorScheme.outline,
-        label = "fxBorder"
-    )
-    val bgColor by animateColorAsState(
-        targetValue = if (isActive) LedAmber.copy(alpha = 0.09f) else MaterialTheme.colorScheme.surface,
-        label = "fxBg"
-    )
+    val borderColor = if (isActive) LedAmber else MaterialTheme.colorScheme.outline
+    val bgColor = if (isActive) LedAmber.copy(alpha = 0.11f) else MaterialTheme.colorScheme.surface
 
     Surface(
         modifier = Modifier

@@ -1,8 +1,5 @@
 package com.example.ui.components
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -60,16 +57,8 @@ fun VehicleStage(
     onToggleChannel: ((Int) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val ch0Glow by animateFloatAsState(
-        targetValue = if (lamp0On) 1f else 0f,
-        animationSpec = tween(durationMillis = if (lamp0On) 16 else 28),
-        label = "ch0Glow"
-    )
-    val ch1Glow by animateFloatAsState(
-        targetValue = if (lamp1On) 1f else 0f,
-        animationSpec = tween(durationMillis = if (lamp1On) 16 else 28),
-        label = "ch1Glow"
-    )
+    val ch0Glow = if (lamp0On) 1f else 0f
+    val ch1Glow = if (lamp1On) 1f else 0f
 
     val vehicleStageTag = if (vehicleType == VehicleType.CAR) "عقب پژو ۴۰۵" else "نمای عقب موتور"
 
@@ -185,16 +174,8 @@ private fun ChannelStagePill(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null
 ) {
-    val bg by animateColorAsState(
-        targetValue = if (isOn) accent.copy(alpha = 0.16f) else Color(0xFF121824),
-        animationSpec = tween(durationMillis = 25),
-        label = "pillBg"
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (isOn) accent else Color(0xFF253043),
-        animationSpec = tween(durationMillis = 25),
-        label = "pillBorder"
-    )
+    val bg = if (isOn) accent.copy(alpha = 0.16f) else Color(0xFF121824)
+    val borderColor = if (isOn) accent else Color(0xFF253043)
 
     Row(
         modifier = modifier

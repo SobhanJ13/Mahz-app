@@ -9,15 +9,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import okhttp3.ConnectionPool
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URLEncoder
-import java.util.concurrent.TimeUnit
 import javax.net.SocketFactory
 
 data class EspPingResult(
@@ -32,52 +28,41 @@ class EspKitClient(context: Context) {
     private val connectivityManager =
         appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
 
-    // ESP-07 / ESP8266WebServer is single-threaded; serialize all requests to prevent socket collisions.
+    // ESP-07 / ESP8266WebServer is single-threaded; serialize active commands cleanly.
     private val requestMutex = Mutex()
 
     @Volatile
     var lastRequestAtMs: Long = 0L
         private set
 
-    private val defaultClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(1500, TimeUnit.MILLISECONDS)
-        .readTimeout(1500, TimeUnit.MILLISECONDS)
-        .writeTimeout(1500, TimeUnit.MILLISECONDS)
-        .connectionPool(ConnectionPool(0, 1, TimeUnit.MILLISECONDS))
-        .retryOnConnectionFailure(true)
-        .build()
-
     @Volatile
     private var cachedWifiNetwork: Network? = null
-
-    @Volatile
-    private var wifiBoundClient: OkHttpClient? = null
 
     fun isWifiConnected(): Boolean = findWifiNetwork() != null
 
     private fun findWifiNetwork(): Network? {
+        val cached = cachedWifiNetwork
         val cm = connectivityManager ?: return null
+        if (cached != null) {
+            val caps = cm.getNetworkCapabilities(cached)
+            if (caps != null &&
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            ) {
+                return cached
+            }
+            cachedWifiNetwork = null
+        }
+
         @Suppress("DEPRECATION")
-        return cm.allNetworks.firstOrNull { network ->
+        val found = cm.allNetworks.firstOrNull { network ->
             val caps = cm.getNetworkCapabilities(network)
             caps != null &&
                 caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
                 caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
         }
-    }
-
-    private fun wifiClientOrNull(): OkHttpClient? {
-        val wifiNet = findWifiNetwork() ?: return null
-        if (wifiNet == cachedWifiNetwork && wifiBoundClient != null) {
-            return wifiBoundClient
-        }
-        val factory: SocketFactory = wifiNet.socketFactory
-        val built = defaultClient.newBuilder()
-            .socketFactory(factory)
-            .build()
-        cachedWifiNetwork = wifiNet
-        wifiBoundClient = built
-        return built
+        cachedWifiNetwork = found
+        return found
     }
 
     private fun parseHostPort(ip: String): Pair<String, Int> {
@@ -88,77 +73,48 @@ class EspKitClient(context: Context) {
     }
 
     /**
-     * Ultra-low-latency TCP HTTP GET for real-time /set and /stop commands.
-     * Uses TCP_NODELAY (disabling Nagle buffering) and returns as soon as the
-     * HTTP status line arrives without waiting for slow ESP8266 TCP FIN teardown.
+     * Ultra-low-latency raw TCP HTTP GET for ESP-07 (/fx, /set, /stop, /ping).
+     * Disables Nagle buffering (TCP_NODELAY), avoids OkHttp retry/pool teardown stalls,
+     * and never wastes seconds falling back to cellular when Wi-Fi binding is active.
      */
-    private fun executeFastGet(ip: String, path: String, bindWifi: Boolean): Boolean {
+    private fun executeFastGet(
+        ip: String,
+        path: String,
+        bindWifi: Boolean,
+        connectTimeoutMs: Int,
+        readTimeoutMs: Int
+    ): Int? {
         val (host, port) = parseHostPort(ip)
         val cleanPath = if (path.startsWith("/")) path else "/$path"
         val payload = "GET $cleanPath HTTP/1.1\r\nHost: $host\r\nConnection: close\r\n\r\n"
             .toByteArray(Charsets.US_ASCII)
 
-        fun trySocket(socketFactory: SocketFactory?): Boolean {
+        fun trySocket(socketFactory: SocketFactory?): Int? {
             val socket = socketFactory?.createSocket() ?: Socket()
             return socket.use { s ->
                 s.tcpNoDelay = true
-                s.soTimeout = 450
-                s.connect(InetSocketAddress(host, port), 650)
+                s.soTimeout = readTimeoutMs
+                s.connect(InetSocketAddress(host, port), connectTimeoutMs)
                 val out = s.getOutputStream()
                 out.write(payload)
                 out.flush()
                 val reader = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.US_ASCII))
-                val statusLine = reader.readLine() ?: return false
-                // Accept 2xx/3xx status codes
-                statusLine.contains(" 2") || statusLine.contains(" 3")
+                val statusLine = reader.readLine() ?: return null
+                // Parse "HTTP/1.1 200 OK" -> 200
+                statusLine.split(' ').getOrNull(1)?.toIntOrNull()
             }
         }
 
         if (bindWifi) {
-            val wifiNet = findWifiNetwork()
-            if (wifiNet != null) {
-                val wifiAttempt = runCatching { trySocket(wifiNet.socketFactory) }
-                if (wifiAttempt.isSuccess) {
-                    return wifiAttempt.getOrDefault(false)
-                }
+            val wifiNet = findWifiNetwork() ?: return null
+            val attempt = runCatching { trySocket(wifiNet.socketFactory) }
+            if (attempt.isFailure) {
                 cachedWifiNetwork = null
-                wifiBoundClient = null
             }
+            return attempt.getOrNull()
         }
 
-        return runCatching { trySocket(null) }.getOrDefault(false)
-    }
-
-    private fun executeOkHttpGet(url: String, bindWifi: Boolean): Int? {
-        val request = Request.Builder()
-            .url(url)
-            .header("Connection", "close")
-            .get()
-            .build()
-
-        if (bindWifi) {
-            val wifiClient = wifiClientOrNull()
-            if (wifiClient != null) {
-                val wifiResult = runCatching {
-                    wifiClient.newCall(request).execute().use { resp ->
-                        resp.body?.close()
-                        resp.code
-                    }
-                }
-                if (wifiResult.isSuccess) {
-                    return wifiResult.getOrNull()
-                }
-                cachedWifiNetwork = null
-                wifiBoundClient = null
-            }
-        }
-
-        return runCatching {
-            defaultClient.newCall(request).execute().use { resp ->
-                resp.body?.close()
-                resp.code
-            }
-        }.getOrNull()
+        return runCatching { trySocket(null) }.getOrNull()
     }
 
     private fun buildUrl(ip: String, path: String): String {
@@ -167,39 +123,68 @@ class EspKitClient(context: Context) {
         return "http://$cleanIp$cleanPath"
     }
 
-    suspend fun ping(ip: String, bindWifi: Boolean): EspPingResult = withContext(Dispatchers.IO) {
-        requestMutex.withLock {
+    /**
+     * Non-blocking background health probe: if a real light command is currently
+     * using the ESP-07 socket, skip immediately instead of queuing behind it.
+     */
+    suspend fun ping(ip: String, bindWifi: Boolean, force: Boolean = false): EspPingResult? =
+        withContext(Dispatchers.IO) {
             val wifiConnected = isWifiConnected()
             val url = buildUrl(ip, "/ping")
-            val start = System.currentTimeMillis()
-            val code = executeOkHttpGet(url, bindWifi)
-            val ok = code != null && code in 200..499
-            val latency = if (ok) (System.currentTimeMillis() - start).coerceAtLeast(1) else null
-            EspPingResult(
-                online = ok,
-                wifiConnected = wifiConnected,
-                latencyMs = latency,
-                endpoint = url
-            )
-        }
-    }
+            if (bindWifi && !wifiConnected) {
+                return@withContext EspPingResult(
+                    online = false,
+                    wifiConnected = false,
+                    latencyMs = null,
+                    endpoint = url
+                )
+            }
 
-    suspend fun sendFastPath(ip: String, path: String, bindWifi: Boolean, demoMode: Boolean): Boolean {
-        if (demoMode) return true
-        return withContext(Dispatchers.IO) {
-            requestMutex.withLock {
-                lastRequestAtMs = SystemClock.elapsedRealtime()
-                executeFastGet(ip, path, bindWifi)
+            if (!force) {
+                if (!requestMutex.tryLock()) return@withContext null
+                try {
+                    val start = SystemClock.elapsedRealtime()
+                    val code = executeFastGet(ip, "/ping", bindWifi, connectTimeoutMs = 450, readTimeoutMs = 450)
+                    val ok = code != null && code in 200..499
+                    val latency = if (ok) (SystemClock.elapsedRealtime() - start).coerceAtLeast(1) else null
+                    EspPingResult(
+                        online = ok,
+                        wifiConnected = wifiConnected,
+                        latencyMs = latency,
+                        endpoint = url
+                    )
+                } finally {
+                    requestMutex.unlock()
+                }
+            } else {
+                requestMutex.withLock {
+                    val start = SystemClock.elapsedRealtime()
+                    val code = executeFastGet(ip, "/ping", bindWifi, connectTimeoutMs = 600, readTimeoutMs = 600)
+                    val ok = code != null && code in 200..499
+                    val latency = if (ok) (SystemClock.elapsedRealtime() - start).coerceAtLeast(1) else null
+                    EspPingResult(
+                        online = ok,
+                        wifiConnected = wifiConnected,
+                        latencyMs = latency,
+                        endpoint = url
+                    )
+                }
             }
         }
-    }
 
-    suspend fun sendPath(ip: String, path: String, bindWifi: Boolean, demoMode: Boolean): Boolean {
+    suspend fun sendFastPath(
+        ip: String,
+        path: String,
+        bindWifi: Boolean,
+        demoMode: Boolean,
+        connectTimeoutMs: Int = 350,
+        readTimeoutMs: Int = 350
+    ): Boolean {
         if (demoMode) return true
         return withContext(Dispatchers.IO) {
             requestMutex.withLock {
                 lastRequestAtMs = SystemClock.elapsedRealtime()
-                val code = executeOkHttpGet(buildUrl(ip, path), bindWifi)
+                val code = executeFastGet(ip, path, bindWifi, connectTimeoutMs, readTimeoutMs)
                 code != null && code in 200..299
             }
         }
@@ -213,7 +198,7 @@ class EspKitClient(context: Context) {
         demoMode: Boolean
     ): Boolean {
         val v = if (on) 1 else 0
-        return sendFastPath(ip, "/set?c=$channel&v=$v", bindWifi, demoMode)
+        return sendFastPath(ip, "/set?c=$channel&v=$v", bindWifi, demoMode, connectTimeoutMs = 300, readTimeoutMs = 300)
     }
 
     suspend fun sendEffectCsv(
@@ -222,13 +207,19 @@ class EspKitClient(context: Context) {
         bindWifi: Boolean,
         demoMode: Boolean
     ): Boolean {
-        val encoded = withContext(Dispatchers.IO) {
-            URLEncoder.encode(csv, "UTF-8").replace("+", "%20")
-        }
-        return sendPath(ip, "/fx?d=$encoded", bindWifi, demoMode)
+        if (demoMode) return true
+        val encoded = URLEncoder.encode(csv, "UTF-8").replace("+", "%20")
+        return sendFastPath(
+            ip = ip,
+            path = "/fx?d=$encoded",
+            bindWifi = bindWifi,
+            demoMode = false,
+            connectTimeoutMs = 550,
+            readTimeoutMs = 650
+        )
     }
 
     suspend fun stop(ip: String, bindWifi: Boolean, demoMode: Boolean): Boolean {
-        return sendFastPath(ip, "/stop", bindWifi, demoMode)
+        return sendFastPath(ip, "/stop", bindWifi, demoMode, connectTimeoutMs = 350, readTimeoutMs = 350)
     }
 }

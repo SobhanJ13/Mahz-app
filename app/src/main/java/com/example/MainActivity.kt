@@ -80,11 +80,6 @@ class MainActivity : ComponentActivity() {
         setContent {
             val viewModel: MainViewModel = viewModel()
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-            val playbackState by viewModel.musicEngine.state.collectAsStateWithLifecycle()
-
-            LaunchedEffect(playbackState) {
-                viewModel.syncPlaybackTick(playbackState)
-            }
 
             MahzTheme(themeMode = uiState.settings.themeMode) {
                 MahzRootApp(
@@ -200,18 +195,21 @@ private fun MahzRootApp(
                             onSelectVehicle = viewModel::selectVehicle
                         )
 
-                        AppDestination.CHANNEL_NAME -> ChannelNamingScreen(
-                            vehicleType = uiState.pendingVehicle,
-                            lamp0On = uiState.lamp0On,
-                            lamp1On = uiState.lamp1On,
-                            ch0Name = uiState.pendingCh0Name,
-                            ch1Name = uiState.pendingCh1Name,
-                            commandStatus = uiState.lastCommandLog,
-                            onTestChannel = viewModel::testChannelExclusive,
-                            onNameChange = viewModel::updatePendingChannelName,
-                            onSave = viewModel::saveOnboardingAndEnterMain,
-                            onBack = viewModel::backToVehiclePick
-                        )
+                        AppDestination.CHANNEL_NAME -> {
+                            val lamps by viewModel.lampState.collectAsStateWithLifecycle()
+                            ChannelNamingScreen(
+                                vehicleType = uiState.pendingVehicle,
+                                lamp0On = lamps.lamp0On,
+                                lamp1On = lamps.lamp1On,
+                                ch0Name = uiState.pendingCh0Name,
+                                ch1Name = uiState.pendingCh1Name,
+                                commandStatus = uiState.lastCommandLog,
+                                onTestChannel = viewModel::testChannelExclusive,
+                                onNameChange = viewModel::updatePendingChannelName,
+                                onSave = viewModel::saveOnboardingAndEnterMain,
+                                onBack = viewModel::backToVehiclePick
+                            )
+                        }
 
                         AppDestination.MAIN -> MainDashboardContent(
                             uiState = uiState,
@@ -227,38 +225,46 @@ private fun MahzRootApp(
 }
 
 @Composable
+private fun LiveVehicleStageBanner(
+    uiState: MainUiState,
+    viewModel: MainViewModel
+) {
+    val lamps by viewModel.lampState.collectAsStateWithLifecycle()
+    val playbackState by viewModel.musicEngine.state.collectAsStateWithLifecycle()
+    val stageLabel = when {
+        playbackState.isPlaying -> "همگام با موزیک"
+        uiState.builder.isPreviewing -> "پیش‌نمایش سازنده"
+        uiState.activeEffectName != null -> uiState.activeEffectName
+        else -> null
+    }
+    Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+        VehicleStage(
+            vehicleType = uiState.settings.vehicleType,
+            lamp0On = lamps.lamp0On,
+            lamp1On = lamps.lamp1On,
+            ch0Name = uiState.settings.channel0Name,
+            ch1Name = uiState.settings.channel1Name,
+            activeEffectLabel = stageLabel,
+            onToggleChannel = viewModel::toggleManualChannel
+        )
+    }
+}
+
+@Composable
 private fun MainDashboardContent(
     uiState: MainUiState,
     viewModel: MainViewModel
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
-        // Persistent Live Vehicle LED Stage
-        val stageLabel = when {
-            uiState.playbackState.isPlaying -> "همگام با موزیک"
-            uiState.builder.isPreviewing -> "پیش‌نمایش سازنده"
-            uiState.activeEffectName != null -> uiState.activeEffectName
-            else -> null
-        }
-
-        Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-            VehicleStage(
-                vehicleType = uiState.settings.vehicleType,
-                lamp0On = uiState.lamp0On,
-                lamp1On = uiState.lamp1On,
-                ch0Name = uiState.settings.channel0Name,
-                ch1Name = uiState.settings.channel1Name,
-                activeEffectLabel = stageLabel,
-                onToggleChannel = viewModel::toggleManualChannel
-            )
-        }
+        // Persistent Live Vehicle LED Stage (isolated from tab LazyColumn recompositions)
+        LiveVehicleStageBanner(uiState = uiState, viewModel = viewModel)
 
         Box(modifier = Modifier.weight(1f)) {
             when (uiState.activeTab) {
                 MainTab.EFFECTS -> EffectsTab(
                     ch0Name = uiState.settings.channel0Name,
                     ch1Name = uiState.settings.channel1Name,
-                    lamp0On = uiState.lamp0On,
-                    lamp1On = uiState.lamp1On,
+                    lampStateFlow = viewModel.lampState,
                     activeEffectName = uiState.activeEffectName,
                     speedMultiplier = uiState.settings.speedMultiplier,
                     customEffects = uiState.customEffects,
@@ -285,15 +291,17 @@ private fun MainDashboardContent(
                     onSaveEffect = viewModel::saveBuilderEffect
                 )
 
-                MainTab.MUSIC -> MusicTab(
-                    playlists = uiState.playlists,
-                    activePlaylistId = uiState.activePlaylistId,
-                    playlist = uiState.playlist,
-                    activeTrackIndex = uiState.activeTrackIndex,
-                    searchQuery = uiState.searchQuery,
-                    playbackState = uiState.playbackState,
-                    musicSettings = uiState.settings.musicSettings,
-                    hasAudioPermission = viewModel.musicEngine.hasAudioPermission(),
+                MainTab.MUSIC -> {
+                    val playbackState by viewModel.musicEngine.state.collectAsStateWithLifecycle()
+                    MusicTab(
+                        playlists = uiState.playlists,
+                        activePlaylistId = uiState.activePlaylistId,
+                        playlist = uiState.playlist,
+                        activeTrackIndex = uiState.activeTrackIndex,
+                        searchQuery = uiState.searchQuery,
+                        playbackState = playbackState,
+                        musicSettings = uiState.settings.musicSettings,
+                        hasAudioPermission = viewModel.musicEngine.hasAudioPermission(),
                     onPermissionResult = viewModel::onAudioPermissionResult,
                     onCreatePlaylist = viewModel::createPlaylist,
                     onSelectPlaylist = viewModel::selectPlaylist,
@@ -312,9 +320,10 @@ private fun MainDashboardContent(
                     onPlayAll = viewModel::playAllFromStart,
                     onPlayShuffle = viewModel::playShuffleStart,
                     onSeek = viewModel::seekMusicTo,
-                    onSearchChange = viewModel::setSearchQuery,
-                    onUpdateSettings = viewModel::updateMusicSettings
-                )
+                        onSearchChange = viewModel::setSearchQuery,
+                        onUpdateSettings = viewModel::updateMusicSettings
+                    )
+                }
 
                 MainTab.SETTINGS -> SettingsTab(
                     settings = uiState.settings,

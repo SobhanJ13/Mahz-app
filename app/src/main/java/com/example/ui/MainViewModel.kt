@@ -28,6 +28,7 @@ import com.example.model.MusicSettings
 import com.example.model.PresetEffects
 import com.example.model.ThemeMode
 import com.example.model.VehicleType
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -40,6 +41,11 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.random.Random
+
+data class LampVisualState(
+    val lamp0On: Boolean = false,
+    val lamp1On: Boolean = false
+)
 
 data class BuilderState(
     val editingEffectId: Long = 0L,
@@ -61,8 +67,6 @@ data class MainUiState(
     val lastLatencyMs: Long? = null,
     val lastCommandLog: String = "در انتظار برقراری ارتباط…",
     val settings: StoredAppSettings = StoredAppSettings(),
-    val lamp0On: Boolean = false,
-    val lamp1On: Boolean = false,
     val activeEffectName: String? = null,
     val customEffects: List<LightEffect> = emptyList(),
     val builder: BuilderState = BuilderState(),
@@ -72,7 +76,6 @@ data class MainUiState(
     val demoTracks: List<AudioTrackItem> = emptyList(),
     val activeTrackIndex: Int = -1,
     val searchQuery: String = "",
-    val playbackState: MusicPlaybackState = MusicPlaybackState(),
     val pendingVehicle: VehicleType = VehicleType.CAR,
     val pendingCh0Name: String = "",
     val pendingCh1Name: String = "",
@@ -90,7 +93,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _uiState = MutableStateFlow(MainUiState())
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
+    private val _lampState = MutableStateFlow(LampVisualState())
+    val lampState: StateFlow<LampVisualState> = _lampState.asStateFlow()
+
     private var effectJob: Job? = null
+    private var effectCommandJob: Job? = null
     private var pollingJob: Job? = null
     private var musicSendJob: Job? = null
     private var speedSyncJob: Job? = null
@@ -211,13 +218,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun startAutoPolling() {
         pollingJob = viewModelScope.launch {
             while (isActive) {
-                val intervalMs = if (_uiState.value.destination == AppDestination.CONNECT) 2500L else 5000L
+                val intervalMs = if (_uiState.value.destination == AppDestination.CONNECT) 2000L else 5000L
                 delay(intervalMs)
                 val s = _uiState.value
                 val recentlySentCommand =
-                    SystemClock.elapsedRealtime() - espClient.lastRequestAtMs < 3000L
-                if (!s.demoMode && s.destination != AppDestination.SPLASH && !recentlySentCommand) {
-                    val result = espClient.ping(s.settings.deviceIp, s.settings.bindWifi)
+                    SystemClock.elapsedRealtime() - espClient.lastRequestAtMs < 4000L
+                val isBusyOutput = s.activeEffectName != null || musicEngine.state.value.isPlaying
+                if (!s.demoMode && s.destination != AppDestination.SPLASH && !recentlySentCommand && !isBusyOutput) {
+                    val result = espClient.ping(s.settings.deviceIp, s.settings.bindWifi, force = false)
+                        ?: continue
                     _uiState.update { curr ->
                         val updatedMode = if (curr.demoMode) ConnectionMode.DEMO
                         else if (result.online) ConnectionMode.ONLINE
@@ -246,7 +255,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 isWifiConnected = espClient.isWifiConnected()
             )
         }
-        val result = espClient.ping(ip, bindWifi)
+        val result = espClient.ping(ip, bindWifi, force = true) ?: return
         _uiState.update { curr ->
             curr.copy(
                 connectionMode = if (curr.demoMode) ConnectionMode.DEMO
@@ -340,18 +349,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun testChannelExclusive(channel: Int) {
-        val curr = _uiState.value
-        val wasCh0On = curr.lamp0On
-        val wasCh1On = curr.lamp1On
+        val currLamps = _lampState.value
+        val wasCh0On = currLamps.lamp0On
+        val wasCh1On = currLamps.lamp1On
         val targetOn = if (channel == 0) !wasCh0On else !wasCh1On
         val new0 = if (channel == 0) targetOn else false
         val new1 = if (channel == 1) targetOn else false
-        _uiState.update { it.copy(lamp0On = new0, lamp1On = new1) }
+        _lampState.value = LampVisualState(lamp0On = new0, lamp1On = new1)
 
         val s = _uiState.value
-        viewModelScope.launch {
+        effectCommandJob?.cancel()
+        effectCommandJob = viewModelScope.launch {
             if (targetOn) {
-                // Only turn off the other channel if it was actually ON, sequentially before turning on target
                 if (channel == 0 && wasCh1On) {
                     espClient.setChannel(s.settings.deviceIp, 1, false, s.settings.bindWifi, s.demoMode)
                 } else if (channel == 1 && wasCh0On) {
@@ -416,7 +425,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun runEffect(effect: LightEffect, isPreview: Boolean) {
         musicEngine.pause()
         effectJob?.cancel()
+        effectCommandJob?.cancel()
 
+        val steps = effect.steps.ifEmpty { listOf(EffectStep(true, true, 500)) }
+        val firstStep = steps[0]
+
+        // Apply step 0 immediately on tap frame (0ms delay), matching the HTML controller
+        _lampState.value = LampVisualState(lamp0On = firstStep.ch0, lamp1On = firstStep.ch1)
         _uiState.update {
             it.copy(
                 activeEffectName = if (isPreview) "__preview__" else effect.name,
@@ -425,23 +440,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         val s = _uiState.value.settings
-        viewModelScope.launch {
-            val csv = effect.toCsv(s.speedMultiplier)
-            val ok = espClient.sendEffectCsv(s.deviceIp, csv, s.bindWifi, _uiState.value.demoMode)
+        val demo = _uiState.value.demoMode
+        if (!demo) {
+            effectCommandJob = viewModelScope.launch(Dispatchers.IO) {
+                val csv = effect.toCsv(s.speedMultiplier)
+                val ok = espClient.sendEffectCsv(s.deviceIp, csv, s.bindWifi, false)
+                _uiState.update {
+                    it.copy(lastCommandLog = "ارسال افکت «${effect.name}» (${effect.steps.size} مرحله)" + if (ok) " ✓" else " ✗")
+                }
+            }
+        } else {
             _uiState.update {
-                it.copy(lastCommandLog = "ارسال افکت «${effect.name}» (${effect.steps.size} مرحله)" + if (ok) " ✓" else " ✗")
+                it.copy(lastCommandLog = "اجرای افکت «${effect.name}» (${effect.steps.size} مرحله) ✓")
             }
         }
 
-        val steps = effect.steps.ifEmpty { listOf(EffectStep(true, true, 500)) }
-        effectJob = viewModelScope.launch {
+        effectJob = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             var idx = 0
+            var nextDeadlineMs = SystemClock.elapsedRealtime()
             while (isActive) {
                 val step = steps[idx % steps.size]
-                _uiState.update { it.copy(lamp0On = step.ch0, lamp1On = step.ch1) }
+                if (idx > 0) {
+                    _lampState.value = LampVisualState(lamp0On = step.ch0, lamp1On = step.ch1)
+                }
                 val speed = _uiState.value.settings.speedMultiplier.coerceIn(0.25f, 3.0f)
                 val waitMs = (step.clampedDuration() / speed).toLong().coerceAtLeast(20L)
-                delay(waitMs)
+                nextDeadlineMs += waitMs
+                val now = SystemClock.elapsedRealtime()
+                val remaining = nextDeadlineMs - now
+                if (remaining < -120L) {
+                    nextDeadlineMs = now + waitMs
+                    delay(waitMs)
+                } else {
+                    delay(remaining.coerceAtLeast(1L))
+                }
                 idx++
             }
         }
@@ -450,20 +482,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun stopAllOutputs(sendToDevice: Boolean = true) {
         effectJob?.cancel()
         effectJob = null
+        effectCommandJob?.cancel()
         musicEngine.pause()
         lastSentCh0 = null
         lastSentCh1 = null
+        _lampState.value = LampVisualState(lamp0On = false, lamp1On = false)
         _uiState.update {
             it.copy(
-                lamp0On = false,
-                lamp1On = false,
                 activeEffectName = null,
                 builder = it.builder.copy(isPreviewing = false)
             )
         }
         if (sendToDevice) {
             val s = _uiState.value
-            viewModelScope.launch {
+            effectCommandJob = viewModelScope.launch(Dispatchers.IO) {
                 espClient.stop(s.settings.deviceIp, s.settings.bindWifi, s.demoMode)
                 _uiState.update { it.copy(lastCommandLog = "توقف کامل خروجی (/stop)") }
             }
@@ -473,15 +505,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleManualChannel(channel: Int) {
         effectJob?.cancel()
         effectJob = null
+        effectCommandJob?.cancel()
         musicEngine.pause()
 
-        val curr = _uiState.value
+        val curr = _lampState.value
         val new0 = if (channel == 0) !curr.lamp0On else curr.lamp0On
         val new1 = if (channel == 1) !curr.lamp1On else curr.lamp1On
+        _lampState.value = LampVisualState(lamp0On = new0, lamp1On = new1)
         _uiState.update {
             it.copy(
-                lamp0On = new0,
-                lamp1On = new1,
                 activeEffectName = null,
                 builder = it.builder.copy(isPreviewing = false)
             )
@@ -492,20 +524,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleBothManual() {
         effectJob?.cancel()
         effectJob = null
+        effectCommandJob?.cancel()
         musicEngine.pause()
 
-        val curr = _uiState.value
+        val curr = _lampState.value
         val bothOn = !(curr.lamp0On && curr.lamp1On)
+        _lampState.value = LampVisualState(lamp0On = bothOn, lamp1On = bothOn)
         _uiState.update {
             it.copy(
-                lamp0On = bothOn,
-                lamp1On = bothOn,
                 activeEffectName = null,
                 builder = it.builder.copy(isPreviewing = false)
             )
         }
         val s = _uiState.value
-        viewModelScope.launch {
+        effectCommandJob = viewModelScope.launch(Dispatchers.IO) {
             val ok0 = espClient.setChannel(s.settings.deviceIp, 0, bothOn, s.settings.bindWifi, s.demoMode)
             val ok1 = espClient.setChannel(s.settings.deviceIp, 1, bothOn, s.settings.bindWifi, s.demoMode)
             _uiState.update {
@@ -516,7 +548,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun sendChannelToDevice(channel: Int, on: Boolean) {
         val s = _uiState.value
-        viewModelScope.launch {
+        effectCommandJob = viewModelScope.launch(Dispatchers.IO) {
             val ok = espClient.setChannel(s.settings.deviceIp, channel, on, s.settings.bindWifi, s.demoMode)
             _uiState.update {
                 it.copy(lastCommandLog = "کانال ${channel + 1}: ${if (on) "روشن" else "خاموش"}" + if (ok) " ✓" else " ✗")
@@ -695,11 +727,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // --- Music Sync ---
 
     private fun handleMusicLamps(c0: Boolean, c1: Boolean) {
-        _uiState.update { it.copy(lamp0On = c0, lamp1On = c1) }
+        _lampState.value = LampVisualState(lamp0On = c0, lamp1On = c1)
         desiredMusicCh0 = c0
         desiredMusicCh1 = c1
         if (musicSendJob?.isActive == true) return
-        musicSendJob = viewModelScope.launch {
+        musicSendJob = viewModelScope.launch(Dispatchers.IO) {
             while (isActive) {
                 val target0 = desiredMusicCh0
                 val target1 = desiredMusicCh1
@@ -717,10 +749,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
-    }
-
-    fun syncPlaybackTick(state: MusicPlaybackState) {
-        _uiState.update { it.copy(playbackState = state) }
     }
 
     fun createPlaylist(name: String) {
@@ -983,7 +1011,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (s.playlist.isNotEmpty()) playTrackAt(0)
             return
         }
-        if (!s.playbackState.isPlaying) {
+        if (!musicEngine.state.value.isPlaying) {
             effectJob?.cancel()
             effectJob = null
             _uiState.update { it.copy(activeEffectName = null) }
