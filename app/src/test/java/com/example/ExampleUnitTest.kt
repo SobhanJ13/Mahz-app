@@ -48,4 +48,12 @@ class ExampleUnitTest {
         assertEquals("دلخواه", restored.name)
         assertEquals(domain.steps, restored.steps)
     }
+
+    @Test
+    fun playlistTracksSortBySortOrder() {
+        val t1 = com.example.data.PlaylistTrackEntity(rowId = 10L, playlistId = 2L, uriString = "content://a", title = "دوم", sortOrder = 1)
+        val t0 = com.example.data.PlaylistTrackEntity(rowId = 11L, playlistId = 2L, uriString = "content://b", title = "اول", sortOrder = 0)
+        val sorted = listOf(t1, t0).sortedBy { it.sortOrder }.map { it.title }
+        assertEquals(listOf("اول", "دوم"), sorted)
+    }
 }

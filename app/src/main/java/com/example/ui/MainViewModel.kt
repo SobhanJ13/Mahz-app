@@ -3,6 +3,7 @@ package com.example.ui
 import android.app.Application
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
@@ -13,6 +14,7 @@ import com.example.audio.MusicSyncEngine
 import com.example.data.EffectsRepository
 import com.example.data.EspKitClient
 import com.example.data.KitDatabase
+import com.example.data.PlaylistRepository
 import com.example.data.SettingsRepository
 import com.example.data.StoredAppSettings
 import com.example.model.AppDestination
@@ -21,6 +23,7 @@ import com.example.model.ConnectionMode
 import com.example.model.EffectStep
 import com.example.model.LightEffect
 import com.example.model.MainTab
+import com.example.model.MusicPlaylist
 import com.example.model.MusicSettings
 import com.example.model.PresetEffects
 import com.example.model.ThemeMode
@@ -62,6 +65,8 @@ data class MainUiState(
     val activeEffectName: String? = null,
     val customEffects: List<LightEffect> = emptyList(),
     val builder: BuilderState = BuilderState(),
+    val playlists: List<MusicPlaylist> = emptyList(),
+    val activePlaylistId: Long = -1L,
     val playlist: List<AudioTrackItem> = emptyList(),
     val demoTracks: List<AudioTrackItem> = emptyList(),
     val activeTrackIndex: Int = -1,
@@ -75,8 +80,10 @@ data class MainUiState(
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val appContext = application.applicationContext
+    private val db = KitDatabase.getInstance(appContext)
     private val settingsRepo = SettingsRepository(appContext)
-    private val effectsRepo = EffectsRepository(KitDatabase.getInstance(appContext).customEffectDao())
+    private val effectsRepo = EffectsRepository(db.customEffectDao())
+    private val playlistRepo = PlaylistRepository(db.playlistDao())
     private val espClient = EspKitClient(appContext)
 
     private val _uiState = MutableStateFlow(MainUiState())
@@ -84,6 +91,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var effectJob: Job? = null
     private var pollingJob: Job? = null
+    private var musicSendJob: Job? = null
+    private var speedSyncJob: Job? = null
+    @Volatile private var desiredMusicCh0: Boolean = false
+    @Volatile private var desiredMusicCh1: Boolean = false
     private var lastSentCh0: Boolean? = null
     private var lastSentCh1: Boolean? = null
 
@@ -118,14 +129,53 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(customEffects = list) }
             }
         }
+        viewModelScope.launch {
+            playlistRepo.playlists.collect { savedLists ->
+                _uiState.update { state ->
+                    val merged = buildAllPlaylists(state.demoTracks, savedLists)
+                    val validId = if (merged.any { it.id == state.activePlaylistId }) {
+                        state.activePlaylistId
+                    } else {
+                        merged.firstOrNull()?.id ?: -1L
+                    }
+                    val activeTracks = merged.firstOrNull { it.id == validId }?.tracks ?: emptyList()
+                    val safeIndex = if (state.activeTrackIndex in activeTracks.indices) state.activeTrackIndex else -1
+                    state.copy(
+                        playlists = merged,
+                        activePlaylistId = validId,
+                        playlist = activeTracks,
+                        activeTrackIndex = safeIndex
+                    )
+                }
+            }
+        }
+    }
+
+    private fun buildAllPlaylists(
+        demos: List<AudioTrackItem>,
+        saved: List<MusicPlaylist>
+    ): List<MusicPlaylist> {
+        val demoPlaylist = MusicPlaylist(
+            id = -1L,
+            name = "بیت‌های آماده تست",
+            tracks = demos,
+            isDemoPlaylist = true
+        )
+        return listOf(demoPlaylist) + saved
     }
 
     private fun preloadDemoTracks() {
         viewModelScope.launch {
             val demos = DemoBeatGenerator.ensureDemoTracks(appContext)
             _uiState.update { state ->
-                val initialPlaylist = if (state.playlist.isEmpty()) demos else state.playlist
-                state.copy(demoTracks = demos, playlist = initialPlaylist)
+                val savedOnly = state.playlists.filterNot { it.isDemoPlaylist }
+                val merged = buildAllPlaylists(demos, savedOnly)
+                val activeTracks = merged.firstOrNull { it.id == state.activePlaylistId }?.tracks ?: demos
+                state.copy(
+                    demoTracks = demos,
+                    playlists = merged,
+                    playlist = activeTracks
+                )
             }
         }
     }
@@ -162,7 +212,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             while (isActive) {
                 delay(5000L)
                 val s = _uiState.value
-                if (!s.demoMode && s.destination != AppDestination.SPLASH) {
+                val recentlySentCommand =
+                    SystemClock.elapsedRealtime() - espClient.lastRequestAtMs < 3000L
+                if (!s.demoMode && s.destination != AppDestination.SPLASH && !recentlySentCommand) {
                     val result = espClient.ping(s.settings.deviceIp, s.settings.bindWifi)
                     _uiState.update { curr ->
                         val updatedMode = if (curr.demoMode) ConnectionMode.DEMO
@@ -272,12 +324,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun testChannelExclusive(channel: Int) {
         val curr = _uiState.value
-        val targetOn = if (channel == 0) !curr.lamp0On else !curr.lamp1On
+        val wasCh0On = curr.lamp0On
+        val wasCh1On = curr.lamp1On
+        val targetOn = if (channel == 0) !wasCh0On else !wasCh1On
         val new0 = if (channel == 0) targetOn else false
         val new1 = if (channel == 1) targetOn else false
         _uiState.update { it.copy(lamp0On = new0, lamp1On = new1) }
-        sendChannelToDevice(0, new0)
-        sendChannelToDevice(1, new1)
+
+        val s = _uiState.value
+        viewModelScope.launch {
+            if (targetOn) {
+                // Only turn off the other channel if it was actually ON, sequentially before turning on target
+                if (channel == 0 && wasCh1On) {
+                    espClient.setChannel(s.settings.deviceIp, 1, false, s.settings.bindWifi, s.demoMode)
+                } else if (channel == 1 && wasCh0On) {
+                    espClient.setChannel(s.settings.deviceIp, 0, false, s.settings.bindWifi, s.demoMode)
+                }
+                val ok = espClient.setChannel(s.settings.deviceIp, channel, true, s.settings.bindWifi, s.demoMode)
+                _uiState.update {
+                    it.copy(
+                        lastCommandLog = "تست کانال ${channel + 1}: روشن" + if (ok) " ✓" else " (خطا در ارسال به کیت)"
+                    )
+                }
+            } else {
+                val ok = espClient.setChannel(s.settings.deviceIp, channel, false, s.settings.bindWifi, s.demoMode)
+                _uiState.update {
+                    it.copy(
+                        lastCommandLog = "تست کانال ${channel + 1}: خاموش" + if (ok) " ✓" else " (خطا در ارسال به کیت)"
+                    )
+                }
+            }
+        }
     }
 
     fun saveOnboardingAndEnterMain() {
@@ -410,31 +487,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 builder = it.builder.copy(isPreviewing = false)
             )
         }
-        sendChannelToDevice(0, bothOn)
-        sendChannelToDevice(1, bothOn)
+        val s = _uiState.value
+        viewModelScope.launch {
+            val ok0 = espClient.setChannel(s.settings.deviceIp, 0, bothOn, s.settings.bindWifi, s.demoMode)
+            val ok1 = espClient.setChannel(s.settings.deviceIp, 1, bothOn, s.settings.bindWifi, s.demoMode)
+            _uiState.update {
+                it.copy(lastCommandLog = "هر دو کانال: ${if (bothOn) "روشن" else "خاموش"}" + if (ok0 && ok1) " ✓" else " ✗")
+            }
+        }
     }
 
     private fun sendChannelToDevice(channel: Int, on: Boolean) {
         val s = _uiState.value
         viewModelScope.launch {
-            espClient.setChannel(s.settings.deviceIp, channel, on, s.settings.bindWifi, s.demoMode)
+            val ok = espClient.setChannel(s.settings.deviceIp, channel, on, s.settings.bindWifi, s.demoMode)
             _uiState.update {
-                it.copy(lastCommandLog = "کانال ${channel + 1}: ${if (on) "روشن" else "خاموش"}")
+                it.copy(lastCommandLog = "کانال ${channel + 1}: ${if (on) "روشن" else "خاموش"}" + if (ok) " ✓" else " ✗")
             }
         }
     }
 
     fun setSpeedMultiplier(speed: Float) {
         val clamped = speed.coerceIn(0.25f, 3.0f)
-        viewModelScope.launch {
+        _uiState.update { it.copy(settings = it.settings.copy(speedMultiplier = clamped)) }
+        speedSyncJob?.cancel()
+        speedSyncJob = viewModelScope.launch {
+            delay(140L)
             settingsRepo.setSpeedMultiplier(clamped)
-        }
-        // Re-sync active effect CSV if running
-        val activeName = _uiState.value.activeEffectName
-        if (activeName != null && activeName != "__preview__") {
-            val all = PresetEffects.builtIn + _uiState.value.customEffects
-            all.firstOrNull { it.name == activeName }?.let { fx ->
-                viewModelScope.launch {
+            val activeName = _uiState.value.activeEffectName
+            if (activeName != null && activeName != "__preview__") {
+                val all = PresetEffects.builtIn + _uiState.value.customEffects
+                all.firstOrNull { it.name == activeName }?.let { fx ->
                     val s = _uiState.value
                     espClient.sendEffectCsv(
                         s.settings.deviceIp,
@@ -596,17 +679,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun handleMusicLamps(c0: Boolean, c1: Boolean) {
         _uiState.update { it.copy(lamp0On = c0, lamp1On = c1) }
-        val s = _uiState.value
-        if (c0 != lastSentCh0) {
-            lastSentCh0 = c0
-            viewModelScope.launch {
-                espClient.setChannel(s.settings.deviceIp, 0, c0, s.settings.bindWifi, s.demoMode)
-            }
-        }
-        if (c1 != lastSentCh1) {
-            lastSentCh1 = c1
-            viewModelScope.launch {
-                espClient.setChannel(s.settings.deviceIp, 1, c1, s.settings.bindWifi, s.demoMode)
+        desiredMusicCh0 = c0
+        desiredMusicCh1 = c1
+        if (musicSendJob?.isActive == true) return
+        musicSendJob = viewModelScope.launch {
+            while (isActive) {
+                val target0 = desiredMusicCh0
+                val target1 = desiredMusicCh1
+                val need0 = target0 != lastSentCh0
+                val need1 = target1 != lastSentCh1
+                if (!need0 && !need1) break
+                val s = _uiState.value
+                if (need0) {
+                    lastSentCh0 = target0
+                    espClient.setChannel(s.settings.deviceIp, 0, target0, s.settings.bindWifi, s.demoMode)
+                }
+                if (need1) {
+                    lastSentCh1 = target1
+                    espClient.setChannel(s.settings.deviceIp, 1, target1, s.settings.bindWifi, s.demoMode)
+                }
             }
         }
     }
@@ -615,25 +706,95 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(playbackState = state) }
     }
 
+    fun createPlaylist(name: String) {
+        val clean = name.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            val newId = playlistRepo.createPlaylist(clean)
+            musicEngine.stop()
+            _uiState.update {
+                it.copy(
+                    activePlaylistId = newId,
+                    activeTrackIndex = -1,
+                    searchQuery = "",
+                    snackbarMessage = "پلی‌لیست «$clean» ساخته شد"
+                )
+            }
+        }
+    }
+
+    fun selectPlaylist(playlistId: Long) {
+        val target = _uiState.value.playlists.firstOrNull { it.id == playlistId } ?: return
+        if (_uiState.value.activePlaylistId == playlistId) return
+        musicEngine.stop()
+        _uiState.update {
+            it.copy(
+                activePlaylistId = playlistId,
+                playlist = target.tracks,
+                activeTrackIndex = -1,
+                searchQuery = ""
+            )
+        }
+    }
+
+    fun renamePlaylist(playlistId: Long, newName: String) {
+        val clean = newName.trim()
+        if (clean.isEmpty() || playlistId <= 0L) return
+        viewModelScope.launch {
+            playlistRepo.renamePlaylist(playlistId, clean)
+            _uiState.update { it.copy(snackbarMessage = "نام پلی‌لیست به «$clean» تغییر یافت") }
+        }
+    }
+
+    fun deletePlaylist(playlistId: Long) {
+        if (playlistId <= 0L) return
+        if (_uiState.value.activePlaylistId == playlistId) {
+            musicEngine.stop()
+        }
+        viewModelScope.launch {
+            playlistRepo.deletePlaylist(playlistId)
+            _uiState.update {
+                it.copy(
+                    activePlaylistId = -1L,
+                    activeTrackIndex = -1,
+                    snackbarMessage = "پلی‌لیست حذف شد"
+                )
+            }
+        }
+    }
+
+    private suspend fun ensureTargetUserPlaylistId(suggestedName: String = "پلی‌لیست من"): Long {
+        val curr = _uiState.value
+        if (curr.activePlaylistId > 0L) return curr.activePlaylistId
+        val existingUser = curr.playlists.firstOrNull { !it.isDemoPlaylist && it.id > 0L }
+        if (existingUser != null) {
+            withContext(Dispatchers.Main) {
+                _uiState.update { it.copy(activePlaylistId = existingUser.id) }
+            }
+            return existingUser.id
+        }
+        val newId = playlistRepo.createPlaylist(suggestedName)
+        withContext(Dispatchers.Main) {
+            _uiState.update { it.copy(activePlaylistId = newId, activeTrackIndex = -1) }
+        }
+        return newId
+    }
+
     fun loadPickedAudioFiles(uris: List<Uri>) {
         if (uris.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
-            val items = uris.mapIndexed { idx, uri ->
+            val targetId = ensureTargetUserPlaylistId("پلی‌لیست من")
+            val pairs = uris.mapIndexed { idx, uri ->
                 val name = queryFileName(appContext, uri) ?: "آهنگ ${idx + 1}"
-                AudioTrackItem(
-                    id = uri.toString(),
-                    title = name.substringBeforeLast('.'),
-                    uri = uri,
-                    isBuiltInDemo = false
-                )
-            }.sortedBy { it.title }
+                uri.toString() to name.substringBeforeLast('.')
+            }.sortedBy { it.second }
+            playlistRepo.addTracks(targetId, pairs)
             withContext(Dispatchers.Main) {
                 _uiState.update {
                     it.copy(
-                        playlist = items,
-                        activeTrackIndex = -1,
+                        activePlaylistId = targetId,
                         searchQuery = "",
-                        snackbarMessage = "${items.size} آهنگ اضافه شد"
+                        snackbarMessage = "${pairs.size} آهنگ به پلی‌لیست اضافه شد"
                     )
                 }
             }
@@ -643,9 +804,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun loadPickedFolder(treeUri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
             val audioExts = setOf("mp3", "m4a", "aac", "wav", "ogg", "oga", "opus", "flac", "weba")
-            val found = mutableListOf<AudioTrackItem>()
+            val found = mutableListOf<Pair<String, String>>()
+            var folderTitle = "آهنگ‌های پوشه"
             runCatching {
                 val docId = DocumentsContract.getTreeDocumentId(treeUri)
+                folderTitle = docId.substringAfterLast('/').substringAfterLast(':').ifBlank { "آهنگ‌های پوشه" }
                 val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
                 val projection = arrayOf(
                     DocumentsContract.Document.COLUMN_DOCUMENT_ID,
@@ -661,29 +824,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         val ext = name.substringAfterLast('.', "").lowercase()
                         if (mime.startsWith("audio/") || ext in audioExts) {
                             val fileUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId)
-                            found.add(
-                                AudioTrackItem(
-                                    id = fileUri.toString(),
-                                    title = name.substringBeforeLast('.'),
-                                    uri = fileUri,
-                                    isBuiltInDemo = false
-                                )
-                            )
+                            found.add(fileUri.toString() to name.substringBeforeLast('.'))
                         }
                     }
                 }
             }
-            val sorted = found.sortedBy { it.title }
-            withContext(Dispatchers.Main) {
-                if (sorted.isEmpty()) {
+            val sorted = found.sortedBy { it.second }
+            if (sorted.isEmpty()) {
+                withContext(Dispatchers.Main) {
                     _uiState.update { it.copy(snackbarMessage = "آهنگی در این پوشه پیدا نشد") }
-                } else {
+                }
+            } else {
+                val targetId = ensureTargetUserPlaylistId(folderTitle)
+                playlistRepo.addTracks(targetId, sorted)
+                withContext(Dispatchers.Main) {
                     _uiState.update {
                         it.copy(
-                            playlist = sorted,
-                            activeTrackIndex = -1,
+                            activePlaylistId = targetId,
                             searchQuery = "",
-                            snackbarMessage = "${sorted.size} آهنگ از پوشه بارگذاری شد"
+                            snackbarMessage = "${sorted.size} آهنگ از پوشه اضافه شد"
                         )
                     }
                 }
@@ -691,15 +850,94 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun restoreDemoPlaylist() {
-        val demos = _uiState.value.demoTracks
-        if (demos.isNotEmpty()) {
+    fun removeTrackFromPlaylist(index: Int) {
+        val state = _uiState.value
+        val track = state.playlist.getOrNull(index) ?: return
+        if (state.activePlaylistId <= 0L) {
+            // Demo playlist: remove from in-memory demo list cleanly
+            val updatedDemos = state.demoTracks.filterNot { it.id == track.id }
+            if (state.activeTrackIndex == index) {
+                musicEngine.stop()
+            }
+            val newActiveIdx = when {
+                state.activeTrackIndex == index -> -1
+                state.activeTrackIndex > index -> state.activeTrackIndex - 1
+                else -> state.activeTrackIndex
+            }
+            val merged = buildAllPlaylists(updatedDemos, state.playlists.filterNot { it.isDemoPlaylist })
             _uiState.update {
                 it.copy(
+                    demoTracks = updatedDemos,
+                    playlists = merged,
+                    playlist = updatedDemos,
+                    activeTrackIndex = newActiveIdx,
+                    snackbarMessage = "آهنگ «${track.title}» حذف شد"
+                )
+            }
+            return
+        }
+
+        val rowId = track.id.toLongOrNull() ?: return
+        if (state.activeTrackIndex == index) {
+            musicEngine.stop()
+        }
+        val newActiveIdx = when {
+            state.activeTrackIndex == index -> -1
+            state.activeTrackIndex > index -> state.activeTrackIndex - 1
+            else -> state.activeTrackIndex
+        }
+        _uiState.update { it.copy(activeTrackIndex = newActiveIdx) }
+        viewModelScope.launch {
+            playlistRepo.removeTrack(rowId)
+            _uiState.update { it.copy(snackbarMessage = "آهنگ «${track.title}» از پلی‌لیست حذف شد") }
+        }
+    }
+
+    fun moveTrackInPlaylist(index: Int, delta: Int) {
+        val state = _uiState.value
+        if (state.activePlaylistId <= 0L) return
+        val list = state.playlist
+        val targetIndex = index + delta
+        if (index !in list.indices || targetIndex !in list.indices) return
+        val first = list[index]
+        val second = list[targetIndex]
+
+        val newActive = when (state.activeTrackIndex) {
+            index -> targetIndex
+            targetIndex -> index
+            else -> state.activeTrackIndex
+        }
+        _uiState.update { it.copy(activeTrackIndex = newActive) }
+        viewModelScope.launch {
+            playlistRepo.swapTrackOrder(first, targetIndex, second, index)
+        }
+    }
+
+    fun clearActivePlaylist() {
+        val state = _uiState.value
+        if (state.activePlaylistId <= 0L) return
+        musicEngine.stop()
+        _uiState.update { it.copy(activeTrackIndex = -1) }
+        viewModelScope.launch {
+            playlistRepo.clearPlaylist(state.activePlaylistId)
+            _uiState.update { it.copy(snackbarMessage = "آهنگ‌های پلی‌لیست پاک شدند") }
+        }
+    }
+
+    fun restoreDemoPlaylist() {
+        viewModelScope.launch {
+            val demos = DemoBeatGenerator.ensureDemoTracks(appContext)
+            musicEngine.stop()
+            _uiState.update { state ->
+                val merged = buildAllPlaylists(demos, state.playlists.filterNot { it.isDemoPlaylist })
+                state.copy(
+                    demoTracks = demos,
+                    playlists = merged,
+                    activePlaylistId = -1L,
                     playlist = demos,
                     activeTrackIndex = -1,
                     searchQuery = "",
-                    snackbarMessage = "ترک‌های آزمایشی ریتم بارگذاری شد"
+                    snackbarMessage = "بیت‌های آزمایشی ریتم بازگردانی شد"
                 )
             }
         }

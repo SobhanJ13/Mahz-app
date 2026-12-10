@@ -366,6 +366,7 @@ fun ChannelNamingScreen(
     lamp1On: Boolean,
     ch0Name: String,
     ch1Name: String,
+    commandStatus: String = "",
     onTestChannel: (Int) -> Unit,
     onNameChange: (Int, String) -> Unit,
     onSave: () -> Unit,
@@ -404,6 +405,7 @@ fun ChannelNamingScreen(
             lamp1On = lamp1On,
             ch0Name = ch0Name.ifBlank { "کانال ۱" },
             ch1Name = ch1Name.ifBlank { "کانال ۲" },
+            activeEffectLabel = commandStatus.ifBlank { null },
             onToggleChannel = onTestChannel
         )
 

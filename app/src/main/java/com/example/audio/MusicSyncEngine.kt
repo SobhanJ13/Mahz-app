@@ -214,7 +214,8 @@ class MusicSyncEngine(
         if (hasAudioPermission()) {
             visualizerOk = runCatching {
                 visualizer?.release()
-                val captureSize = Visualizer.getCaptureSizeRange()[1].coerceAtMost(1024)
+                val range = Visualizer.getCaptureSizeRange()
+                val captureSize = 512.coerceIn(range[0], range[1])
                 val vis = Visualizer(mp.audioSessionId).apply {
                     setCaptureSize(captureSize)
                     setDataCaptureListener(
@@ -237,7 +238,7 @@ class MusicSyncEngine(
                                 }
                             }
                         },
-                        Visualizer.getMaxCaptureRate().coerceAtMost(25000),
+                        Visualizer.getMaxCaptureRate(),
                         false,
                         true
                     )
@@ -274,14 +275,15 @@ class MusicSyncEngine(
                     val posMs = runCatching { mp.currentPosition.toLong() }.getOrDefault(0L)
                     val samples = wavPcmSamples
                     if (samples != null && samples.isNotEmpty()) {
-                        analyzeWavWindow(posMs, samples, wavSampleRate, wavChannels)
+                        // +18ms lookahead compensates for Wi-Fi round-trip so lights match the speaker
+                        analyzeWavWindow(posMs + 18L, samples, wavSampleRate, wavChannels)
                     } else {
                         // Gentle fallback pattern for compressed tracks when RECORD_AUDIO is denied
                         analyzeMediaFallbackPulse(posMs, trackDuration, tick)
                     }
                     tick++
                 }
-                delay(40L)
+                delay(16L)
             }
         }
     }
@@ -480,7 +482,7 @@ class MusicSyncEngine(
                 val sd = sqrt(variance)
                 val x = fluxes[ch]
 
-                if (h.size > 8 && x > avg + kFactor * sd + 2f && x > prevFlux[ch] &&
+                if (h.size > 4 && x > avg + kFactor * sd + 2f && x > prevFlux[ch] &&
                     now - lastOnTime[ch] > minGap[ch] && gates[ch]
                 ) {
                     lastOnTime[ch] = now
@@ -490,7 +492,7 @@ class MusicSyncEngine(
                 }
 
                 h.addLast(x)
-                if (h.size > 45) h.removeFirst()
+                if (h.size > 40) h.removeFirst()
                 prevFlux[ch] = x
             }
         } else {
@@ -511,7 +513,7 @@ class MusicSyncEngine(
             val tc = threshold(stereoHistory[2])
             for (ch in 0..1) {
                 val th = threshold(stereoHistory[ch]) * (1f - sep) + tc * sep
-                if (stereoHistory[ch].size > 8 && x[ch] > th && x[ch] > prevStereo[ch] &&
+                if (stereoHistory[ch].size > 4 && x[ch] > th && x[ch] > prevStereo[ch] &&
                     now - lastOnTime[ch] > 110L
                 ) {
                     lastOnTime[ch] = now
@@ -520,11 +522,11 @@ class MusicSyncEngine(
                     lampActive[ch] = false
                 }
                 stereoHistory[ch].addLast(x[ch])
-                if (stereoHistory[ch].size > 45) stereoHistory[ch].removeFirst()
+                if (stereoHistory[ch].size > 40) stereoHistory[ch].removeFirst()
                 prevStereo[ch] = x[ch]
             }
             stereoHistory[2].addLast(max(x[0], x[1]))
-            if (stereoHistory[2].size > 45) stereoHistory[2].removeFirst()
+            if (stereoHistory[2].size > 40) stereoHistory[2].removeFirst()
         }
 
         _state.value = _state.value.copy(

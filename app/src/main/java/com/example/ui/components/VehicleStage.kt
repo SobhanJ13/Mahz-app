@@ -63,12 +63,12 @@ fun VehicleStage(
 ) {
     val ch0Glow by animateFloatAsState(
         targetValue = if (lamp0On) 1f else 0f,
-        animationSpec = tween(durationMillis = 70),
+        animationSpec = tween(durationMillis = if (lamp0On) 16 else 28),
         label = "ch0Glow"
     )
     val ch1Glow by animateFloatAsState(
         targetValue = if (lamp1On) 1f else 0f,
-        animationSpec = tween(durationMillis = 70),
+        animationSpec = tween(durationMillis = if (lamp1On) 16 else 28),
         label = "ch1Glow"
     )
 
@@ -170,12 +170,12 @@ private fun ChannelStagePill(
 ) {
     val bg by animateColorAsState(
         targetValue = if (isOn) accent.copy(alpha = 0.16f) else Color(0xFF121824),
-        animationSpec = spring(),
+        animationSpec = tween(durationMillis = 25),
         label = "pillBg"
     )
     val borderColor by animateColorAsState(
         targetValue = if (isOn) accent else Color(0xFF253043),
-        animationSpec = spring(),
+        animationSpec = tween(durationMillis = 25),
         label = "pillBorder"
     )
 

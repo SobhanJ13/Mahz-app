@@ -22,11 +22,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FolderOpen
@@ -35,16 +43,20 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -76,12 +88,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.audio.MusicPlaybackState
 import com.example.model.AudioTrackItem
+import com.example.model.MusicPlaylist
 import com.example.model.MusicSettings
 import com.example.ui.theme.LedAmber
 import com.example.ui.theme.LedCyan
+import com.example.ui.theme.StatusOffline
 
 @Composable
 fun MusicTab(
+    playlists: List<MusicPlaylist>,
+    activePlaylistId: Long,
     playlist: List<AudioTrackItem>,
     activeTrackIndex: Int,
     searchQuery: String,
@@ -89,10 +105,17 @@ fun MusicTab(
     musicSettings: MusicSettings,
     hasAudioPermission: Boolean,
     onPermissionResult: (Boolean) -> Unit,
+    onCreatePlaylist: (String) -> Unit,
+    onSelectPlaylist: (Long) -> Unit,
+    onRenamePlaylist: (Long, String) -> Unit,
+    onDeletePlaylist: (Long) -> Unit,
+    onClearPlaylist: () -> Unit,
     onPickFiles: (List<android.net.Uri>) -> Unit,
     onPickFolder: (android.net.Uri) -> Unit,
     onRestoreDemoBeats: () -> Unit,
     onPlayTrack: (Int) -> Unit,
+    onRemoveTrack: (Int) -> Unit,
+    onMoveTrack: (Int, Int) -> Unit,
     onTogglePlayPause: () -> Unit,
     onNextTrack: () -> Unit,
     onPrevTrack: () -> Unit,
@@ -104,6 +127,12 @@ fun MusicTab(
 ) {
     val context = LocalContext.current
     var showAdvanced by remember { mutableStateOf(false) }
+    var showCreatePlaylistDialog by remember { mutableStateOf(false) }
+    var showRenamePlaylistDialog by remember { mutableStateOf(false) }
+    var showDeletePlaylistDialog by remember { mutableStateOf(false) }
+
+    val activePlaylistObj = playlists.firstOrNull { it.id == activePlaylistId }
+    val isUserPlaylist = activePlaylistObj != null && !activePlaylistObj.isDemoPlaylist
 
     val audioPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -156,7 +185,7 @@ fun MusicTab(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Optional Live FFT Permission Card (non-blocking; fallback analyzer works without it)
+        // Optional Live FFT Permission Card
         if (!hasAudioPermission) {
             item {
                 Surface(
@@ -242,44 +271,141 @@ fun MusicTab(
             }
         }
 
-        // Pickers Row
+        // Playlists Manager Card
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
             ) {
-                OutlinedButton(
-                    onClick = { folderLauncher.launch(null) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .minimumInteractiveComponentSize()
-                        .testTag("pick_folder_button"),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("پوشه آهنگ", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.QueueMusic,
+                                contentDescription = null,
+                                tint = LedAmber,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("پلی‌لیست‌ها", style = MaterialTheme.typography.titleMedium)
+                        }
+                        TextButton(
+                            onClick = { showCreatePlaylistDialog = true },
+                            modifier = Modifier.testTag("create_playlist_button")
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("پلی‌لیست جدید")
+                        }
+                    }
+
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        items(playlists, key = { it.id }) { pl ->
+                            val selected = pl.id == activePlaylistId
+                            FilterChip(
+                                selected = selected,
+                                onClick = { onSelectPlaylist(pl.id) },
+                                label = {
+                                    Text("${pl.name} (${pl.tracks.size})")
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = if (pl.isDemoPlaylist) LedCyan.copy(alpha = 0.2f) else LedAmber.copy(alpha = 0.2f),
+                                    selectedLabelColor = if (pl.isDemoPlaylist) LedCyan else LedAmber
+                                ),
+                                modifier = Modifier.testTag("playlist_chip_${pl.id}")
+                            )
+                        }
+                    }
+
+                    if (isUserPlaylist) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            TextButton(
+                                onClick = { showRenamePlaylistDialog = true },
+                                modifier = Modifier.testTag("rename_playlist_button")
+                            ) {
+                                Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("تغییر نام")
+                            }
+                            if (playlist.isNotEmpty()) {
+                                TextButton(
+                                    onClick = onClearPlaylist,
+                                    modifier = Modifier.testTag("clear_playlist_button")
+                                ) {
+                                    Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("پاک کردن آهنگ‌ها")
+                                }
+                            }
+                            Spacer(modifier = Modifier.weight(1f))
+                            TextButton(
+                                onClick = { showDeletePlaylistDialog = true },
+                                colors = ButtonDefaults.textButtonColors(contentColor = StatusOffline),
+                                modifier = Modifier.testTag("delete_playlist_button")
+                            ) {
+                                Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("حذف پلی‌لیست")
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    // Add Songs / Folder Row (appends to active user playlist!)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { folderLauncher.launch(null) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("pick_folder_button"),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("افزودن پوشه", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedButton(
+                            onClick = { multiFilesLauncher.launch(arrayOf("audio/*")) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("pick_audio_files_button"),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Default.AudioFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("افزودن آهنگ", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+
+                    if (!isUserPlaylist && playlist.isEmpty()) {
+                        TextButton(
+                            onClick = onRestoreDemoBeats,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("load_demo_beats_button")
+                        ) {
+                            Text("بازگردانی بیت‌های آماده تست")
+                        }
+                    }
                 }
-                OutlinedButton(
-                    onClick = { multiFilesLauncher.launch(arrayOf("audio/*")) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .minimumInteractiveComponentSize()
-                        .testTag("pick_audio_files_button"),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Icon(Icons.Default.AudioFile, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("انتخاب فایل", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-            TextButton(
-                onClick = onRestoreDemoBeats,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("load_demo_beats_button")
-            ) {
-                Text("بارگذاری بیت‌های آماده تست ریتم (کلاب / باس / استریو)")
             }
         }
 
@@ -474,10 +600,13 @@ fun MusicTab(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "لیست پخش (${playlist.size} آهنگ)",
-                    style = MaterialTheme.typography.titleMedium
+                    text = "${activePlaylistObj?.name ?: "لیست پخش"} (${playlist.size} آهنگ)",
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton(onClick = onPlayAll) { Text("پخش همه") }
                     TextButton(onClick = onPlayShuffle) { Text("تصادفی") }
                 }
@@ -496,12 +625,23 @@ fun MusicTab(
 
         if (filteredTracks.isEmpty()) {
             item {
-                Text(
-                    text = "آهنگی مطابق جستجو پیدا نشد.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(12.dp)
-                )
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = if (playlist.isEmpty()) {
+                            "این پلی‌لیست خالی است. از دکمه‌های «افزودن آهنگ» یا «افزودن پوشه» آهنگ اضافه کنید."
+                        } else {
+                            "آهنگی مطابق جستجو پیدا نشد."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp)
+                    )
+                }
             }
         } else {
             itemsIndexed(filteredTracks, key = { _, pair -> "${pair.first}_${pair.second.id}" }) { _, (origIdx, track) ->
@@ -519,7 +659,7 @@ fun MusicTab(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                            .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
@@ -528,19 +668,61 @@ fun MusicTab(
                             tint = if (isCurrent) LedAmber else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            text = track.title,
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (track.isBuiltInDemo) {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "تست",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = LedCyan
+                                text = track.title,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (track.isBuiltInDemo) {
+                                Text(
+                                    text = "بیت آماده تست",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = LedCyan
+                                )
+                            }
+                        }
+
+                        if (isUserPlaylist && searchQuery.isBlank()) {
+                            IconButton(
+                                onClick = { onMoveTrack(origIdx, -1) },
+                                enabled = origIdx > 0,
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .testTag("move_track_up_$origIdx")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ArrowUpward,
+                                    contentDescription = "انتقال به بالا",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = { onMoveTrack(origIdx, 1) },
+                                enabled = origIdx < playlist.lastIndex,
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .testTag("move_track_down_$origIdx")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ArrowDownward,
+                                    contentDescription = "انتقال به پایین",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+
+                        IconButton(
+                            onClick = { onRemoveTrack(origIdx) },
+                            modifier = Modifier.testTag("remove_track_$origIdx")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.DeleteOutline,
+                                contentDescription = "حذف آهنگ از پلی‌لیست",
+                                tint = StatusOffline,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
@@ -549,6 +731,100 @@ fun MusicTab(
         }
 
         item { Spacer(modifier = Modifier.height(14.dp)) }
+    }
+
+    if (showCreatePlaylistDialog) {
+        var newName by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showCreatePlaylistDialog = false },
+            title = { Text("ساخت پلی‌لیست جدید") },
+            text = {
+                OutlinedTextField(
+                    value = newName,
+                    onValueChange = { newName = it },
+                    label = { Text("نام پلی‌لیست") },
+                    placeholder = { Text("مثلاً آهنگ‌های شبانه") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("new_playlist_name_input")
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (newName.isNotBlank()) {
+                            onCreatePlaylist(newName)
+                            showCreatePlaylistDialog = false
+                        }
+                    },
+                    modifier = Modifier.testTag("confirm_create_playlist_button")
+                ) {
+                    Text("ساختن")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCreatePlaylistDialog = false }) {
+                    Text("انصراف")
+                }
+            }
+        )
+    }
+
+    if (showRenamePlaylistDialog && activePlaylistObj != null) {
+        var editedName by remember(activePlaylistObj.id) { mutableStateOf(activePlaylistObj.name) }
+        AlertDialog(
+            onDismissRequest = { showRenamePlaylistDialog = false },
+            title = { Text("تغییر نام پلی‌لیست") },
+            text = {
+                OutlinedTextField(
+                    value = editedName,
+                    onValueChange = { editedName = it },
+                    label = { Text("نام جدید") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    if (editedName.isNotBlank()) {
+                        onRenamePlaylist(activePlaylistObj.id, editedName)
+                        showRenamePlaylistDialog = false
+                    }
+                }) {
+                    Text("ذخیره")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRenamePlaylistDialog = false }) {
+                    Text("انصراف")
+                }
+            }
+        )
+    }
+
+    if (showDeletePlaylistDialog && activePlaylistObj != null) {
+        AlertDialog(
+            onDismissRequest = { showDeletePlaylistDialog = false },
+            title = { Text("حذف پلی‌لیست") },
+            text = { Text("آیا مطمئن هستید که می‌خواهید پلی‌لیست «${activePlaylistObj.name}» را حذف کنید؟ (فایل‌های اصلی روی گوشی پاک نمی‌شوند)") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeletePlaylist(activePlaylistObj.id)
+                        showDeletePlaylistDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = StatusOffline)
+                ) {
+                    Text("حذف")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeletePlaylistDialog = false }) {
+                    Text("انصراف")
+                }
+            }
+        )
     }
 }
 

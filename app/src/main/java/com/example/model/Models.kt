@@ -89,6 +89,13 @@ data class AudioTrackItem(
     val isBuiltInDemo: Boolean = false
 )
 
+data class MusicPlaylist(
+    val id: Long,
+    val name: String,
+    val tracks: List<AudioTrackItem>,
+    val isDemoPlaylist: Boolean = false
+)
+
 object PresetEffects {
     val builtIn: List<LightEffect> = listOf(
         LightEffect(
