@@ -1,0 +1,6 @@
+{
+  "name": "کنترل کیت عربی",
+  "description": "اپلیکیشن هوشمند کنترل کیت روشنایی خودرو و موتور (ESP-07) با افکت‌های آماده، ساخت افکت و همگام‌سازی موزیک",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

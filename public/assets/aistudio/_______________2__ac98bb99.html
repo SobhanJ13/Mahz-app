@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>کنترل کیت عربی</title>
+<meta name="claude:search" content="اپلیکیشن وب فارسی برای کنترل کیت عربی (کیت چراغ LED خودرو و موتور با ESP-07). اتصال از طریق وای‌فای دستگاه، نام‌گذاری کانال‌ها، افکت‌های آماده و ساخت افکت دلخواه با جدول زمان‌بندی و خروجی CSV. شبیه اپ‌های کنترل LED و کیت راهنمای عربی.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;700;900&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eef0f4;--card:#fff;--tx:#141821;--mut:#667085;--bd:#dde1e9;--c0:#0284c7;--c1:#d97706;--btn:#141821;--btx:#fff;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0a0d12;--card:#131822;--tx:#e9edf4;--mut:#8a93a5;--bd:#232b3a;--c0:#38bdf8;--c1:#ffb020;--btn:#e9edf4;--btx:#0a0d12}}
+:root[data-theme="dark"]{--bg:#0a0d12;--card:#131822;--tx:#e9edf4;--mut:#8a93a5;--bd:#232b3a;--c0:#38bdf8;--c1:#ffb020;--btn:#e9edf4;--btx:#0a0d12}
+html{height:100%;scroll-padding-top:env(safe-area-inset-top,0px)}
+*,*::before,*::after{box-sizing:border-box}
+body{margin:0;min-height:100%;background:var(--bg);color:var(--tx);font-family:Vazirmatn,Tahoma,sans-serif;line-height:1.7}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);background:var(--bg);z-index:10}
+.wrap{max-width:520px;margin:0 auto;padding:14px 16px 40px}
+[hidden]{display:none!important}
+header{display:flex;justify-content:space-between;align-items:center;padding:6px 0 12px}
+header b{font-weight:900;font-size:18px}
+.bd{font-size:12px;padding:3px 10px;border-radius:99px;border:1px solid var(--bd);color:var(--mut)}
+.bd.ok{color:#16a34a;border-color:#16a34a}.bd.no{color:#dc2626;border-color:#dc2626}.bd.dm{color:var(--c1);border-color:var(--c1)}
+h2{font-size:20px;margin:6px 0}
+p{color:var(--mut);margin:4px 0 14px}
+button,input{font:inherit;color:inherit}
+.btn{background:var(--btn);color:var(--btx);border:0;border-radius:12px;padding:12px 18px;font-weight:700;cursor:pointer;width:100%;margin-top:10px}
+.btn.g{background:transparent;color:var(--tx);border:1px solid var(--bd)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--c0);outline-offset:2px}
+.stage{background:#0a0d12;border-radius:18px;padding:6px;margin-bottom:12px;border:1px solid var(--bd)}
+.stage svg{display:block;width:100%;height:auto}
+/* splash */
+#splash{position:fixed;inset:0;z-index:20;background:#05070b;color:#e9edf4;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;overflow:hidden;transition:opacity .45s ease}
+#splash.out{opacity:0}
+.sp-glow{position:absolute;top:50%;width:70vmin;height:70vmin;border-radius:50%;filter:blur(60px);opacity:0;transform:translateY(-50%);animation:gl 1.2s ease-out forwards}
+.g0{left:-35vmin;background:#38bdf8;animation-delay:.4s}
+.g1{right:-35vmin;background:#ffb020;animation-delay:.8s}
+.sp-in{position:relative;display:flex;flex-direction:column;align-items:center;gap:16px}
+.sp-row{display:flex;align-items:center;gap:22px;direction:ltr}
+.sp-row>i{width:14px;height:14px;border-radius:50%;background:#3a4252;animation:la 1.7s linear forwards}
+.sp-row>i:first-child{--lc:#38bdf8}
+.sp-row>i:last-child{--lc:#ffb020;animation-delay:.22s}
+.sp-line{width:0;height:1px;background:linear-gradient(90deg,transparent,#38bdf8,#ffb020,transparent);animation:ln 1s ease .9s forwards}
+#brand{font-size:clamp(44px,16vw,72px);font-weight:900;margin:0;line-height:1;opacity:0;animation:bi 1.1s cubic-bezier(.2,.7,.2,1) 1.2s forwards}
+#brand.lat{letter-spacing:.12em;padding-left:.12em}
+#slogan{color:#8a93a5;font-size:14px;margin:0;opacity:0;animation:fi .8s ease 2s forwards}
+.bar{position:absolute;bottom:calc(36px + env(safe-area-inset-bottom,0px));width:120px;height:2px;background:#1c2230;border-radius:2px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#38bdf8,#ffb020);animation:ld 2.7s cubic-bezier(.4,0,.2,1) forwards}
+@keyframes ld{to{width:100%}}
+@keyframes gl{to{opacity:.22}}
+@keyframes ln{to{width:min(260px,60vw)}}
+@keyframes fi{to{opacity:1}}
+@keyframes la{0%,25%,55%{background:#3a4252;box-shadow:none}10%,40%,70%,100%{background:var(--lc);box-shadow:0 0 20px 6px var(--lc)}}
+@keyframes bi{from{opacity:0;filter:blur(10px);transform:scale(1.12);text-shadow:0 0 0 transparent}60%{text-shadow:0 0 30px #ffb02088}to{opacity:1;filter:blur(0);transform:scale(1);text-shadow:0 0 18px #38bdf855}}
+@media (prefers-reduced-motion:reduce){.sp-row>i,#brand,#slogan,.sp-line,.sp-glow,.bar i{animation-duration:.01s;animation-delay:0s}}
+/* choices */
+.pick{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.pick button{background:var(--card);border:1px solid var(--bd);border-radius:16px;padding:26px 8px;font-size:17px;font-weight:700;cursor:pointer}
+.pick button span{display:block;font-size:44px}
+.ch{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:12px;margin-bottom:10px;display:flex;gap:10px;align-items:center}
+.ch>button{border:2px solid var(--bd);background:transparent;border-radius:12px;padding:10px 12px;cursor:pointer;font-weight:700;min-width:96px}
+.ch>button.on{border-color:var(--cc);color:var(--cc);box-shadow:0 0 14px -2px var(--cc)}
+input[type=text],input[type=number]{background:transparent;border:1px solid var(--bd);border-radius:10px;padding:9px 10px;width:100%;min-width:0}
+/* tabs */
+.tabs{display:flex;gap:6px;margin-bottom:10px}
+.tabs button{flex:1;background:transparent;border:1px solid var(--bd);border-radius:10px;padding:9px;cursor:pointer;font-weight:700}
+.tabs button.on{background:var(--btn);color:var(--btx);border-color:var(--btn)}
+.fx{display:flex;align-items:center;gap:10px;background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:12px 14px;margin-bottom:8px;cursor:pointer}
+.fx span{flex:1;font-weight:700}.fx b{font-size:13px;color:var(--mut)}
+.fx.act{border-color:var(--c1)}.fx.act b{color:var(--c1)}
+.fx i{font-style:normal;color:#dc2626;padding:0 6px;font-size:20px}
+h3{font-size:14px;color:var(--mut);margin:16px 0 8px;font-weight:700}
+table{width:100%;border-collapse:collapse;margin:8px 0}
+th{font-size:12px;color:var(--mut);font-weight:700;padding:4px}
+td{padding:4px;text-align:center}
+td input{text-align:center;padding:7px 4px}
+.tg{width:100%;border:1px solid var(--bd);background:transparent;border-radius:8px;padding:8px 4px;cursor:pointer;color:var(--mut)}
+.tg.on{background:var(--btn);color:var(--btx);border-color:var(--btn)}
+.x{background:transparent;border:0;color:#dc2626;font-size:20px;cursor:pointer}
+.add{border:1px dashed var(--mut);background:transparent;border-radius:10px;padding:8px;width:100%;cursor:pointer;color:var(--mut)}
+.row2{display:flex;gap:8px}.row2 .btn{margin-top:8px}
+pre{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:10px;direction:ltr;text-align:left;font-size:13px;margin:8px 0;white-space:pre-wrap}
+#msg{min-height:22px;font-size:13px;color:var(--c1)}
+audio{width:100%;margin:12px 0 0}
+input[type=range]{width:100%;accent-color:var(--c1)}
+.lnk{display:block;text-align:center;font-size:12px;color:var(--mut);margin:8px 0;cursor:pointer;text-decoration:underline}
+.tr{display:flex;align-items:center;gap:6px;background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:8px;margin-top:12px}
+.tr #nt{flex:1;text-align:center;font-weight:700;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sm{background:transparent;border:1px solid var(--bd);border-radius:10px;padding:6px 10px;cursor:pointer;font-size:14px}
+.sm.on{background:var(--btn);color:var(--btx);border-color:var(--btn)}
+.lh{display:flex;justify-content:space-between;align-items:center;margin:16px 0 8px;font-weight:700;font-size:14px}
+.lh .sm{margin-inline-start:6px}
+#lib>input{margin-bottom:8px}
+#pl{position:relative;max-height:340px;overflow-y:auto;border:1px solid var(--bd);border-radius:12px;background:var(--card)}
+.trk{display:flex;align-items:center;gap:10px;padding:10px 12px;border-bottom:1px solid var(--bd);cursor:pointer}
+.trk:last-child{border-bottom:0}
+.trk em{font-style:normal;color:var(--mut);font-size:12px;min-width:26px;text-align:center}
+.trk span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.trk.act{background:color-mix(in srgb,var(--c1) 14%,transparent);font-weight:700}
+.trk.act em{color:var(--c1)}
+.trk u{display:inline-block;width:3px;height:12px;background:var(--c1);margin:0 1px;vertical-align:middle;animation:eq .7s ease-in-out infinite alternate}
+.trk u:nth-child(2){animation-delay:.2s}.trk u:nth-child(3){animation-delay:.4s}
+@keyframes eq{from{height:4px}to{height:14px}}
+@media (prefers-reduced-motion:reduce){.trk u{animation:none}}
+#pl p{padding:12px;margin:0}
+details{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:10px 12px;margin-top:14px}
+summary{cursor:pointer;font-weight:700;font-size:14px}
+details label{display:flex;align-items:center;gap:8px;margin:10px 0 4px;font-size:14px}
+details input[type=checkbox]{width:18px;height:18px;accent-color:var(--c1)}
+details small{display:block;color:var(--mut);font-size:12px;margin-top:6px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header id="hd" hidden><b id="hb"></b><span class="bd" id="bd">…</span></header>
+
+<section id="splash">
+<div class="sp-glow g0"></div><div class="sp-glow g1"></div>
+<div class="sp-in"><div class="sp-row"><i></i><h1 id="brand"></h1><i></i></div><div class="sp-line"></div><div id="slogan"></div></div>
+<div class="bar"><i></i></div>
+</section>
+
+<section id="conn" hidden>
+<h2>دستگاه پیدا نشد</h2>
+<p>وای‌فای گوشی را به شبکه دستگاه وصل کنید (نام شبکه روی کیت یا کارتن نوشته شده). با اتصال، خودکار ادامه می‌دهیم.</p>
+<button class="btn" id="retry">تلاش دوباره</button>
+<button class="btn g" id="demo">حالت آزمایشی (بدون دستگاه)</button>
+</section>
+
+<section id="veh" hidden>
+<h2>کیت روی چه وسیله‌ای نصب است؟</h2>
+<p>این انتخاب فقط یک بار پرسیده می‌شود.</p>
+<div class="pick"><button data-v="car"><span>🚗</span>ماشین</button><button data-v="bike"><span>🏍️</span>موتور</button></div>
+</section>
+
+<section id="name" hidden>
+<h2>نام‌گذاری کانال‌ها</h2>
+<p>روی هر کانال بزنید تا چراغ مربوط روشن شود، بعد اسمش را بنویسید.</p>
+<div id="st1"></div>
+<div id="chs"></div>
+<button class="btn" id="saveN">ذخیره و ادامه</button>
+</section>
+
+<section id="main" hidden>
+<div id="st2"></div>
+<div class="tabs"><button class="on" data-t="p1">افکت‌های آماده</button><button data-t="p2">ساخت افکت</button><button data-t="p3">موزیک</button></div>
+<div id="p1"><div id="fxl"></div></div>
+<div id="p2" hidden>
+<input type="text" id="fname" placeholder="نام افکت">
+<table id="tb"></table>
+<button class="add" id="addr">+ افزودن ردیف</button>
+<div class="row2"><button class="btn g" id="pv">پیش‌نمایش</button><button class="btn" id="sv">ذخیره افکت</button></div>
+<button class="btn g" id="csvb">نمایش خروجی CSV</button>
+<pre id="csv" hidden></pre>
+<div id="msg"></div>
+</div>
+<div id="p3" hidden>
+<p>آهنگ‌های گوشی را انتخاب و پخش کنید؛ چراغ‌ها با ریتم آهنگ روشن و خاموش می‌شوند. کانال اول با صدای بم (ضرب) و کانال دوم با صدای میانی و بالا (ملودی و خواننده) می‌زند.</p>
+<label class="btn g" style="display:block;text-align:center;cursor:pointer">📁 انتخاب پوشه‌ی آهنگ‌ها<input type="file" id="mf" webkitdirectory multiple hidden></label>
+<label class="lnk">گوشی پوشه را نمی‌پذیرد؟ چند آهنگ را انتخاب کنید<input type="file" id="mf2" accept="audio/*" multiple hidden></label>
+<div class="tr"><button class="sm" id="pr" aria-label="قبلی">⏮</button><span id="nt">آهنگی انتخاب نشده</span><button class="sm" id="nx" aria-label="بعدی">⏭</button><button class="sm" id="shb" aria-label="تصادفی" title="تصادفی">🔀</button><button class="sm" id="rpb" aria-label="تکرار لیست" title="تکرار لیست">🔁</button></div>
+<audio id="au" controls></audio>
+<h3>حساسیت ریتم</h3><input type="range" id="sens" min="10" max="100" value="60" aria-label="حساسیت ریتم">
+<details id="adv"><summary>⚙️ تنظیمات پیشرفته</summary>
+<label><input type="checkbox" id="ster"> حالت استریو (چپ و راست)</label>
+<small>چراغ هر سمت با صدای همان سمت آهنگ می‌زند. اگر آهنگ بیشتر از سمت راست پخش شود، چراغ راست بیشتر روشن می‌شود. در این حالت جداسازی بم و زیر غیرفعال است.</small>
+<div id="sopt" hidden>
+<h3>شدت جداسازی چپ و راست</h3><input type="range" id="sep" min="0" max="100" value="60" aria-label="شدت جداسازی">
+<label><input type="checkbox" id="swp"> جابه‌جا کردن چپ و راست</label>
+</div>
+</details>
+<div id="lib" hidden>
+<div class="lh"><span id="lc"></span><span id="lbt"><button class="sm" id="pa">پخش همه</button><button class="sm" id="sh">پخش تصادفی</button></span></div>
+<input type="text" id="q" placeholder="جستجوی آهنگ…" aria-label="جستجو">
+<div id="pl"></div>
+</div>
+</div>
+<button class="btn g" id="rst" style="margin-top:22px">تنظیم مجدد کانال‌ها و وسیله</button>
+</section>
+</div>
+
+<script>
+const CFG={brand:'Mahz',slogan:'شعار شما اینجا',ip:'192.168.4.1',n:2};
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let st={veh:'',names:[],fx:[]},online=false,demo=false,lamps=[0,0],timer=null,cur=null,rows=[[0,1,200],[1,0,1000]];
+const COL=['#38bdf8','#ffb020'];
+const PRE=[
+{name:'چشمک متناوب',steps:[[1,0,300],[0,1,300]]},
+{name:'فلاشر دوتایی',steps:[[1,1,350],[0,0,350]]},
+{name:'پلیس',steps:[[1,0,70],[0,0,70],[1,0,70],[0,0,70],[0,1,70],[0,0,70],[0,1,70],[0,0,70]]},
+{name:'تپش سریع',steps:[[1,1,50],[0,0,150]]},
+{name:'خوش‌آمد',steps:[[1,0,150],[0,1,150],[1,1,500],[0,0,300]]},
+{name:'روشن ثابت',steps:[[1,1,1000]]}];
+
+function load(){try{const j=localStorage.getItem('kit');if(j)st=Object.assign(st,JSON.parse(j))}catch(e){}}
+function save(){try{localStorage.setItem('kit',JSON.stringify(st))}catch(e){}}
+function show(id){$$('section').forEach(s=>s.hidden=s.id!==id);$('#hd').hidden=id==='splash'}
+
+/* device */
+async function dev(p){
+ if(demo)return true;
+ try{const c=new AbortController();setTimeout(()=>c.abort(),2500);
+  await fetch('http://'+CFG.ip+p,{mode:'no-cors',signal:c.signal});return true}catch(e){return false}
+}
+async function check(){
+ if(demo){badge();return}
+ online=await dev('/ping');badge();
+}
+function badge(){const b=$('#bd');b.className='bd '+(demo?'dm':online?'ok':'no');b.textContent=demo?'آزمایشی':online?'متصل':'قطع'}
+
+/* stage */
+const stage=document.createElement('div');stage.className='stage';
+function buildStage(){
+ const car='<rect x="30" y="76" width="240" height="66" rx="26" fill="#1f2937"/><path d="M72 78L97 34H203L228 78Z" fill="#2b3647"/><path d="M102 40H198L215 72H85Z" fill="#0a0d12"/><circle cx="80" cy="146" r="17" fill="#05070b"/><circle cx="220" cy="146" r="17" fill="#05070b"/>';
+ const bike='<rect x="140" y="64" width="20" height="62" rx="10" fill="#2b3647"/><rect x="62" y="56" width="176" height="8" rx="4" fill="#4b5563"/><circle cx="150" cy="78" r="16" fill="#1f2937"/><rect x="138" y="126" width="24" height="40" rx="10" fill="#05070b"/>';
+ const b=st.veh==='bike',P=b?[[62,60],[238,60]]:[[62,110],[238,110]];
+ stage.innerHTML='<svg viewBox="0 0 300 180" role="img" aria-label="پیش‌نمایش">'+(b?bike:car)+
+ P.map((p,i)=>'<circle id="lamp'+i+'" cx="'+p[0]+'" cy="'+p[1]+'" r="13" fill="#3a4252"/><text x="'+p[0]+'" y="18" text-anchor="middle" font-size="12" fill="#8a93a5" font-family="Vazirmatn,Tahoma">'+esc(st.names[i]||'کانال '+(i+1))+'</text>').join('')+'</svg>';
+ lamps.forEach((v,i)=>setLamp(i,v));
+}
+function place(sel){buildStage();$(sel).appendChild(stage)}
+function setLamp(i,v){lamps[i]=v;const e=$('#lamp'+i);if(e){e.setAttribute('fill',v?COL[i]:'#3a4252');e.style.filter=v?'drop-shadow(0 0 10px '+COL[i]+')':'none'}}
+
+/* effects */
+const csv=s=>s.map(r=>r[CFG.n]+'\n'+r.slice(0,CFG.n).join(',')).join('\n');
+function stop(send=true){clearTimeout(timer);timer=null;cur=null;lamps.forEach((_,i)=>setLamp(i,0));if(send)dev('/stop');list();$('#pv').textContent='پیش‌نمایش'}
+function run(fx){
+ if(mus){mus=false;au.pause()}stop(false);cur=fx.name;let i=0;
+ const tick=()=>{const s=fx.steps[i%fx.steps.length];for(let k=0;k<CFG.n;k++)setLamp(k,s[k]);timer=setTimeout(tick,Math.max(20,+s[CFG.n]||20));i++};
+ tick();dev('/fx?d='+encodeURIComponent(csv(fx.steps)));list();
+}
+function all(){return PRE.concat(st.fx.map(f=>Object.assign({mine:1},f)))}
+function list(){
+ $('#fxl').innerHTML=all().map((f,i)=>'<div class="fx'+(cur===f.name?' act':'')+'" data-i="'+i+'"><span>'+esc(f.name)+'</span><b>'+(cur===f.name?'■ توقف':'▶ اجرا')+'</b>'+(f.mine?'<i data-del="'+(i-PRE.length)+'" title="حذف">×</i>':'')+'</div>').join('');
+}
+$('#fxl').onclick=e=>{
+ const d=e.target.dataset.del;
+ if(d!==undefined){const f=st.fx[+d];if(cur===f.name)stop();st.fx.splice(+d,1);save();list();return}
+ const el=e.target.closest('.fx');if(!el)return;
+ const f=all()[+el.dataset.i];cur===f.name?stop():run(f);
+};
+
+/* builder */
+function tbl(){
+ $('#tb').innerHTML='<tr>'+st.names.map(n=>'<th>'+esc(n)+'</th>').join('')+'<th>زمان (ms)</th><th></th></tr>'+
+ rows.map((r,k)=>'<tr>'+r.slice(0,CFG.n).map((v,c)=>'<td><button class="tg'+(v?' on':'')+'" data-k="'+k+'" data-c="'+c+'">'+(v?'روشن':'خاموش')+'</button></td>').join('')+
+ '<td><input type="number" min="20" step="10" value="'+r[CFG.n]+'" data-t="'+k+'" aria-label="زمان"></td><td><button class="x" data-r="'+k+'" aria-label="حذف ردیف">×</button></td></tr>').join('');
+}
+$('#tb').onclick=e=>{
+ const t=e.target;
+ if(t.dataset.k!==undefined){const r=rows[+t.dataset.k];r[+t.dataset.c]=r[+t.dataset.c]?0:1;tbl()}
+ else if(t.dataset.r!==undefined&&rows.length>1){rows.splice(+t.dataset.r,1);tbl()}
+};
+$('#tb').oninput=e=>{if(e.target.dataset.t!==undefined)rows[+e.target.dataset.t][CFG.n]=+e.target.value||20};
+$('#addr').onclick=()=>{const l=rows[rows.length-1];rows.push([l[0]?0:1,l[1]?0:1,500]);tbl()};
+$('#pv').onclick=()=>{cur==='__pv'?stop():run({name:'__pv',steps:rows.map(r=>r.slice())});$('#pv').textContent=cur==='__pv'?'توقف':'پیش‌نمایش'};
+$('#sv').onclick=()=>{
+ const n=$('#fname').value.trim();
+ if(!n){$('#msg').textContent='اول برای افکت یک اسم انتخاب کنید.';return}
+ if(all().some(f=>f.name===n)){$('#msg').textContent='این اسم قبلاً استفاده شده.';return}
+ st.fx.push({name:n,steps:rows.map(r=>r.slice())});save();list();
+ $('#msg').textContent='افکت «'+n+'» ذخیره شد و در لیست آماده‌هاست.';$('#fname').value='';
+};
+$('#csvb').onclick=()=>{const p=$('#csv');p.textContent=csv(rows);p.hidden=false;try{navigator.clipboard.writeText(p.textContent)}catch(e){}};
+$$('.tabs button').forEach(b=>b.onclick=()=>{
+ $$('.tabs button').forEach(x=>x.classList.toggle('on',x===b));
+ $('#p1').hidden=b.dataset.t!=='p1';$('#p2').hidden=b.dataset.t!=='p2';$('#p3').hidden=b.dataset.t!=='p3';
+});
+
+/* music */
+const au=$('#au');let ac,an,raf=0,mus=false,pl=[],pi=0,curU='',fh=[[],[]],pf=[0,0],prev,fb,anL,anR,fbL,fbR,prL,prR,hs=[[],[],[]],ps=[0,0],ster=false,lastOn=[0,0],onS=[0,0];
+
+function initAudio(){
+ if(ac){ac.resume();return}
+ ac=new (window.AudioContext||window.webkitAudioContext)();
+ an=ac.createAnalyser();an.fftSize=1024;an.smoothingTimeConstant=.1;fb=new Uint8Array(an.frequencyBinCount);prev=new Uint8Array(an.frequencyBinCount);
+ const sn=ac.createMediaElementSource(au);sn.connect(an);an.connect(ac.destination);
+ const up=ac.createGain();up.channelCount=2;up.channelCountMode='explicit';up.channelInterpretation='speakers';
+ const sp=ac.createChannelSplitter(2);sn.connect(up);up.connect(sp);
+ anL=ac.createAnalyser();anR=ac.createAnalyser();
+ [anL,anR].forEach(a=>{a.fftSize=1024;a.smoothingTimeConstant=.1});
+ sp.connect(anL,0);sp.connect(anR,1);
+ const N=an.frequencyBinCount;fbL=new Uint8Array(N);fbR=new Uint8Array(N);prL=new Uint8Array(N);prR=new Uint8Array(N);
+}
+function band(lo,hi){
+ const r=ac.sampleRate/an.fftSize,a=Math.max(1,Math.round(lo/r)),b=Math.max(a,Math.round(hi/r));
+ let s=0;for(let i=a;i<=b;i++)s+=fb[i];return s/(b-a+1);
+}
+function mloop(){if(ster)return sloop();
+ an.getByteFrequencyData(fb);
+ const t=performance.now(),K=2.4-$('#sens').value*.018,R=[[40,150],[1500,6000]],G=[150,90];
+ for(let k=0;k<CFG.n;k++){
+  const x=flx(R[k][0],R[k][1]),h=fh[k],n=h.length||1,m=h.reduce((a,b)=>a+b,0)/n,sd=Math.sqrt(h.reduce((a,b)=>a+(b-m)*(b-m),0)/n);
+  if(h.length>8&&x>m+K*sd+2&&x>pf[k]&&t-lastOn[k]>G[k]&&band(R[k][0],R[k][1])>25){lastOn[k]=t;onS[k]=1}
+  else if(onS[k]&&t-lastOn[k]>(k?80:110))onS[k]=0;
+  h.push(x);if(h.length>45)h.shift();pf[k]=x;
+  if(onS[k]!==lamps[k]){setLamp(k,onS[k]);dev('/set?c='+k+'&v='+onS[k])}
+ }
+ prev.set(fb);raf=requestAnimationFrame(mloop);
+}
+function flx(lo,hi){const r=ac.sampleRate/an.fftSize,a=Math.max(1,Math.round(lo/r)),b=Math.max(a,Math.round(hi/r));let s=0;for(let i=a;i<=b;i++)s+=Math.max(0,fb[i]-prev[i]);return s/(b-a+1)}
+function fx2(b,p,lo,hi){const r=ac.sampleRate/an.fftSize,a=Math.max(1,Math.round(lo/r)),e=Math.max(a,Math.round(hi/r));let s=0;for(let i=a;i<=e;i++)s+=Math.max(0,b[i]-p[i]);return s/(e-a+1)}
+function thr(a){const n=a.length||1,m=a.reduce((p,c)=>p+c,0)/n;return m+(2.4-$('#sens').value*.018)*Math.sqrt(a.reduce((p,c)=>p+(c-m)*(c-m),0)/n)+2}
+function sloop(){
+ anL.getByteFrequencyData(fbL);anR.getByteFrequencyData(fbR);
+ const t=performance.now(),s=$('#sep').value/100,x=[fx2(fbL,prL,60,6000),fx2(fbR,prR,60,6000)];
+ if($('#swp').checked)x.reverse();
+ const tc=thr(hs[2]);
+ for(let k=0;k<CFG.n;k++){
+  const th=thr(hs[k])*(1-s)+tc*s;
+  if(hs[k].length>8&&x[k]>th&&x[k]>ps[k]&&t-lastOn[k]>110){lastOn[k]=t;onS[k]=1}
+  else if(onS[k]&&t-lastOn[k]>100)onS[k]=0;
+  if(onS[k]!==lamps[k]){setLamp(k,onS[k]);dev('/set?c='+k+'&v='+onS[k])}
+ }
+ for(let k=0;k<CFG.n;k++){hs[k].push(x[k]);ps[k]=x[k]}
+ hs[2].push(Math.max(x[0],x[1]));hs.forEach(a=>{if(a.length>45)a.shift()});
+ prL.set(fbL);prR.set(fbR);raf=requestAnimationFrame(mloop);
+}
+$('#ster').onchange=e=>{ster=e.target.checked;$('#sopt').hidden=!ster};
+function stopM(){mus=false;cancelAnimationFrame(raf);raf=0;stop()}
+function plist(){
+ const q=$('#q').value.trim().toLowerCase();
+ const h=pl.map((f,i)=>({f,i})).filter(o=>!q||o.f.name.toLowerCase().includes(q)).map(o=>'<div class="trk'+(o.i===pi?' act':'')+'" data-i="'+o.i+'"><em>'+(o.i===pi&&!au.paused?'<u></u><u></u><u></u>':o.i+1)+'</em><span>'+esc(o.f.name.replace(/\.[^.]+$/,''))+'</span></div>').join('');
+ $('#pl').innerHTML=h||'<p>موردی پیدا نشد.</p>';
+}
+function loadT(i){mus=false;pi=i;if(curU)URL.revokeObjectURL(curU);curU=URL.createObjectURL(pl[i]);au.src=curU;$('#nt').textContent=pl[i].name.replace(/\.[^.]+$/,'');plist();au.play().catch(()=>{});const c=$('#pl'),a=c.querySelector('.act');if(a)c.scrollTop=a.offsetTop-c.clientHeight/2}
+let shuf=false,rep=true;
+const isA=f=>f.type.startsWith('audio/')||/\.(mp3|m4a|aac|wav|ogg|oga|opus|flac|weba)$/i.test(f.name);
+function sync(){$('#shb').classList.toggle('on',shuf);$('#rpb').classList.toggle('on',rep)}
+function setLib(fs){
+ const all=[...fs];
+ pl=all.filter(isA).sort((a,b)=>a.name.localeCompare(b.name,'fa',{numeric:true}));pi=-1;
+ const fo=all[0]&&all[0].webkitRelativePath?all[0].webkitRelativePath.split('/')[0]:'';
+ $('#lib').hidden=false;$('#q').value='';
+ $('#lc').textContent=pl.length?(fo?'«'+fo+'» · ':'')+pl.length+' آهنگ':'آهنگی پیدا نشد';
+ $('#lbt').hidden=!pl.length;$('#q').hidden=!pl.length;
+ plist();
+}
+function nextT(auto){
+ if(!pl.length)return;
+ let n;
+ if(shuf&&pl.length>1){do n=Math.floor(Math.random()*pl.length);while(n===pi)}
+ else n=pi+1;
+ if(n>=pl.length){if(rep)n=0;else{if(auto)stopM();return}}
+ loadT(n);
+}
+function prevT(){if(!pl.length)return;if(pi<0)return loadT(0);if(au.currentTime>3){au.currentTime=0;return}loadT(pi>0?pi-1:pl.length-1)}
+$('#mf').onchange=e=>{setLib(e.target.files);e.target.value=''};
+$('#mf2').onchange=e=>{setLib(e.target.files);e.target.value=''};
+$('#pr').onclick=prevT;$('#nx').onclick=()=>nextT(false);
+$('#shb').onclick=()=>{shuf=!shuf;sync()};$('#rpb').onclick=()=>{rep=!rep;sync()};
+$('#pa').onclick=()=>{shuf=false;sync();loadT(0)};
+$('#sh').onclick=()=>{shuf=true;sync();nextT(false)};
+$('#q').oninput=plist;
+au.addEventListener('play',plist);au.addEventListener('pause',plist);
+sync();
+$('#pl').onclick=e=>{const el=e.target.closest('.trk');if(el)loadT(+el.dataset.i)};
+au.onplay=()=>{initAudio();stop(false);mus=true;fh=[[],[]];pf=[0,0];prev.fill(0);prL.fill(0);prR.fill(0);hs=[[],[],[]];ps=[0,0];cancelAnimationFrame(raf);mloop()};
+au.onpause=()=>{if(mus)stopM()};
+au.onended=()=>nextT(true);
+
+/* flow */
+function route(){
+ if(!online&&!demo)return show('conn');
+ if(!st.veh||st.names.length<CFG.n)return show('veh');
+ main();
+}
+function main(){
+ stop();show('main');$('#hb').textContent=CFG.brand;place('#st2');tbl();list();
+}
+$$('#veh .pick button').forEach(b=>b.onclick=()=>{
+ st.veh=b.dataset.v;show('name');place('#st1');
+ $('#chs').innerHTML=Array.from({length:CFG.n},(_,i)=>'<div class="ch" style="--cc:'+COL[i]+'"><button data-i="'+i+'">کانال '+(i+1)+'</button><input type="text" placeholder="مثلاً چراغ سمت چپ" aria-label="نام کانال '+(i+1)+'"></div>').join('');
+});
+$('#chs').onclick=e=>{
+ const b=e.target.closest('button');if(!b)return;
+ const i=+b.dataset.i,on=lamps[i]?0:1;
+ $$('#chs button').forEach(x=>x.classList.remove('on'));
+ lamps.forEach((_,k)=>setLamp(k,0));
+ if(on){setLamp(i,1);b.classList.add('on')}
+ dev('/set?c='+i+'&v='+on);
+};
+$('#saveN').onclick=()=>{
+ st.names=$$('#chs input').map((x,i)=>x.value.trim()||'کانال '+(i+1));save();main();
+};
+$('#rst').onclick=e=>{
+ const b=e.target;
+ if(b.dataset.s){st.veh='';st.names=[];save();delete b.dataset.s;b.textContent='تنظیم مجدد کانال‌ها و وسیله';stop();show('veh')}
+ else{b.dataset.s=1;b.textContent='مطمئنید؟ دوباره بزنید';setTimeout(()=>{delete b.dataset.s;b.textContent='تنظیم مجدد کانال‌ها و وسیله'},3000)}
+};
+$('#retry').onclick=async()=>{await check();route()};
+$('#demo').onclick=()=>{demo=true;badge();route()};
+
+load();
+$('#brand').textContent=CFG.brand;$('#brand').classList.toggle('lat',/^[\x20-\x7e]+$/.test(CFG.brand));$('#slogan').textContent=CFG.slogan;$('#hb').textContent=CFG.brand;
+show('splash');
+const c0=check();setTimeout(async()=>{await c0;$('#splash').classList.add('out');setTimeout(route,450)},2900);
+setInterval(async()=>{
+ if(demo||$('#splash').hidden===false)return;
+ await check();
+ if(online&&!$('#conn').hidden)route();
+},5000);
+</script>
+</body>
+</html>

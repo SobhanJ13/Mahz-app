@@ -1,0 +1,190 @@
+package com.example.ui.screens
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.ui.theme.LedAmber
+import com.example.ui.theme.LedCyan
+import com.example.ui.theme.SpaceGroteskFontFamily
+
+@Composable
+fun SplashScreen(onSkip: () -> Unit) {
+    val progress = remember { Animatable(0f) }
+    val brandAlpha = remember { Animatable(0f) }
+
+    LaunchedEffect(Unit) {
+        brandAlpha.animateTo(1f, tween(900, easing = FastOutSlowInEasing))
+    }
+    LaunchedEffect(Unit) {
+        progress.animateTo(1f, tween(2100, easing = FastOutSlowInEasing))
+    }
+
+    val pulse = rememberInfiniteTransition(label = "ledPulse")
+    val cyanGlow by pulse.animateFloat(
+        initialValue = 0.25f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(650), RepeatMode.Reverse),
+        label = "cyan"
+    )
+    val amberGlow by pulse.animateFloat(
+        initialValue = 1f,
+        targetValue = 0.25f,
+        animationSpec = infiniteRepeatable(tween(650), RepeatMode.Reverse),
+        label = "amber"
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF05070B))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onSkip
+            )
+            .testTag("splash_screen")
+    ) {
+        // Ambient radial glows
+        Box(
+            modifier = Modifier
+                .size(280.dp)
+                .align(Alignment.CenterStart)
+                .background(
+                    Brush.radialGradient(
+                        listOf(LedCyan.copy(alpha = 0.22f * cyanGlow), Color.Transparent)
+                    )
+                )
+        )
+        Box(
+            modifier = Modifier
+                .size(280.dp)
+                .align(Alignment.CenterEnd)
+                .background(
+                    Brush.radialGradient(
+                        listOf(LedAmber.copy(alpha = 0.22f * amberGlow), Color.Transparent)
+                    )
+                )
+        )
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .alpha(brandAlpha.value)
+                .padding(horizontal = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(22.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(14.dp)
+                        .clip(CircleShape)
+                        .background(LedCyan.copy(alpha = cyanGlow))
+                )
+                Text(
+                    text = "MAHZ",
+                    fontFamily = SpaceGroteskFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 54.sp,
+                    letterSpacing = 6.sp,
+                    color = Color(0xFFE9EDF4)
+                )
+                Box(
+                    modifier = Modifier
+                        .size(14.dp)
+                        .clip(CircleShape)
+                        .background(LedAmber.copy(alpha = amberGlow))
+                )
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Box(
+                modifier = Modifier
+                    .width(220.dp)
+                    .height(2.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(Color.Transparent, LedCyan, LedAmber, Color.Transparent)
+                        )
+                    )
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Text(
+                text = "کنترلر هوشمند کیت روشنایی خودرو و موتور",
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color(0xFF94A3B8)
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 38.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(148.dp)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(Color(0xFF1A2230))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(progress.value)
+                        .height(4.dp)
+                        .background(Brush.horizontalGradient(listOf(LedCyan, LedAmber)))
+                )
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = "برای ورود لمس کنید",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0xFF64748B)
+            )
+        }
+    }
+}
