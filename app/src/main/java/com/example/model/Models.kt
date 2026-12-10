@@ -38,7 +38,7 @@ enum class AppDestination {
 
 enum class MainTab(val titleFa: String) {
     EFFECTS("افکت‌ها"),
-    BUILDER("ساخت افکت"),
+    BUILDER("شخصی‌سازی"),
     MUSIC("موزیک"),
     SETTINGS("تنظیمات")
 }

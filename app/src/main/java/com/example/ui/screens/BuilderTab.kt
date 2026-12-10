@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,14 +21,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -39,7 +35,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -50,20 +45,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.runtime.CompositionLocalProvider
 import com.example.model.EffectStep
-import com.example.model.LightEffect
 import com.example.ui.BuilderState
 import com.example.ui.theme.LedAmber
 import com.example.ui.theme.LedCyan
@@ -74,7 +61,6 @@ fun BuilderTab(
     builder: BuilderState,
     ch0Name: String,
     ch1Name: String,
-    speedMultiplier: Float,
     onNameChange: (String) -> Unit,
     onToggleStepChannel: (Int, Int) -> Unit,
     onUpdateDuration: (Int, Int) -> Unit,
@@ -82,17 +68,9 @@ fun BuilderTab(
     onDuplicateStep: (Int) -> Unit,
     onRemoveStep: (Int) -> Unit,
     onTogglePreview: () -> Unit,
-    onSaveEffect: () -> Unit,
-    onImportCsv: (String) -> Boolean
+    onSaveEffect: () -> Unit
 ) {
-    val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
-    var showCsvDialog by remember { mutableStateOf(false) }
-
     val totalMs = builder.steps.sumOf { it.clampedDuration() }
-    val currentCsv = remember(builder.steps, speedMultiplier) {
-        LightEffect(name = builder.effectName, steps = builder.steps).toCsv(speedMultiplier)
-    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -240,21 +218,6 @@ fun BuilderTab(
             }
         }
 
-        item {
-            OutlinedButton(
-                onClick = { showCsvDialog = true },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .minimumInteractiveComponentSize()
-                    .testTag("show_csv_button"),
-                shape = RoundedCornerShape(14.dp)
-            ) {
-                Icon(Icons.Default.Code, contentDescription = null)
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("خروجی / ورود CSV")
-            }
-        }
-
         if (!builder.statusMessage.isNullOrBlank()) {
             item {
                 Text(
@@ -267,95 +230,6 @@ fun BuilderTab(
         }
 
         item { Spacer(modifier = Modifier.height(14.dp)) }
-    }
-
-    if (showCsvDialog) {
-        var importMode by remember { mutableStateOf(false) }
-        var csvInput by remember { mutableStateOf(currentCsv) }
-
-        AlertDialog(
-            onDismissRequest = { showCsvDialog = false },
-            title = { Text(if (importMode) "ورود افکت از CSV" else "خروجی CSV کیت") },
-            text = {
-                Column {
-                    if (!importMode) {
-                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.background,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = currentCsv,
-                                    fontFamily = FontFamily.Monospace,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.padding(12.dp)
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
-                                onClick = {
-                                    clipboard.setText(AnnotatedString(currentCsv))
-                                },
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("کپی")
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                        type = "text/plain"
-                                        putExtra(Intent.EXTRA_TEXT, currentCsv)
-                                    }
-                                    context.startActivity(Intent.createChooser(sendIntent, "اشتراک‌گذاری CSV افکت"))
-                                },
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("ارسال")
-                            }
-                        }
-                    } else {
-                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                            OutlinedTextField(
-                                value = csvInput,
-                                onValueChange = { csvInput = it },
-                                label = { Text("CSV") },
-                                minLines = 5,
-                                maxLines = 8,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                if (importMode) {
-                    Button(onClick = {
-                        if (onImportCsv(csvInput)) {
-                            showCsvDialog = false
-                        }
-                    }) {
-                        Text("بارگذاری مراحل")
-                    }
-                } else {
-                    TextButton(onClick = { importMode = true }) {
-                        Text("ورود از CSV")
-                    }
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showCsvDialog = false }) {
-                    Text("بستن")
-                }
-            }
-        )
     }
 }
 

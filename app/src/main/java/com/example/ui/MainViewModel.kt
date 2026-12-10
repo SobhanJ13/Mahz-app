@@ -56,6 +56,7 @@ data class MainUiState(
     val destination: AppDestination = AppDestination.SPLASH,
     val activeTab: MainTab = MainTab.EFFECTS,
     val connectionMode: ConnectionMode = ConnectionMode.CHECKING,
+    val isWifiConnected: Boolean = false,
     val demoMode: Boolean = false,
     val lastLatencyMs: Long? = null,
     val lastCommandLog: String = "در انتظار برقراری ارتباط…",
@@ -210,7 +211,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun startAutoPolling() {
         pollingJob = viewModelScope.launch {
             while (isActive) {
-                delay(5000L)
+                val intervalMs = if (_uiState.value.destination == AppDestination.CONNECT) 2500L else 5000L
+                delay(intervalMs)
                 val s = _uiState.value
                 val recentlySentCommand =
                     SystemClock.elapsedRealtime() - espClient.lastRequestAtMs < 3000L
@@ -227,6 +229,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                         curr.copy(
                             connectionMode = updatedMode,
+                            isWifiConnected = result.wifiConnected,
                             lastLatencyMs = result.latencyMs,
                             destination = autoRoute
                         )
@@ -237,17 +240,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun probeDevice(ip: String, bindWifi: Boolean) {
-        _uiState.update { it.copy(connectionMode = ConnectionMode.CHECKING) }
+        _uiState.update {
+            it.copy(
+                connectionMode = ConnectionMode.CHECKING,
+                isWifiConnected = espClient.isWifiConnected()
+            )
+        }
         val result = espClient.ping(ip, bindWifi)
         _uiState.update { curr ->
             curr.copy(
                 connectionMode = if (curr.demoMode) ConnectionMode.DEMO
                 else if (result.online) ConnectionMode.ONLINE
                 else ConnectionMode.OFFLINE,
+                isWifiConnected = result.wifiConnected,
                 lastLatencyMs = result.latencyMs,
                 lastCommandLog = if (result.online) "پاسخ از ${result.endpoint} (${result.latencyMs}ms)"
+                else if (!result.wifiConnected) "وای‌فای گوشی متصل نیست"
                 else "عدم پاسخ از ${result.endpoint}"
             )
+        }
+    }
+
+    fun onAppResumed() {
+        val curr = _uiState.value
+        if (!curr.demoMode && curr.destination == AppDestination.CONNECT) {
+            retryConnection()
         }
     }
 

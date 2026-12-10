@@ -2,7 +2,6 @@ package com.example.ui.components
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -72,11 +71,13 @@ fun VehicleStage(
         label = "ch1Glow"
     )
 
+    val vehicleStageTag = if (vehicleType == VehicleType.CAR) "عقب پژو ۴۰۵" else "نمای عقب موتور"
+
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .semantics {
-                contentDescription = "پیش‌نمایش زنده چراغ‌های ${vehicleType.labelFa}"
+                contentDescription = "پیش‌نمایش زنده چراغ‌های $vehicleStageTag"
             },
         shape = RoundedCornerShape(22.dp),
         color = Color(0xFF070A10),
@@ -91,7 +92,7 @@ fun VehicleStage(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(166.dp)
+                    .height(172.dp)
                     .clip(RoundedCornerShape(16.dp))
                     .background(
                         Brush.verticalGradient(
@@ -105,17 +106,33 @@ fun VehicleStage(
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     drawStageGrid()
                     if (vehicleType == VehicleType.CAR) {
-                        drawSportCar(ch0Glow, ch1Glow)
+                        drawPeugeot405Rear(ch0Glow, ch1Glow)
                     } else {
-                        drawSportBike(ch0Glow, ch1Glow)
+                        drawMotorcycleRear(ch0Glow, ch1Glow)
                     }
+                }
+
+                // Subtle vehicle model tag in top-start corner
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = 10.dp, top = 8.dp)
+                        .background(Color(0x99111622), RoundedCornerShape(99.dp))
+                        .border(1.dp, Color(0xFF283347), RoundedCornerShape(99.dp))
+                        .padding(horizontal = 9.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = vehicleStageTag,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF9AA4B6)
+                    )
                 }
 
                 if (!activeEffectLabel.isNullOrBlank()) {
                     Box(
                         modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .padding(top = 8.dp)
+                            .align(Alignment.TopEnd)
+                            .padding(end = 10.dp, top = 8.dp)
                             .background(Color(0xAA131822), RoundedCornerShape(99.dp))
                             .border(1.dp, LedAmber.copy(alpha = 0.45f), RoundedCornerShape(99.dp))
                             .padding(horizontal = 10.dp, vertical = 3.dp)
@@ -220,169 +237,388 @@ private fun ChannelStagePill(
 
 private fun DrawScope.drawStageGrid() {
     val step = size.width / 12f
-    val gridColor = Color(0xFF1A2232).copy(alpha = 0.45f)
+    val gridColor = Color(0xFF1A2232).copy(alpha = 0.4f)
     var x = step
     while (x < size.width) {
         drawLine(gridColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
         x += step
     }
-    val horizonY = size.height * 0.80f
+    val horizonY = size.height * 0.82f
     drawLine(
         brush = Brush.horizontalGradient(
             colors = listOf(Color.Transparent, Color(0xFF293548), Color.Transparent)
         ),
-        start = Offset(size.width * 0.06f, horizonY),
-        end = Offset(size.width * 0.94f, horizonY),
+        start = Offset(size.width * 0.05f, horizonY),
+        end = Offset(size.width * 0.95f, horizonY),
         strokeWidth = 2f
     )
 }
 
-private fun DrawScope.drawSportCar(ch0Glow: Float, ch1Glow: Float) {
+/**
+ * Iconic Peugeot 405 Rear View:
+ * Classic sedan C-pillar silhouette, rear defroster glass, high trunk decklid,
+ * wide horizontal smoked/red wraparound taillights, center garnish & license plate,
+ * black bumper trim strip, and left exhaust tip.
+ */
+private fun DrawScope.drawPeugeot405Rear(ch0Glow: Float, ch1Glow: Float) {
     val w = size.width
     val h = size.height
     val cx = w / 2f
 
-    // Floor ambient glow reflections under headlights
+    // Ground asphalt glow under left & right taillights
     if (ch0Glow > 0.01f) {
         drawOval(
             brush = Brush.radialGradient(
-                colors = listOf(LedCyan.copy(alpha = 0.35f * ch0Glow), Color.Transparent),
+                colors = listOf(LedCyan.copy(alpha = 0.42f * ch0Glow), Color.Transparent),
                 center = Offset(cx - w * 0.25f, h * 0.83f),
-                radius = w * 0.22f
+                radius = w * 0.24f
             ),
-            topLeft = Offset(cx - w * 0.45f, h * 0.68f),
-            size = Size(w * 0.4f, h * 0.28f)
+            topLeft = Offset(cx - w * 0.47f, h * 0.67f),
+            size = Size(w * 0.44f, h * 0.30f)
         )
     }
     if (ch1Glow > 0.01f) {
         drawOval(
             brush = Brush.radialGradient(
-                colors = listOf(LedAmber.copy(alpha = 0.35f * ch1Glow), Color.Transparent),
+                colors = listOf(LedAmber.copy(alpha = 0.42f * ch1Glow), Color.Transparent),
                 center = Offset(cx + w * 0.25f, h * 0.83f),
-                radius = w * 0.22f
+                radius = w * 0.24f
             ),
-            topLeft = Offset(cx + w * 0.05f, h * 0.68f),
-            size = Size(w * 0.4f, h * 0.28f)
+            topLeft = Offset(cx + w * 0.03f, h * 0.67f),
+            size = Size(w * 0.44f, h * 0.30f)
         )
     }
 
-    // Wheels
-    val wheelW = w * 0.105f
-    val wheelH = h * 0.18f
-    drawRoundRect(
-        color = Color(0xFF04060A),
-        topLeft = Offset(cx - w * 0.34f, h * 0.67f),
-        size = Size(wheelW, wheelH),
-        cornerRadius = CornerRadius(10f, 10f)
-    )
-    drawRoundRect(
-        color = Color(0xFF04060A),
-        topLeft = Offset(cx + w * 0.34f - wheelW, h * 0.67f),
-        size = Size(wheelW, wheelH),
-        cornerRadius = CornerRadius(10f, 10f)
+    // Subtle chassis shadow
+    drawOval(
+        color = Color(0xAA020408),
+        topLeft = Offset(cx - w * 0.38f, h * 0.77f),
+        size = Size(w * 0.76f, h * 0.11f)
     )
 
-    // Side mirrors
+    // Rear Tires (Left & Right)
+    val tireW = w * 0.095f
+    val tireH = h * 0.17f
     drawRoundRect(
-        color = Color(0xFF1E2736),
-        topLeft = Offset(cx - w * 0.33f, h * 0.39f),
-        size = Size(w * 0.07f, h * 0.075f),
-        cornerRadius = CornerRadius(8f, 8f)
+        color = Color(0xFF04060A),
+        topLeft = Offset(cx - w * 0.345f, h * 0.69f),
+        size = Size(tireW, tireH),
+        cornerRadius = CornerRadius(9f, 9f)
     )
     drawRoundRect(
-        color = Color(0xFF1E2736),
-        topLeft = Offset(cx + w * 0.26f, h * 0.39f),
-        size = Size(w * 0.07f, h * 0.075f),
-        cornerRadius = CornerRadius(8f, 8f)
+        color = Color(0xFF04060A),
+        topLeft = Offset(cx + w * 0.345f - tireW, h * 0.69f),
+        size = Size(tireW, tireH),
+        cornerRadius = CornerRadius(9f, 9f)
     )
 
-    // Cabin / Roof
+    // Exhaust tip (left side under bumper, iconic 405 detail)
+    drawRoundRect(
+        color = Color(0xFF475569),
+        topLeft = Offset(cx - w * 0.23f, h * 0.755f),
+        size = Size(w * 0.038f, h * 0.036f),
+        cornerRadius = CornerRadius(6f, 6f)
+    )
+    drawCircle(
+        color = Color(0xFF06090F),
+        radius = w * 0.010f,
+        center = Offset(cx - w * 0.211f, h * 0.773f)
+    )
+
+    // Side Mirrors (subtle silhouette outside C-pillars)
+    drawRoundRect(
+        color = Color(0xFF1F2937),
+        topLeft = Offset(cx - w * 0.335f, h * 0.37f),
+        size = Size(w * 0.055f, h * 0.055f),
+        cornerRadius = CornerRadius(7f, 7f)
+    )
+    drawRoundRect(
+        color = Color(0xFF1F2937),
+        topLeft = Offset(cx + w * 0.28f, h * 0.37f),
+        size = Size(w * 0.055f, h * 0.055f),
+        cornerRadius = CornerRadius(7f, 7f)
+    )
+
+    // Cabin / Roof + Classic 405 Trapezoidal C-pillars
     val cabinPath = Path().apply {
-        moveTo(cx - w * 0.27f, h * 0.47f)
-        lineTo(cx - w * 0.17f, h * 0.22f)
-        lineTo(cx + w * 0.17f, h * 0.22f)
-        lineTo(cx + w * 0.27f, h * 0.47f)
-        close()
-    }
-    drawPath(cabinPath, color = Color(0xFF232E40))
-
-    // Windshield
-    val glassPath = Path().apply {
-        moveTo(cx - w * 0.225f, h * 0.45f)
-        lineTo(cx - w * 0.145f, h * 0.255f)
-        lineTo(cx + w * 0.145f, h * 0.255f)
-        lineTo(cx + w * 0.225f, h * 0.45f)
+        moveTo(cx - w * 0.285f, h * 0.455f)
+        lineTo(cx - w * 0.215f, h * 0.215f)
+        lineTo(cx + w * 0.215f, h * 0.215f)
+        lineTo(cx + w * 0.285f, h * 0.455f)
         close()
     }
     drawPath(
-        glassPath,
-        brush = Brush.verticalGradient(listOf(Color(0xFF101826), Color(0xFF090D14)))
+        path = cabinPath,
+        brush = Brush.verticalGradient(listOf(Color(0xFF2D3A4F), Color(0xFF1E2736)))
     )
-
-    // Main Front Body / Bumper
-    val bodyRectTop = h * 0.45f
-    val bodyH = h * 0.31f
-    drawRoundRect(
-        brush = Brush.verticalGradient(listOf(Color(0xFF283447), Color(0xFF18202E))),
-        topLeft = Offset(cx - w * 0.36f, bodyRectTop),
-        size = Size(w * 0.72f, bodyH),
-        cornerRadius = CornerRadius(28f, 28f)
-    )
-
-    // Hood contour lines
-    drawLine(
-        color = Color(0xFF36455E),
-        start = Offset(cx - w * 0.18f, h * 0.46f),
-        end = Offset(cx - w * 0.13f, h * 0.57f),
-        strokeWidth = 2f
-    )
-    drawLine(
-        color = Color(0xFF36455E),
-        start = Offset(cx + w * 0.18f, h * 0.46f),
-        end = Offset(cx + w * 0.13f, h * 0.57f),
-        strokeWidth = 2f
-    )
-
-    // Front Grille
-    drawRoundRect(
-        color = Color(0xFF0A0E16),
-        topLeft = Offset(cx - w * 0.14f, h * 0.57f),
-        size = Size(w * 0.28f, h * 0.13f),
-        cornerRadius = CornerRadius(12f, 12f)
-    )
-    drawRoundRect(
-        color = Color(0xFF303D52),
-        topLeft = Offset(cx - w * 0.14f, h * 0.57f),
-        size = Size(w * 0.28f, h * 0.13f),
-        cornerRadius = CornerRadius(12f, 12f),
+    drawPath(
+        path = cabinPath,
+        color = Color(0xFF3E4E68),
         style = Stroke(width = 1.5f)
     )
 
-    // Headlights (Left = Channel 0 Cyan, Right = Channel 1 Amber)
-    val leftLampCenter = Offset(cx - w * 0.265f, h * 0.585f)
-    val rightLampCenter = Offset(cx + w * 0.265f, h * 0.585f)
+    // Rear Windshield
+    val glassPath = Path().apply {
+        moveTo(cx - w * 0.245f, h * 0.44f)
+        lineTo(cx - w * 0.188f, h * 0.245f)
+        lineTo(cx + w * 0.188f, h * 0.245f)
+        lineTo(cx + w * 0.245f, h * 0.44f)
+        close()
+    }
+    drawPath(
+        path = glassPath,
+        brush = Brush.verticalGradient(listOf(Color(0xFF0C121D), Color(0xFF070A10)))
+    )
 
-    drawLampPod(center = leftLampCenter, radius = w * 0.042f, color = LedCyan, glow = ch0Glow)
-    drawLampPod(center = rightLampCenter, radius = w * 0.042f, color = LedAmber, glow = ch1Glow)
+    // Rear defroster lines inside windshield
+    for (row in 1..4) {
+        val y = h * (0.26f + row * 0.036f)
+        val inset = w * (0.19f + row * 0.009f)
+        drawLine(
+            color = Color(0xFF243044).copy(alpha = 0.55f),
+            start = Offset(cx - inset, y),
+            end = Offset(cx + inset, y),
+            strokeWidth = 1f
+        )
+    }
 
-    // Sleek DRL Accent Bars
+    // Main Rear Quarter & Trunk Body (boxy 405 shoulders)
+    val bodyPath = Path().apply {
+        moveTo(cx - w * 0.355f, h * 0.455f)
+        lineTo(cx + w * 0.355f, h * 0.455f)
+        lineTo(cx + w * 0.370f, h * 0.61f)
+        lineTo(cx + w * 0.355f, h * 0.745f)
+        lineTo(cx - w * 0.355f, h * 0.745f)
+        lineTo(cx - w * 0.370f, h * 0.61f)
+        close()
+    }
+    drawPath(
+        path = bodyPath,
+        brush = Brush.verticalGradient(
+            listOf(Color(0xFF324056), Color(0xFF222C3D), Color(0xFF171E2B))
+        )
+    )
+    drawPath(
+        path = bodyPath,
+        color = Color(0xFF475773),
+        style = Stroke(width = 1.5f)
+    )
+
+    // Subtle 405 Trunk Lip Highlight
     drawLine(
-        color = if (ch0Glow > 0.05f) LedCyan.copy(alpha = 0.4f + 0.6f * ch0Glow) else Color(0xFF354256),
-        start = Offset(cx - w * 0.32f, h * 0.525f),
-        end = Offset(cx - w * 0.20f, h * 0.555f),
-        strokeWidth = 5f,
-        cap = StrokeCap.Round
+        color = Color(0xFF5A6D8C),
+        start = Offset(cx - w * 0.33f, h * 0.46f),
+        end = Offset(cx + w * 0.33f, h * 0.46f),
+        strokeWidth = 2f
+    )
+
+    // Trunk Lid Vertical Seams
+    drawLine(
+        color = Color(0xFF121824),
+        start = Offset(cx - w * 0.21f, h * 0.455f),
+        end = Offset(cx - w * 0.21f, h * 0.64f),
+        strokeWidth = 1.5f
     )
     drawLine(
-        color = if (ch1Glow > 0.05f) LedAmber.copy(alpha = 0.4f + 0.6f * ch1Glow) else Color(0xFF354256),
-        start = Offset(cx + w * 0.32f, h * 0.525f),
-        end = Offset(cx + w * 0.20f, h * 0.555f),
-        strokeWidth = 5f,
+        color = Color(0xFF121824),
+        start = Offset(cx + w * 0.21f, h * 0.455f),
+        end = Offset(cx + w * 0.21f, h * 0.64f),
+        strokeWidth = 1.5f
+    )
+
+    // Center Smoked Garnish Panel between Taillights (Signature 405 SLX/GLX look)
+    drawRoundRect(
+        color = Color(0xFF0E131D),
+        topLeft = Offset(cx - w * 0.145f, h * 0.495f),
+        size = Size(w * 0.29f, h * 0.12f),
+        cornerRadius = CornerRadius(6f, 6f)
+    )
+    drawRoundRect(
+        color = Color(0xFF2B374C),
+        topLeft = Offset(cx - w * 0.145f, h * 0.495f),
+        size = Size(w * 0.29f, h * 0.12f),
+        cornerRadius = CornerRadius(6f, 6f),
+        style = Stroke(width = 1.2f)
+    )
+
+    // License Plate Frame inside center recess
+    drawRoundRect(
+        color = Color(0xFF1A2232),
+        topLeft = Offset(cx - w * 0.088f, h * 0.525f),
+        size = Size(w * 0.176f, h * 0.068f),
+        cornerRadius = CornerRadius(5f, 5f)
+    )
+    drawRoundRect(
+        color = Color(0xFF64748B),
+        topLeft = Offset(cx - w * 0.088f, h * 0.525f),
+        size = Size(w * 0.176f, h * 0.068f),
+        cornerRadius = CornerRadius(5f, 5f),
+        style = Stroke(width = 1.4f)
+    )
+    // Minimalist plate strip accent (Iranian blue left band + digits placeholder)
+    drawRoundRect(
+        color = LedCyan.copy(alpha = 0.65f),
+        topLeft = Offset(cx - w * 0.085f, h * 0.528f),
+        size = Size(w * 0.020f, h * 0.062f),
+        cornerRadius = CornerRadius(3f, 3f)
+    )
+    drawLine(
+        color = Color(0xFFCBD5E1),
+        start = Offset(cx - w * 0.052f, h * 0.558f),
+        end = Offset(cx + w * 0.068f, h * 0.558f),
+        strokeWidth = 3f,
         cap = StrokeCap.Round
+    )
+
+    // Classic Peugeot 405 Badge above trunk garnish
+    drawRoundRect(
+        color = Color(0xFF94A3B8),
+        topLeft = Offset(cx - w * 0.014f, h * 0.472f),
+        size = Size(w * 0.028f, h * 0.017f),
+        cornerRadius = CornerRadius(3f, 3f)
+    )
+
+    // Signature Peugeot 405 Wide Horizontal Taillight Clusters
+    val tailTop = h * 0.492f
+    val tailH = h * 0.126f
+    val tailW = w * 0.195f
+
+    drawPeugeot405TaillightCluster(
+        topLeft = Offset(cx - w * 0.348f, tailTop),
+        size = Size(tailW, tailH),
+        color = LedCyan,
+        glow = ch0Glow,
+        isLeft = true
+    )
+
+    drawPeugeot405TaillightCluster(
+        topLeft = Offset(cx + w * 0.348f - tailW, tailTop),
+        size = Size(tailW, tailH),
+        color = LedAmber,
+        glow = ch1Glow,
+        isLeft = false
+    )
+
+    // Classic Black Bumper Rubbing Strip across rear bumper
+    drawRoundRect(
+        color = Color(0xFF0A0D14),
+        topLeft = Offset(cx - w * 0.365f, h * 0.648f),
+        size = Size(w * 0.73f, h * 0.044f),
+        cornerRadius = CornerRadius(8f, 8f)
+    )
+    // Bumper lower lip edge
+    drawLine(
+        color = Color(0xFF2B374C),
+        start = Offset(cx - w * 0.345f, h * 0.738f),
+        end = Offset(cx + w * 0.345f, h * 0.738f),
+        strokeWidth = 2f
     )
 }
 
-private fun DrawScope.drawSportBike(ch0Glow: Float, ch1Glow: Float) {
+private fun DrawScope.drawPeugeot405TaillightCluster(
+    topLeft: Offset,
+    size: Size,
+    color: Color,
+    glow: Float,
+    isLeft: Boolean
+) {
+    val center = Offset(topLeft.x + size.width / 2f, topLeft.y + size.height / 2f)
+
+    // Outer bloom halo when active
+    if (glow > 0.02f) {
+        drawOval(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    color.copy(alpha = 0.75f * glow),
+                    color.copy(alpha = 0.25f * glow),
+                    Color.Transparent
+                ),
+                center = center,
+                radius = size.width * 1.15f
+            ),
+            topLeft = Offset(center.x - size.width * 1.1f, center.y - size.height * 1.6f),
+            size = Size(size.width * 2.2f, size.height * 3.2f)
+        )
+    }
+
+    // Smoked Taillight Housing
+    drawRoundRect(
+        color = Color(0xFF141822),
+        topLeft = topLeft,
+        size = size,
+        cornerRadius = CornerRadius(9f, 9f)
+    )
+
+    // Upper Indicator / Reverse Strip (Horizontal Peugeot 405 signature division)
+    val upperH = size.height * 0.44f
+    val lowerH = size.height * 0.44f
+    val pad = 3.5f
+
+    drawRoundRect(
+        color = if (glow > 0.05f) color.copy(alpha = 0.3f + 0.7f * glow) else Color(0xFF2A3242),
+        topLeft = Offset(topLeft.x + pad, topLeft.y + pad),
+        size = Size(size.width - pad * 2, upperH - pad),
+        cornerRadius = CornerRadius(5f, 5f)
+    )
+
+    // Lower Red/Tail Brake Strip (lights up intensely with channel glow)
+    val lowerInactive = Color(0xFF4A1821)
+    drawRoundRect(
+        color = if (glow > 0.05f) color else lowerInactive,
+        topLeft = Offset(topLeft.x + pad, topLeft.y + size.height - lowerH),
+        size = Size(size.width - pad * 2, lowerH - pad),
+        cornerRadius = CornerRadius(5f, 5f)
+    )
+
+    // Segmented LED Ribs inside the cluster (3 crisp vertical/angled cells)
+    val segCount = 3
+    val segW = (size.width - pad * 4) / segCount
+    for (s in 0 until segCount) {
+        val sx = topLeft.x + pad * 1.4f + s * segW
+        if (glow > 0.1f) {
+            drawRoundRect(
+                color = Color.White.copy(alpha = 0.75f * glow),
+                topLeft = Offset(sx + 2f, topLeft.y + size.height * 0.25f),
+                size = Size((segW - 4f).coerceAtLeast(3f), size.height * 0.50f),
+                cornerRadius = CornerRadius(3f, 3f)
+            )
+        }
+        // Divider rib line
+        if (s > 0) {
+            drawLine(
+                color = Color(0xFF0A0D14),
+                start = Offset(sx, topLeft.y + 2f),
+                end = Offset(sx, topLeft.y + size.height - 2f),
+                strokeWidth = 2f
+            )
+        }
+    }
+
+    // Outer metallic housing border
+    drawRoundRect(
+        color = if (glow > 0.05f) color.copy(alpha = 0.85f) else Color(0xFF3E4B61),
+        topLeft = topLeft,
+        size = size,
+        cornerRadius = CornerRadius(9f, 9f),
+        style = Stroke(width = 1.6f)
+    )
+
+    // Corner reflector accent on outer edge
+    val cornerX = if (isLeft) topLeft.x + 4f else topLeft.x + size.width - 7f
+    drawLine(
+        color = Color(0xFF080B10).copy(alpha = 0.6f),
+        start = Offset(cornerX, topLeft.y + 4f),
+        end = Offset(cornerX, topLeft.y + size.height - 4f),
+        strokeWidth = 2f
+    )
+}
+
+/**
+ * Rear Sport Motorcycle View:
+ * Wide rear tire, swingarm & mudguard, dual exhausts, pointed tail fairing,
+ * center brake light, and left/right rear turn signal pods.
+ */
+private fun DrawScope.drawMotorcycleRear(ch0Glow: Float, ch1Glow: Float) {
     val w = size.width
     val h = size.height
     val cx = w / 2f
@@ -391,79 +627,128 @@ private fun DrawScope.drawSportBike(ch0Glow: Float, ch1Glow: Float) {
     if (ch0Glow > 0.01f) {
         drawOval(
             brush = Brush.radialGradient(
-                colors = listOf(LedCyan.copy(alpha = 0.36f * ch0Glow), Color.Transparent),
-                center = Offset(cx - w * 0.22f, h * 0.80f),
-                radius = w * 0.18f
+                colors = listOf(LedCyan.copy(alpha = 0.38f * ch0Glow), Color.Transparent),
+                center = Offset(cx - w * 0.21f, h * 0.82f),
+                radius = w * 0.20f
             ),
-            topLeft = Offset(cx - w * 0.38f, h * 0.66f),
-            size = Size(w * 0.32f, h * 0.26f)
+            topLeft = Offset(cx - w * 0.39f, h * 0.68f),
+            size = Size(w * 0.36f, h * 0.26f)
         )
     }
     if (ch1Glow > 0.01f) {
         drawOval(
             brush = Brush.radialGradient(
-                colors = listOf(LedAmber.copy(alpha = 0.36f * ch1Glow), Color.Transparent),
-                center = Offset(cx + w * 0.22f, h * 0.80f),
-                radius = w * 0.18f
+                colors = listOf(LedAmber.copy(alpha = 0.38f * ch1Glow), Color.Transparent),
+                center = Offset(cx + w * 0.21f, h * 0.82f),
+                radius = w * 0.20f
             ),
-            topLeft = Offset(cx + w * 0.06f, h * 0.66f),
-            size = Size(w * 0.32f, h * 0.26f)
+            topLeft = Offset(cx + w * 0.03f, h * 0.68f),
+            size = Size(w * 0.36f, h * 0.26f)
         )
     }
 
-    // Front Tire
+    // Wide Rear Tire
     drawRoundRect(
         color = Color(0xFF04060A),
-        topLeft = Offset(cx - w * 0.055f, h * 0.58f),
-        size = Size(w * 0.11f, h * 0.28f),
-        cornerRadius = CornerRadius(14f, 14f)
+        topLeft = Offset(cx - w * 0.068f, h * 0.56f),
+        size = Size(w * 0.136f, h * 0.30f),
+        cornerRadius = CornerRadius(18f, 18f)
+    )
+    // Tire tread highlight
+    drawLine(
+        color = Color(0xFF1F2937),
+        start = Offset(cx, h * 0.60f),
+        end = Offset(cx, h * 0.84f),
+        strokeWidth = 2f
     )
 
-    // Fork tubes
-    drawLine(Color(0xFF475569), Offset(cx - w * 0.055f, h * 0.36f), Offset(cx - w * 0.05f, h * 0.68f), strokeWidth = 6f)
-    drawLine(Color(0xFF475569), Offset(cx + w * 0.055f, h * 0.36f), Offset(cx + w * 0.05f, h * 0.68f), strokeWidth = 6f)
+    // Twin Exhaust Mufflers
+    drawOval(
+        color = Color(0xFF334155),
+        topLeft = Offset(cx - w * 0.135f, h * 0.56f),
+        size = Size(w * 0.048f, h * 0.095f)
+    )
+    drawOval(
+        color = Color(0xFF0A0E16),
+        topLeft = Offset(cx - w * 0.123f, h * 0.578f),
+        size = Size(w * 0.024f, h * 0.055f)
+    )
+    drawOval(
+        color = Color(0xFF334155),
+        topLeft = Offset(cx + w * 0.087f, h * 0.56f),
+        size = Size(w * 0.048f, h * 0.095f)
+    )
+    drawOval(
+        color = Color(0xFF0A0E16),
+        topLeft = Offset(cx + w * 0.099f, h * 0.578f),
+        size = Size(w * 0.024f, h * 0.055f)
+    )
 
-    // Handlebars
+    // Handlebars & Mirrors silhouette in background
     drawRoundRect(
-        color = Color(0xFF3A4659),
-        topLeft = Offset(cx - w * 0.27f, h * 0.31f),
-        size = Size(w * 0.54f, h * 0.045f),
-        cornerRadius = CornerRadius(10f, 10f)
+        color = Color(0xFF2B374C),
+        topLeft = Offset(cx - w * 0.25f, h * 0.26f),
+        size = Size(w * 0.50f, h * 0.036f),
+        cornerRadius = CornerRadius(8f, 8f)
     )
-    // Mirrors
-    drawLine(Color(0xFF475569), Offset(cx - w * 0.17f, h * 0.31f), Offset(cx - w * 0.22f, h * 0.21f), strokeWidth = 3.5f)
-    drawLine(Color(0xFF475569), Offset(cx + w * 0.17f, h * 0.31f), Offset(cx + w * 0.22f, h * 0.21f), strokeWidth = 3.5f)
-    drawOval(Color(0xFF232E40), Offset(cx - w * 0.27f, h * 0.17f), Size(w * 0.08f, h * 0.06f))
-    drawOval(Color(0xFF232E40), Offset(cx + w * 0.19f, h * 0.17f), Size(w * 0.08f, h * 0.06f))
+    drawOval(Color(0xFF1F2937), Offset(cx - w * 0.27f, h * 0.16f), Size(w * 0.07f, h * 0.05f))
+    drawOval(Color(0xFF1F2937), Offset(cx + w * 0.20f, h * 0.16f), Size(w * 0.07f, h * 0.05f))
 
-    // Windscreen + Fairing
-    val fairing = Path().apply {
-        moveTo(cx - w * 0.11f, h * 0.35f)
-        lineTo(cx - w * 0.07f, h * 0.18f)
-        lineTo(cx + w * 0.07f, h * 0.18f)
-        lineTo(cx + w * 0.11f, h * 0.35f)
-        lineTo(cx + w * 0.08f, h * 0.56f)
-        lineTo(cx - w * 0.08f, h * 0.56f)
+    // Rear Fender / Plate Holder
+    drawRoundRect(
+        color = Color(0xFF111827),
+        topLeft = Offset(cx - w * 0.048f, h * 0.47f),
+        size = Size(w * 0.096f, h * 0.12f),
+        cornerRadius = CornerRadius(6f, 6f)
+    )
+
+    // Sportbike Tail Fairing + Rider Seat
+    val tailPath = Path().apply {
+        moveTo(cx - w * 0.135f, h * 0.36f)
+        lineTo(cx - w * 0.085f, h * 0.22f)
+        lineTo(cx + w * 0.085f, h * 0.22f)
+        lineTo(cx + w * 0.135f, h * 0.36f)
+        lineTo(cx + w * 0.095f, h * 0.50f)
+        lineTo(cx - w * 0.095f, h * 0.50f)
         close()
     }
-    drawPath(fairing, brush = Brush.verticalGradient(listOf(Color(0xFF1A2434), Color(0xFF283448))))
-
-    // Central projector halo
-    drawCircle(
-        color = Color(0xFF0E141F),
-        radius = w * 0.046f,
-        center = Offset(cx, h * 0.43f)
+    drawPath(
+        path = tailPath,
+        brush = Brush.verticalGradient(listOf(Color(0xFF2A364B), Color(0xFF192231)))
     )
-    drawCircle(
+    drawPath(
+        path = tailPath,
         color = Color(0xFF475569),
-        radius = w * 0.046f,
-        center = Offset(cx, h * 0.43f),
-        style = Stroke(width = 2.5f)
+        style = Stroke(width = 1.4f)
     )
 
-    // Auxiliary / Signal LED pods on handlebar ends
-    drawLampPod(center = Offset(cx - w * 0.24f, h * 0.34f), radius = w * 0.038f, color = LedCyan, glow = ch0Glow)
-    drawLampPod(center = Offset(cx + w * 0.24f, h * 0.34f), radius = w * 0.038f, color = LedAmber, glow = ch1Glow)
+    // Center Tail Brake Bar
+    drawRoundRect(
+        color = if (ch0Glow > 0.1f && ch1Glow > 0.1f) Color(0xFFEF4444) else Color(0xFF5A1822),
+        topLeft = Offset(cx - w * 0.068f, h * 0.415f),
+        size = Size(w * 0.136f, h * 0.042f),
+        cornerRadius = CornerRadius(8f, 8f)
+    )
+
+    // Signal Stalks
+    drawLine(
+        color = Color(0xFF475569),
+        start = Offset(cx - w * 0.085f, h * 0.47f),
+        end = Offset(cx - w * 0.19f, h * 0.46f),
+        strokeWidth = 5f,
+        cap = StrokeCap.Round
+    )
+    drawLine(
+        color = Color(0xFF475569),
+        start = Offset(cx + w * 0.085f, h * 0.47f),
+        end = Offset(cx + w * 0.19f, h * 0.46f),
+        strokeWidth = 5f,
+        cap = StrokeCap.Round
+    )
+
+    // Left & Right Rear Turn Signal LED Pods
+    drawLampPod(center = Offset(cx - w * 0.21f, h * 0.455f), radius = w * 0.040f, color = LedCyan, glow = ch0Glow)
+    drawLampPod(center = Offset(cx + w * 0.21f, h * 0.455f), radius = w * 0.040f, color = LedAmber, glow = ch1Glow)
 }
 
 private fun DrawScope.drawLampPod(center: Offset, radius: Float, color: Color, glow: Float) {
@@ -471,14 +756,14 @@ private fun DrawScope.drawLampPod(center: Offset, radius: Float, color: Color, g
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    color.copy(alpha = 0.72f * glow),
-                    color.copy(alpha = 0.22f * glow),
+                    color.copy(alpha = 0.78f * glow),
+                    color.copy(alpha = 0.24f * glow),
                     Color.Transparent
                 ),
                 center = center,
-                radius = radius * 3.6f
+                radius = radius * 3.8f
             ),
-            radius = radius * 3.6f,
+            radius = radius * 3.8f,
             center = center
         )
     }
@@ -489,7 +774,7 @@ private fun DrawScope.drawLampPod(center: Offset, radius: Float, color: Color, g
     )
     if (glow > 0.1f) {
         drawCircle(
-            color = Color.White.copy(alpha = 0.85f * glow),
+            color = Color.White.copy(alpha = 0.88f * glow),
             radius = radius * 0.48f,
             center = center
         )

@@ -37,6 +37,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -47,6 +48,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.model.AppDestination
@@ -98,6 +102,17 @@ private fun MahzRootApp(
     viewModel: MainViewModel
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.onAppResumed()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     LaunchedEffect(uiState.snackbarMessage) {
         val msg = uiState.snackbarMessage
@@ -175,6 +190,7 @@ private fun MahzRootApp(
                         AppDestination.CONNECT -> ConnectionScreen(
                             deviceIp = uiState.settings.deviceIp,
                             connectionMode = uiState.connectionMode,
+                            isWifiConnected = uiState.isWifiConnected,
                             onRetry = viewModel::retryConnection,
                             onEnableDemo = viewModel::enableDemoMode,
                             onSaveIp = viewModel::saveDeviceIp
@@ -259,7 +275,6 @@ private fun MainDashboardContent(
                     builder = uiState.builder,
                     ch0Name = uiState.settings.channel0Name,
                     ch1Name = uiState.settings.channel1Name,
-                    speedMultiplier = uiState.settings.speedMultiplier,
                     onNameChange = viewModel::setBuilderName,
                     onToggleStepChannel = viewModel::toggleBuilderStepChannel,
                     onUpdateDuration = viewModel::updateBuilderStepDuration,
@@ -267,8 +282,7 @@ private fun MainDashboardContent(
                     onDuplicateStep = viewModel::duplicateBuilderStep,
                     onRemoveStep = viewModel::removeBuilderStep,
                     onTogglePreview = viewModel::toggleBuilderPreview,
-                    onSaveEffect = viewModel::saveBuilderEffect,
-                    onImportCsv = viewModel::importCsvIntoBuilder
+                    onSaveEffect = viewModel::saveBuilderEffect
                 )
 
                 MainTab.MUSIC -> MusicTab(
@@ -356,7 +370,7 @@ private fun CockpitHeader(
                 style = MaterialTheme.typography.titleLarge
             )
             Text(
-                text = "کنترلر کیت عربی",
+                text = "برای خاص بودن",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

@@ -70,6 +70,7 @@ import com.example.ui.theme.LedCyan
 fun ConnectionScreen(
     deviceIp: String,
     connectionMode: ConnectionMode,
+    isWifiConnected: Boolean,
     onRetry: () -> Unit,
     onEnableDemo: () -> Unit,
     onSaveIp: (String) -> Unit
@@ -100,19 +101,34 @@ fun ConnectionScreen(
                     )
                 } else {
                     Icon(
-                        imageVector = Icons.Default.WifiOff,
-                        contentDescription = "دستگاه متصل نیست",
-                        tint = LedAmber,
+                        imageVector = if (isWifiConnected) Icons.Default.Wifi else Icons.Default.WifiOff,
+                        contentDescription = if (isWifiConnected) "وای‌فای متصل است" else "وای‌فای متصل نیست",
+                        tint = if (isWifiConnected) LedCyan else LedAmber,
                         modifier = Modifier.size(40.dp)
                     )
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(14.dp))
+
+        Surface(
+            shape = RoundedCornerShape(99.dp),
+            color = if (isWifiConnected) LedCyan.copy(alpha = 0.14f) else LedAmber.copy(alpha = 0.14f),
+            border = BorderStroke(1.dp, if (isWifiConnected) LedCyan.copy(alpha = 0.5f) else LedAmber.copy(alpha = 0.5f))
+        ) {
+            Text(
+                text = if (isWifiConnected) "وای‌فای متصل است · در حال جستجوی کیت…" else "وای‌فای گوشی متصل نیست",
+                style = MaterialTheme.typography.labelMedium,
+                color = if (isWifiConnected) LedCyan else LedAmber,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
 
         Text(
-            text = "دستگاه کیت پیدا نشد",
+            text = if (isWifiConnected) "در انتظار پاسخ کیت Mahz" else "به وای‌فای کیت وصل شوید",
             style = MaterialTheme.typography.headlineMedium,
             textAlign = TextAlign.Center
         )
@@ -120,7 +136,7 @@ fun ConnectionScreen(
         Spacer(modifier = Modifier.height(8.dp))
 
         Text(
-            text = "وای‌فای گوشی را به شبکه کیت ESP-07 وصل کنید (نام شبکه روی کیت یا کارتن نوشته شده است). با اتصال، برنامه خودکار ادامه می‌دهد.",
+            text = "وای‌فای گوشی را به شبکه کیت ESP-07 وصل کنید (نام شبکه روی کیت یا کارتن نوشته شده است). با اتصال، برنامه به‌صورت زنده ادامه می‌دهد.",
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
@@ -277,7 +293,7 @@ fun VehiclePickerScreen(
         ) {
             VehicleChoiceCard(
                 title = "ماشین",
-                subtitle = "چراغ‌های جلو و دی‌لایت",
+                subtitle = "پژو ۴۰۵ · نمای عقب و راهنماها",
                 icon = Icons.Default.DirectionsCar,
                 accent = LedCyan,
                 modifier = Modifier
@@ -287,7 +303,7 @@ fun VehiclePickerScreen(
             )
             VehicleChoiceCard(
                 title = "موتور",
-                subtitle = "چراغ‌های فرمان و فلاشر",
+                subtitle = "موتور · نمای عقب و فلاشرها",
                 icon = Icons.Default.TwoWheeler,
                 accent = LedAmber,
                 modifier = Modifier

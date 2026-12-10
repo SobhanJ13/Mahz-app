@@ -22,6 +22,7 @@ import javax.net.SocketFactory
 
 data class EspPingResult(
     val online: Boolean,
+    val wifiConnected: Boolean,
     val latencyMs: Long?,
     val endpoint: String
 )
@@ -51,6 +52,8 @@ class EspKitClient(context: Context) {
 
     @Volatile
     private var wifiBoundClient: OkHttpClient? = null
+
+    fun isWifiConnected(): Boolean = findWifiNetwork() != null
 
     private fun findWifiNetwork(): Network? {
         val cm = connectivityManager ?: return null
@@ -166,12 +169,18 @@ class EspKitClient(context: Context) {
 
     suspend fun ping(ip: String, bindWifi: Boolean): EspPingResult = withContext(Dispatchers.IO) {
         requestMutex.withLock {
+            val wifiConnected = isWifiConnected()
             val url = buildUrl(ip, "/ping")
             val start = System.currentTimeMillis()
             val code = executeOkHttpGet(url, bindWifi)
             val ok = code != null && code in 200..499
             val latency = if (ok) (System.currentTimeMillis() - start).coerceAtLeast(1) else null
-            EspPingResult(online = ok, latencyMs = latency, endpoint = url)
+            EspPingResult(
+                online = ok,
+                wifiConnected = wifiConnected,
+                latencyMs = latency,
+                endpoint = url
+            )
         }
     }
 

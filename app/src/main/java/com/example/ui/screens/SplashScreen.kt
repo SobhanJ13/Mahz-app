@@ -152,9 +152,10 @@ fun SplashScreen(onSkip: () -> Unit) {
             Spacer(modifier = Modifier.height(12.dp))
 
             Text(
-                text = "کنترلر هوشمند کیت روشنایی خودرو و موتور",
-                style = MaterialTheme.typography.bodyMedium,
-                color = Color(0xFF94A3B8)
+                text = "برای خاص بودن",
+                style = MaterialTheme.typography.titleMedium,
+                color = Color(0xFFB8C2D4),
+                letterSpacing = 0.5.sp
             )
         }
 
