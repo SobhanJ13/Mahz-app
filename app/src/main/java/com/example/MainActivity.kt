@@ -25,8 +25,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -44,10 +47,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -65,9 +72,11 @@ import com.example.ui.screens.ConnectionScreen
 import com.example.ui.screens.EffectsTab
 import com.example.ui.screens.MusicTab
 import com.example.ui.screens.SettingsTab
+import com.example.ui.screens.SoundKitTab
 import com.example.ui.screens.SplashScreen
 import com.example.ui.screens.VehiclePickerScreen
 import com.example.ui.theme.LedAmber
+import com.example.ui.theme.LedCyan
 import com.example.ui.theme.SpaceGroteskFontFamily
 import com.example.ui.theme.StatusOffline
 import com.example.ui.theme.StatusOnline
@@ -99,10 +108,14 @@ private fun MahzRootApp(
     val snackbarHostState = remember { SnackbarHostState() }
     val lifecycleOwner = LocalLifecycleOwner.current
 
+    val lamps by viewModel.lampState.collectAsStateWithLifecycle()
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.onAppResumed()
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> viewModel.onAppResumed()
+                Lifecycle.Event.ON_STOP -> viewModel.onAppBackgrounded()
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -122,8 +135,37 @@ private fun MahzRootApp(
         return
     }
 
+    val screenFlashActive = uiState.settings.soundEngineSettings.screenFlashEnabled &&
+        (lamps.lamp0On || lamps.lamp1On)
+
     Scaffold(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .drawWithContent {
+                drawContent()
+                if (screenFlashActive) {
+                    val leftAlpha = if (lamps.lamp0On) 0.22f else 0f
+                    val rightAlpha = if (lamps.lamp1On) 0.22f else 0f
+                    if (leftAlpha > 0f) {
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(LedCyan.copy(alpha = leftAlpha), Color.Transparent),
+                                startX = 0f,
+                                endX = size.width * 0.42f
+                            )
+                        )
+                    }
+                    if (rightAlpha > 0f) {
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(Color.Transparent, LedAmber.copy(alpha = rightAlpha)),
+                                startX = size.width * 0.58f,
+                                endX = size.width
+                            )
+                        )
+                    }
+                }
+            },
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing,
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -132,6 +174,8 @@ private fun MahzRootApp(
                 connectionMode = uiState.connectionMode,
                 demoMode = uiState.demoMode,
                 latencyMs = uiState.lastLatencyMs,
+                soundEnabled = uiState.settings.soundEngineSettings.enabled,
+                onSoundToggle = viewModel::toggleSoundEngineEnabled,
                 onBadgeClick = {
                     if (uiState.destination == AppDestination.MAIN) {
                         viewModel.selectTab(MainTab.SETTINGS)
@@ -149,6 +193,7 @@ private fun MahzRootApp(
                 ) {
                     val tabs = listOf(
                         MainTab.EFFECTS to Icons.Default.AutoAwesome,
+                        MainTab.SOUND_KIT to Icons.Default.GraphicEq,
                         MainTab.BUILDER to Icons.Default.Build,
                         MainTab.MUSIC to Icons.Default.MusicNote,
                         MainTab.SETTINGS to Icons.Default.Settings
@@ -158,7 +203,15 @@ private fun MahzRootApp(
                             selected = uiState.activeTab == tab,
                             onClick = { viewModel.selectTab(tab) },
                             icon = { Icon(icon, contentDescription = tab.titleFa) },
-                            label = { Text(tab.titleFa) },
+                            label = {
+                                Text(
+                                    text = tab.titleFa,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
                             modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
                         )
                     }
@@ -277,6 +330,30 @@ private fun MainDashboardContent(
                     onSpeedChange = viewModel::setSpeedMultiplier
                 )
 
+                MainTab.SOUND_KIT -> {
+                    val isTorchOn by viewModel.torchController.isTorchOn.collectAsStateWithLifecycle()
+                    val playbackState by viewModel.musicEngine.state.collectAsStateWithLifecycle()
+                    SoundKitTab(
+                        ch0Name = uiState.settings.channel0Name,
+                        ch1Name = uiState.settings.channel1Name,
+                        soundSettings = uiState.settings.soundEngineSettings,
+                        telemetryFlow = viewModel.soundEngine.telemetry,
+                        lampStateFlow = viewModel.lampState,
+                        hasFlashHardware = viewModel.torchController.hasFlashHardware,
+                        isTorchOn = isTorchOn,
+                        isMusicPlaying = playbackState.isPlaying,
+                        activeEffectName = uiState.activeEffectName,
+                        onUpdateSoundSettings = viewModel::updateSoundSettings,
+                        onSelectProfileAndPreview = viewModel::selectSoundProfileAndPreview,
+                        onMomentaryFlashPress = viewModel::onMomentaryFlashPress,
+                        onMomentaryFlashRelease = viewModel::onMomentaryFlashRelease,
+                        onStrobeHoldStart = viewModel::startHoldStrobe,
+                        onStrobeHoldStop = viewModel::stopHoldStrobe,
+                        onQuickPresetTrigger = viewModel::triggerQuickPresetByName,
+                        onTestBurst = viewModel::triggerTestFlashBurst
+                    )
+                }
+
                 MainTab.BUILDER -> BuilderTab(
                     builder = uiState.builder,
                     ch0Name = uiState.settings.channel0Name,
@@ -349,6 +426,8 @@ private fun CockpitHeader(
     connectionMode: ConnectionMode,
     demoMode: Boolean,
     latencyMs: Long?,
+    soundEnabled: Boolean,
+    onSoundToggle: () -> Unit,
     onBadgeClick: () -> Unit
 ) {
     val badgeColor = when {
@@ -385,30 +464,64 @@ private fun CockpitHeader(
             )
         }
 
-        Surface(
-            modifier = Modifier
-                .clip(RoundedCornerShape(99.dp))
-                .clickable(onClick = onBadgeClick)
-                .testTag("connection_status_badge"),
-            shape = RoundedCornerShape(99.dp),
-            color = badgeColor.copy(alpha = 0.12f),
-            border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.7f))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
+            val soundColor = if (soundEnabled) LedCyan else MaterialTheme.colorScheme.onSurfaceVariant
+            Surface(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(99.dp))
+                    .clickable(onClick = onSoundToggle)
+                    .testTag("header_sound_toggle"),
+                shape = RoundedCornerShape(99.dp),
+                color = if (soundEnabled) LedCyan.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, if (soundEnabled) LedCyan.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outline)
             ) {
-                Surface(
-                    modifier = Modifier.size(8.dp),
-                    shape = CircleShape,
-                    color = badgeColor
-                ) {}
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = badgeText,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = badgeColor
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = if (soundEnabled) Icons.Default.VolumeUp else Icons.Default.VolumeOff,
+                        contentDescription = if (soundEnabled) "خاموش کردن صدای چراغ" else "روشن کردن صدای چراغ",
+                        tint = soundColor,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = if (soundEnabled) "صدا" else "بی‌صدا",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = soundColor
+                    )
+                }
+            }
+
+            Surface(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(99.dp))
+                    .clickable(onClick = onBadgeClick)
+                    .testTag("connection_status_badge"),
+                shape = RoundedCornerShape(99.dp),
+                color = badgeColor.copy(alpha = 0.12f),
+                border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.7f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        modifier = Modifier.size(8.dp),
+                        shape = CircleShape,
+                        color = badgeColor
+                    ) {}
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = badgeColor
+                    )
+                }
             }
         }
     }

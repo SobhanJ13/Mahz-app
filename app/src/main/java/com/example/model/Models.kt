@@ -38,6 +38,7 @@ enum class AppDestination {
 
 enum class MainTab(val titleFa: String) {
     EFFECTS("افکت‌ها"),
+    SOUND_KIT("کیت صدا"),
     BUILDER("شخصی‌سازی"),
     MUSIC("موزیک"),
     SETTINGS("تنظیمات")
@@ -94,6 +95,48 @@ data class MusicPlaylist(
     val name: String,
     val tracks: List<AudioTrackItem>,
     val isDemoPlaylist: Boolean = false
+)
+
+enum class SoundProfile(
+    val id: String,
+    val titleFa: String,
+    val subtitleFa: String
+) {
+    AUTO_RELAY("relay", "رله خودرو", "تیک‌تاک مکانیکی رله فلاشر"),
+    DRUM_KIT("drum", "درام کیت", "کیک چپ، اسنیر راست و باس"),
+    XENON_STROBE("xenon", "تخلیه زنون", "پالس ولتاژ بالا و استروب"),
+    POLICE_CHIRP("police", "آژیر پلیسی", "تک‌پالس تاکتیکال دوگانه"),
+    CYBER_SYNTH("synth", "سینت سایزر", "آکورد و پالس الکترونیک"),
+    HEARTBEAT_SUB("heartbeat", "ضربان قلب", "بیس عمیق و گرم ساب");
+
+    companion object {
+        fun fromId(id: String?): SoundProfile = entries.firstOrNull { it.id == id } ?: AUTO_RELAY
+    }
+}
+
+enum class TorchSyncMode(val id: String, val labelFa: String) {
+    OFF("off", "خاموش"),
+    BOTH("both", "هر دو کانال"),
+    CH0_ONLY("ch0", "فقط کانال ۱"),
+    CH1_ONLY("ch1", "فقط کانال ۲"),
+    SIMULTANEOUS("simultaneous", "هر دو همزمان");
+
+    companion object {
+        fun fromId(id: String?): TorchSyncMode = entries.firstOrNull { it.id == id } ?: BOTH
+    }
+}
+
+data class SoundEngineSettings(
+    val enabled: Boolean = true,
+    val profile: SoundProfile = SoundProfile.AUTO_RELAY,
+    val volume: Float = 0.85f,
+    val pitchMultiplier: Float = 1.0f,
+    val stereoPanning: Boolean = true,
+    val triggerOnOffEdge: Boolean = true,
+    val muteDuringMusic: Boolean = true,
+    val torchSyncMode: TorchSyncMode = TorchSyncMode.BOTH,
+    val screenFlashEnabled: Boolean = true,
+    val strobeHz: Int = 7
 )
 
 object PresetEffects {

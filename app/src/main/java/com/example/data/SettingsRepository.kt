@@ -8,7 +8,10 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.MusicSettings
+import com.example.model.SoundEngineSettings
+import com.example.model.SoundProfile
 import com.example.model.ThemeMode
+import com.example.model.TorchSyncMode
 import com.example.model.VehicleType
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -24,7 +27,8 @@ data class StoredAppSettings(
     val bindWifi: Boolean = true,
     val themeMode: ThemeMode = ThemeMode.DARK,
     val speedMultiplier: Float = 1.0f,
-    val musicSettings: MusicSettings = MusicSettings()
+    val musicSettings: MusicSettings = MusicSettings(),
+    val soundEngineSettings: SoundEngineSettings = SoundEngineSettings()
 )
 
 class SettingsRepository(private val context: Context) {
@@ -43,6 +47,16 @@ class SettingsRepository(private val context: Context) {
         val MUS_SWAP = booleanPreferencesKey("mus_swap")
         val MUS_SHUFFLE = booleanPreferencesKey("mus_shuffle")
         val MUS_REPEAT = booleanPreferencesKey("mus_repeat")
+        val SND_ENABLED = booleanPreferencesKey("snd_enabled")
+        val SND_PROFILE = stringPreferencesKey("snd_profile")
+        val SND_VOLUME = floatPreferencesKey("snd_volume")
+        val SND_PITCH = floatPreferencesKey("snd_pitch")
+        val SND_STEREO = booleanPreferencesKey("snd_stereo")
+        val SND_OFF_EDGE = booleanPreferencesKey("snd_off_edge")
+        val SND_MUTE_MUSIC = booleanPreferencesKey("snd_mute_music")
+        val SND_TORCH_MODE = stringPreferencesKey("snd_torch_mode")
+        val SND_SCREEN_FLASH = booleanPreferencesKey("snd_screen_flash")
+        val SND_STROBE_HZ = intPreferencesKey("snd_strobe_hz")
     }
 
     val settingsFlow: Flow<StoredAppSettings> = context.dataStore.data.map { prefs ->
@@ -62,6 +76,18 @@ class SettingsRepository(private val context: Context) {
                 swapChannels = prefs[Keys.MUS_SWAP] ?: false,
                 shuffle = prefs[Keys.MUS_SHUFFLE] ?: false,
                 repeatAll = prefs[Keys.MUS_REPEAT] ?: true
+            ),
+            soundEngineSettings = SoundEngineSettings(
+                enabled = prefs[Keys.SND_ENABLED] ?: true,
+                profile = SoundProfile.fromId(prefs[Keys.SND_PROFILE]),
+                volume = (prefs[Keys.SND_VOLUME] ?: 0.85f).coerceIn(0f, 1f),
+                pitchMultiplier = (prefs[Keys.SND_PITCH] ?: 1.0f).coerceIn(0.6f, 1.6f),
+                stereoPanning = prefs[Keys.SND_STEREO] ?: true,
+                triggerOnOffEdge = prefs[Keys.SND_OFF_EDGE] ?: true,
+                muteDuringMusic = prefs[Keys.SND_MUTE_MUSIC] ?: true,
+                torchSyncMode = TorchSyncMode.fromId(prefs[Keys.SND_TORCH_MODE]),
+                screenFlashEnabled = prefs[Keys.SND_SCREEN_FLASH] ?: true,
+                strobeHz = (prefs[Keys.SND_STROBE_HZ] ?: 7).coerceIn(2, 14)
             )
         )
     }
@@ -113,6 +139,21 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.MUS_SWAP] = ms.swapChannels
             prefs[Keys.MUS_SHUFFLE] = ms.shuffle
             prefs[Keys.MUS_REPEAT] = ms.repeatAll
+        }
+    }
+
+    suspend fun saveSoundEngineSettings(snd: SoundEngineSettings) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.SND_ENABLED] = snd.enabled
+            prefs[Keys.SND_PROFILE] = snd.profile.id
+            prefs[Keys.SND_VOLUME] = snd.volume.coerceIn(0f, 1f)
+            prefs[Keys.SND_PITCH] = snd.pitchMultiplier.coerceIn(0.6f, 1.6f)
+            prefs[Keys.SND_STEREO] = snd.stereoPanning
+            prefs[Keys.SND_OFF_EDGE] = snd.triggerOnOffEdge
+            prefs[Keys.SND_MUTE_MUSIC] = snd.muteDuringMusic
+            prefs[Keys.SND_TORCH_MODE] = snd.torchSyncMode.id
+            prefs[Keys.SND_SCREEN_FLASH] = snd.screenFlashEnabled
+            prefs[Keys.SND_STROBE_HZ] = snd.strobeHz.coerceIn(2, 14)
         }
     }
 }
