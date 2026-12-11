@@ -103,6 +103,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var speedSyncJob: Job? = null
     @Volatile private var desiredMusicCh0: Boolean = false
     @Volatile private var desiredMusicCh1: Boolean = false
+    @Volatile private var deviceFxLoopActive: Boolean = false
     private var lastSentCh0: Boolean? = null
     private var lastSentCh1: Boolean? = null
 
@@ -425,8 +426,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun runEffect(effect: LightEffect, isPreview: Boolean) {
         musicEngine.pause()
         musicSendJob?.cancel()
+        lastSentCh0 = null
+        lastSentCh1 = null
         effectJob?.cancel()
         effectCommandJob?.cancel()
+        deviceFxLoopActive = true
 
         val steps = effect.steps.ifEmpty { listOf(EffectStep(true, true, 500)) }
         val firstStep = steps[0]
@@ -484,10 +488,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         effectJob?.cancel()
         effectJob = null
         effectCommandJob?.cancel()
-        musicSendJob?.cancel()
         musicEngine.pause()
+        musicSendJob?.cancel()
         lastSentCh0 = null
         lastSentCh1 = null
+        deviceFxLoopActive = false
         _lampState.value = LampVisualState(lamp0On = false, lamp1On = false)
         _uiState.update {
             it.copy(
@@ -505,11 +510,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleManualChannel(channel: Int) {
+        val wasFxActive = deviceFxLoopActive || _uiState.value.activeEffectName != null
         effectJob?.cancel()
         effectJob = null
         effectCommandJob?.cancel()
-        musicSendJob?.cancel()
         musicEngine.pause()
+        musicSendJob?.cancel()
+        lastSentCh0 = null
+        lastSentCh1 = null
 
         val curr = _lampState.value
         val new0 = if (channel == 0) !curr.lamp0On else curr.lamp0On
@@ -521,19 +529,69 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 builder = it.builder.copy(isPreviewing = false)
             )
         }
-        sendChannelToDevice(channel, if (channel == 0) new0 else new1)
+
+        val s = _uiState.value
+        if (wasFxActive) {
+            effectCommandJob = viewModelScope.launch(Dispatchers.IO) {
+                val ok = when {
+                    !new0 && !new1 -> {
+                        deviceFxLoopActive = false
+                        espClient.stop(s.settings.deviceIp, s.settings.bindWifi, s.demoMode)
+                    }
+                    new0 && new1 -> {
+                        deviceFxLoopActive = true
+                        espClient.setBothChannels(
+                            ip = s.settings.deviceIp,
+                            on = true,
+                            bindWifi = s.settings.bindWifi,
+                            demoMode = s.demoMode,
+                            stopActiveEffectFirst = true
+                        )
+                    }
+                    else -> {
+                        val c0 = if (new0) 1 else 0
+                        val c1 = if (new1) 1 else 0
+                        val fxOk = espClient.sendEffectCsv(
+                            s.settings.deviceIp,
+                            "1000\n$c0,$c1",
+                            s.settings.bindWifi,
+                            s.demoMode
+                        )
+                        if (fxOk) {
+                            deviceFxLoopActive = true
+                            true
+                        } else {
+                            deviceFxLoopActive = false
+                            espClient.stop(s.settings.deviceIp, s.settings.bindWifi, s.demoMode)
+                            delay(90)
+                            val activeChannel = if (new0) 0 else 1
+                            espClient.setChannel(s.settings.deviceIp, activeChannel, true, s.settings.bindWifi, s.demoMode)
+                        }
+                    }
+                }
+                val targetOn = if (channel == 0) new0 else new1
+                _uiState.update {
+                    it.copy(lastCommandLog = "کانال ${channel + 1}: ${if (targetOn) "روشن" else "خاموش"}" + if (ok) " ✓" else " ✗")
+                }
+            }
+        } else {
+            sendChannelToDevice(channel, if (channel == 0) new0 else new1)
+        }
     }
 
     fun toggleBothManual() {
-        val wasEffectActive = _uiState.value.activeEffectName != null
+        val wasEffectActive = deviceFxLoopActive || _uiState.value.activeEffectName != null
         effectJob?.cancel()
         effectJob = null
         effectCommandJob?.cancel()
-        musicSendJob?.cancel()
         musicEngine.pause()
+        musicSendJob?.cancel()
+        lastSentCh0 = null
+        lastSentCh1 = null
 
         val curr = _lampState.value
         val bothOn = !(curr.lamp0On && curr.lamp1On)
+        deviceFxLoopActive = bothOn
         _lampState.value = LampVisualState(lamp0On = bothOn, lamp1On = bothOn)
         _uiState.update {
             it.copy(
@@ -1003,6 +1061,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (index !in list.indices) return
         effectJob?.cancel()
         effectJob = null
+        if (deviceFxLoopActive) {
+            deviceFxLoopActive = false
+            val s = _uiState.value
+            effectCommandJob?.cancel()
+            effectCommandJob = viewModelScope.launch(Dispatchers.IO) {
+                espClient.stop(s.settings.deviceIp, s.settings.bindWifi, s.demoMode)
+            }
+        }
         lastSentCh0 = null
         lastSentCh1 = null
         _uiState.update {
@@ -1024,6 +1090,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (!musicEngine.state.value.isPlaying) {
             effectJob?.cancel()
             effectJob = null
+            if (deviceFxLoopActive) {
+                deviceFxLoopActive = false
+                effectCommandJob?.cancel()
+                effectCommandJob = viewModelScope.launch(Dispatchers.IO) {
+                    espClient.stop(s.settings.deviceIp, s.settings.bindWifi, s.demoMode)
+                }
+            }
             _uiState.update { it.copy(activeEffectName = null) }
         }
         musicEngine.togglePlayPause()

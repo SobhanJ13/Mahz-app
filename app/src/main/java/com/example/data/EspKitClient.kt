@@ -218,32 +218,66 @@ class EspKitClient(context: Context) {
         stopActiveEffectFirst: Boolean = false
     ): Boolean {
         if (demoMode) return true
-        val v = if (on) 1 else 0
         return withContext(Dispatchers.IO) {
             requestMutex.withLock {
                 lastRequestAtMs = SystemClock.elapsedRealtime()
                 if (!on) {
-                    val stopOk = executeFastGet(ip, "/stop", bindWifi, connectTimeoutMs = 450, readTimeoutMs = 450)
+                    var stopOk = executeFastGet(ip, "/stop", bindWifi, connectTimeoutMs = 700, readTimeoutMs = 700)
                         ?.let { it in 200..299 } ?: false
+                    if (!stopOk) {
+                        delay(90)
+                        stopOk = executeFastGet(ip, "/stop", bindWifi, connectTimeoutMs = 700, readTimeoutMs = 700)
+                            ?.let { it in 200..299 } ?: false
+                    }
                     if (stopOk) return@withLock true
-                } else if (stopActiveEffectFirst) {
-                    executeFastGet(ip, "/stop", bindWifi, connectTimeoutMs = 450, readTimeoutMs = 450)
-                    delay(30)
+
+                    var off0 = executeFastGet(ip, "/set?c=0&v=0", bindWifi, connectTimeoutMs = 700, readTimeoutMs = 700)
+                        ?.let { it in 200..299 } ?: false
+                    delay(90)
+                    var off1 = executeFastGet(ip, "/set?c=1&v=0", bindWifi, connectTimeoutMs = 700, readTimeoutMs = 700)
+                        ?.let { it in 200..299 } ?: false
+                    if (!off0) {
+                        delay(90)
+                        off0 = executeFastGet(ip, "/set?c=0&v=0", bindWifi, connectTimeoutMs = 700, readTimeoutMs = 700)
+                            ?.let { it in 200..299 } ?: false
+                    }
+                    if (!off1) {
+                        delay(90)
+                        off1 = executeFastGet(ip, "/set?c=1&v=0", bindWifi, connectTimeoutMs = 700, readTimeoutMs = 700)
+                            ?.let { it in 200..299 } ?: false
+                    }
+                    return@withLock off0 && off1
                 }
 
-                var ok0 = executeFastGet(ip, "/set?c=0&v=$v", bindWifi, connectTimeoutMs = 450, readTimeoutMs = 450)
+                // Turn both channels ON atomically in one /fx request so ESP8266 never drops a second back-to-back /set socket
+                val bothFxPath = "/fx?d=" + URLEncoder.encode("1000\n1,1", "UTF-8").replace("+", "%20")
+                var fxOk = executeFastGet(ip, bothFxPath, bindWifi, connectTimeoutMs = 700, readTimeoutMs = 750)
                     ?.let { it in 200..299 } ?: false
-                delay(30)
-                var ok1 = executeFastGet(ip, "/set?c=1&v=$v", bindWifi, connectTimeoutMs = 450, readTimeoutMs = 450)
+                if (!fxOk) {
+                    delay(90)
+                    fxOk = executeFastGet(ip, bothFxPath, bindWifi, connectTimeoutMs = 700, readTimeoutMs = 750)
+                        ?.let { it in 200..299 } ?: false
+                }
+                if (fxOk) return@withLock true
+
+                if (stopActiveEffectFirst) {
+                    executeFastGet(ip, "/stop", bindWifi, connectTimeoutMs = 700, readTimeoutMs = 700)
+                    delay(90)
+                }
+
+                var ok0 = executeFastGet(ip, "/set?c=0&v=1", bindWifi, connectTimeoutMs = 700, readTimeoutMs = 700)
+                    ?.let { it in 200..299 } ?: false
+                delay(90)
+                var ok1 = executeFastGet(ip, "/set?c=1&v=1", bindWifi, connectTimeoutMs = 700, readTimeoutMs = 700)
                     ?.let { it in 200..299 } ?: false
                 if (!ok0) {
-                    delay(30)
-                    ok0 = executeFastGet(ip, "/set?c=0&v=$v", bindWifi, connectTimeoutMs = 450, readTimeoutMs = 450)
+                    delay(90)
+                    ok0 = executeFastGet(ip, "/set?c=0&v=1", bindWifi, connectTimeoutMs = 700, readTimeoutMs = 700)
                         ?.let { it in 200..299 } ?: false
                 }
                 if (!ok1) {
-                    delay(30)
-                    ok1 = executeFastGet(ip, "/set?c=1&v=$v", bindWifi, connectTimeoutMs = 450, readTimeoutMs = 450)
+                    delay(90)
+                    ok1 = executeFastGet(ip, "/set?c=1&v=1", bindWifi, connectTimeoutMs = 700, readTimeoutMs = 700)
                         ?.let { it in 200..299 } ?: false
                 }
                 ok0 && ok1
