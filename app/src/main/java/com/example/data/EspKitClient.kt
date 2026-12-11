@@ -6,6 +6,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.SystemClock
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -100,6 +101,14 @@ class EspKitClient(context: Context) {
                 out.flush()
                 val reader = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.US_ASCII))
                 val statusLine = reader.readLine() ?: return null
+                // Drain remaining headers/body briefly so ESP8266 finishes WiFiClient teardown cleanly
+                runCatching {
+                    s.soTimeout = 100
+                    var lines = 0
+                    while (lines < 16 && reader.readLine() != null) {
+                        lines++
+                    }
+                }
                 // Parse "HTTP/1.1 200 OK" -> 200
                 statusLine.split(' ').getOrNull(1)?.toIntOrNull()
             }
@@ -198,7 +207,48 @@ class EspKitClient(context: Context) {
         demoMode: Boolean
     ): Boolean {
         val v = if (on) 1 else 0
-        return sendFastPath(ip, "/set?c=$channel&v=$v", bindWifi, demoMode, connectTimeoutMs = 300, readTimeoutMs = 300)
+        return sendFastPath(ip, "/set?c=$channel&v=$v", bindWifi, demoMode, connectTimeoutMs = 450, readTimeoutMs = 450)
+    }
+
+    suspend fun setBothChannels(
+        ip: String,
+        on: Boolean,
+        bindWifi: Boolean,
+        demoMode: Boolean,
+        stopActiveEffectFirst: Boolean = false
+    ): Boolean {
+        if (demoMode) return true
+        val v = if (on) 1 else 0
+        return withContext(Dispatchers.IO) {
+            requestMutex.withLock {
+                lastRequestAtMs = SystemClock.elapsedRealtime()
+                if (!on) {
+                    val stopOk = executeFastGet(ip, "/stop", bindWifi, connectTimeoutMs = 450, readTimeoutMs = 450)
+                        ?.let { it in 200..299 } ?: false
+                    if (stopOk) return@withLock true
+                } else if (stopActiveEffectFirst) {
+                    executeFastGet(ip, "/stop", bindWifi, connectTimeoutMs = 450, readTimeoutMs = 450)
+                    delay(30)
+                }
+
+                var ok0 = executeFastGet(ip, "/set?c=0&v=$v", bindWifi, connectTimeoutMs = 450, readTimeoutMs = 450)
+                    ?.let { it in 200..299 } ?: false
+                delay(30)
+                var ok1 = executeFastGet(ip, "/set?c=1&v=$v", bindWifi, connectTimeoutMs = 450, readTimeoutMs = 450)
+                    ?.let { it in 200..299 } ?: false
+                if (!ok0) {
+                    delay(30)
+                    ok0 = executeFastGet(ip, "/set?c=0&v=$v", bindWifi, connectTimeoutMs = 450, readTimeoutMs = 450)
+                        ?.let { it in 200..299 } ?: false
+                }
+                if (!ok1) {
+                    delay(30)
+                    ok1 = executeFastGet(ip, "/set?c=1&v=$v", bindWifi, connectTimeoutMs = 450, readTimeoutMs = 450)
+                        ?.let { it in 200..299 } ?: false
+                }
+                ok0 && ok1
+            }
+        }
     }
 
     suspend fun sendEffectCsv(

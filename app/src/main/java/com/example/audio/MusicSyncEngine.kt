@@ -529,6 +529,8 @@ class MusicSyncEngine(
             if (stereoHistory[2].size > 40) stereoHistory[2].removeFirst()
         }
 
+        if (!_state.value.isPlaying) return
+
         _state.value = _state.value.copy(
             spectrumBars = rawBars,
             bassLevel = (bassMag / 80f).coerceIn(0f, 1f),

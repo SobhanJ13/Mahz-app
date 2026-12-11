@@ -23,6 +23,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,11 +37,13 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.model.VehicleType
 import com.example.ui.theme.LedAmber
@@ -139,28 +142,31 @@ fun VehicleStage(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                ChannelStagePill(
-                    name = ch0Name,
-                    isOn = lamp0On,
-                    accent = LedCyan,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("stage_channel_0"),
-                    onClick = onToggleChannel?.let { { it(0) } }
-                )
-                ChannelStagePill(
-                    name = ch1Name,
-                    isOn = lamp1On,
-                    accent = LedAmber,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("stage_channel_1"),
-                    onClick = onToggleChannel?.let { { it(1) } }
-                )
+            // Keep spatial Left (ch0) -> Right (ch1) alignment directly beneath left/right lamps
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    ChannelStagePill(
+                        name = ch0Name,
+                        isOn = lamp0On,
+                        accent = LedCyan,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("stage_channel_0"),
+                        onClick = onToggleChannel?.let { { it(0) } }
+                    )
+                    ChannelStagePill(
+                        name = ch1Name,
+                        isOn = lamp1On,
+                        accent = LedAmber,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("stage_channel_1"),
+                        onClick = onToggleChannel?.let { { it(1) } }
+                    )
+                }
             }
         }
     }
@@ -188,31 +194,33 @@ private fun ChannelStagePill(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.weight(1f, fill = false)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(10.dp)
-                    .clip(CircleShape)
-                    .background(if (isOn) accent else Color(0xFF3E485B))
-            )
-            Spacer(modifier = Modifier.width(8.dp))
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f, fill = false)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(if (isOn) accent else Color(0xFF3E485B))
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = name,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (isOn) Color.White else Color(0xFF9AA4B6),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(modifier = Modifier.width(6.dp))
             Text(
-                text = name,
-                style = MaterialTheme.typography.labelLarge,
-                color = if (isOn) Color.White else Color(0xFF9AA4B6),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                text = if (isOn) "روشن" else "خاموش",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                color = if (isOn) accent else Color(0xFF667085)
             )
         }
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(
-            text = if (isOn) "روشن" else "خاموش",
-            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-            color = if (isOn) accent else Color(0xFF667085)
-        )
     }
 }
 

@@ -424,6 +424,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun runEffect(effect: LightEffect, isPreview: Boolean) {
         musicEngine.pause()
+        musicSendJob?.cancel()
         effectJob?.cancel()
         effectCommandJob?.cancel()
 
@@ -483,6 +484,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         effectJob?.cancel()
         effectJob = null
         effectCommandJob?.cancel()
+        musicSendJob?.cancel()
         musicEngine.pause()
         lastSentCh0 = null
         lastSentCh1 = null
@@ -506,6 +508,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         effectJob?.cancel()
         effectJob = null
         effectCommandJob?.cancel()
+        musicSendJob?.cancel()
         musicEngine.pause()
 
         val curr = _lampState.value
@@ -522,9 +525,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleBothManual() {
+        val wasEffectActive = _uiState.value.activeEffectName != null
         effectJob?.cancel()
         effectJob = null
         effectCommandJob?.cancel()
+        musicSendJob?.cancel()
         musicEngine.pause()
 
         val curr = _lampState.value
@@ -538,10 +543,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         val s = _uiState.value
         effectCommandJob = viewModelScope.launch(Dispatchers.IO) {
-            val ok0 = espClient.setChannel(s.settings.deviceIp, 0, bothOn, s.settings.bindWifi, s.demoMode)
-            val ok1 = espClient.setChannel(s.settings.deviceIp, 1, bothOn, s.settings.bindWifi, s.demoMode)
+            val ok = espClient.setBothChannels(
+                ip = s.settings.deviceIp,
+                on = bothOn,
+                bindWifi = s.settings.bindWifi,
+                demoMode = s.demoMode,
+                stopActiveEffectFirst = wasEffectActive
+            )
             _uiState.update {
-                it.copy(lastCommandLog = "هر دو کانال: ${if (bothOn) "روشن" else "خاموش"}" + if (ok0 && ok1) " ✓" else " ✗")
+                it.copy(lastCommandLog = "هر دو کانال: ${if (bothOn) "روشن" else "خاموش"}" + if (ok) " ✓" else " ✗")
             }
         }
     }

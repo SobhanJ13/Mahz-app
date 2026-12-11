@@ -111,15 +111,6 @@ fun EffectsTab(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         QuickToggleButton(
-                            label = ch0Name,
-                            active = lamps.lamp0On,
-                            accent = LedCyan,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("manual_ch0_button"),
-                            onClick = { onManualChannel(0) }
-                        )
-                        QuickToggleButton(
                             label = ch1Name,
                             active = lamps.lamp1On,
                             accent = LedAmber,
@@ -127,6 +118,15 @@ fun EffectsTab(
                                 .weight(1f)
                                 .testTag("manual_ch1_button"),
                             onClick = { onManualChannel(1) }
+                        )
+                        QuickToggleButton(
+                            label = ch0Name,
+                            active = lamps.lamp0On,
+                            accent = LedCyan,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("manual_ch0_button"),
+                            onClick = { onManualChannel(0) }
                         )
                         QuickToggleButton(
                             label = "هر دو",

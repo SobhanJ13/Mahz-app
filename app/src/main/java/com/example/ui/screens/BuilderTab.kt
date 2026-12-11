@@ -125,17 +125,17 @@ fun BuilderTab(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = ch0Name,
+                    text = ch1Name,
                     style = MaterialTheme.typography.labelMedium,
-                    color = LedCyan,
+                    color = LedAmber,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
                 Text(
-                    text = ch1Name,
+                    text = ch0Name,
                     style = MaterialTheme.typography.labelMedium,
-                    color = LedAmber,
+                    color = LedCyan,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
@@ -258,20 +258,20 @@ private fun BuilderStepRow(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 ChannelToggleChip(
-                    isOn = step.ch0,
-                    accent = LedCyan,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("step_${index}_ch0"),
-                    onClick = onToggleCh0
-                )
-                ChannelToggleChip(
                     isOn = step.ch1,
                     accent = LedAmber,
                     modifier = Modifier
                         .weight(1f)
                         .testTag("step_${index}_ch1"),
                     onClick = onToggleCh1
+                )
+                ChannelToggleChip(
+                    isOn = step.ch0,
+                    accent = LedCyan,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("step_${index}_ch0"),
+                    onClick = onToggleCh0
                 )
 
                 OutlinedTextField(
