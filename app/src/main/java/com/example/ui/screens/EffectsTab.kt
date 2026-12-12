@@ -40,15 +40,18 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.model.EffectStep
 import com.example.model.LightEffect
@@ -392,28 +395,31 @@ private fun EffectCard(
 @Composable
 fun MiniTimelineStrip(steps: List<EffectStep>, modifier: Modifier = Modifier) {
     val total = steps.sumOf { it.clampedDuration() }.coerceAtLeast(1)
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(8.dp)
-            .clip(RoundedCornerShape(99.dp))
-            .background(Color(0xFF0A0E16)),
-        horizontalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
-        steps.take(18).forEach { step ->
-            val weight = (step.clampedDuration().toFloat() / total.toFloat()).coerceAtLeast(0.04f)
-            val color = when {
-                step.ch0 && step.ch1 -> Color(0xFF93E5FF)
-                step.ch0 -> LedCyan
-                step.ch1 -> LedAmber
-                else -> Color(0xFF1F2937)
+    // Keep LTR direction so ch0 (cyan/left) and ch1 (amber/right) align with VehicleStage lamps.
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .height(8.dp)
+                .clip(RoundedCornerShape(99.dp))
+                .background(Color(0xFF0A0E16)),
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            steps.take(18).forEach { step ->
+                val weight = (step.clampedDuration().toFloat() / total.toFloat()).coerceAtLeast(0.04f)
+                val color = when {
+                    step.ch0 && step.ch1 -> Color(0xFF93E5FF)
+                    step.ch0 -> LedCyan
+                    step.ch1 -> LedAmber
+                    else -> Color(0xFF1F2937)
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(weight)
+                        .height(8.dp)
+                        .background(color)
+                )
             }
-            Box(
-                modifier = Modifier
-                    .weight(weight)
-                    .height(8.dp)
-                    .background(color)
-            )
         }
     }
 }

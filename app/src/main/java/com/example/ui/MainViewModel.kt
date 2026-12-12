@@ -9,7 +9,6 @@ import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.audio.DemoBeatGenerator
-import com.example.audio.FlashSoundEngine
 import com.example.audio.MusicPlaybackState
 import com.example.audio.MusicSyncEngine
 import com.example.data.EffectsRepository
@@ -18,7 +17,6 @@ import com.example.data.KitDatabase
 import com.example.data.PlaylistRepository
 import com.example.data.SettingsRepository
 import com.example.data.StoredAppSettings
-import com.example.hardware.TorchFlashController
 import com.example.model.AppDestination
 import com.example.model.AudioTrackItem
 import com.example.model.ConnectionMode
@@ -28,8 +26,6 @@ import com.example.model.MainTab
 import com.example.model.MusicPlaylist
 import com.example.model.MusicSettings
 import com.example.model.PresetEffects
-import com.example.model.SoundEngineSettings
-import com.example.model.SoundProfile
 import com.example.model.ThemeMode
 import com.example.model.VehicleType
 import kotlinx.coroutines.CoroutineStart
@@ -105,19 +101,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var pollingJob: Job? = null
     private var musicSendJob: Job? = null
     private var speedSyncJob: Job? = null
-    private var soundSaveJob: Job? = null
-    private var strobeJob: Job? = null
-    private var momentaryReleaseJob: Job? = null
-    private var testBurstJob: Job? = null
-    @Volatile private var momentaryMinEndMs: Long = 0L
     @Volatile private var desiredMusicCh0: Boolean = false
     @Volatile private var desiredMusicCh1: Boolean = false
     @Volatile private var deviceFxLoopActive: Boolean = false
+    private var effectSessionId: Long = 0L
     private var lastSentCh0: Boolean? = null
     private var lastSentCh1: Boolean? = null
-
-    val soundEngine = FlashSoundEngine(viewModelScope)
-    val torchController = TorchFlashController(appContext)
 
     val musicEngine: MusicSyncEngine = MusicSyncEngine(
         context = appContext,
@@ -133,17 +122,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         startAutoPolling()
     }
 
-    private fun applyLampOutputs(ch0: Boolean, ch1: Boolean) {
-        val prev = _lampState.value
-        _lampState.value = LampVisualState(lamp0On = ch0, lamp1On = ch1)
-        soundEngine.onLampTransition(prev.lamp0On, prev.lamp1On, ch0, ch1)
-        torchController.updateForLamps(
-            ch0 = ch0,
-            ch1 = ch1,
-            mode = _uiState.value.settings.soundEngineSettings.torchSyncMode
-        )
-    }
-
     private fun observePersistence() {
         viewModelScope.launch {
             settingsRepo.settingsFlow.collect { stored ->
@@ -154,12 +132,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 musicEngine.updateSettings(stored.musicSettings)
-                soundEngine.updateSettings(stored.soundEngineSettings)
-            }
-        }
-        viewModelScope.launch {
-            musicEngine.state.collect { playback ->
-                soundEngine.setMusicPlaying(playback.isPlaying)
             }
         }
         viewModelScope.launch {
@@ -385,9 +357,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val targetOn = if (channel == 0) !wasCh0On else !wasCh1On
         val new0 = if (channel == 0) targetOn else false
         val new1 = if (channel == 1) targetOn else false
-        applyLampOutputs(new0, new1)
+        _lampState.value = LampVisualState(lamp0On = new0, lamp1On = new1)
 
         val s = _uiState.value
+        effectSessionId++
+        effectJob?.cancel()
+        effectJob = null
+        speedSyncJob?.cancel()
         effectCommandJob?.cancel()
         effectCommandJob = viewModelScope.launch {
             if (targetOn) {
@@ -455,20 +431,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun runEffect(effect: LightEffect, isPreview: Boolean) {
         musicEngine.pause()
         musicSendJob?.cancel()
-        strobeJob?.cancel()
-        momentaryReleaseJob?.cancel()
-        testBurstJob?.cancel()
+        speedSyncJob?.cancel()
         lastSentCh0 = null
         lastSentCh1 = null
         effectJob?.cancel()
+        effectJob = null
         effectCommandJob?.cancel()
-        deviceFxLoopActive = true
+        val sessionId = ++effectSessionId
 
         val steps = effect.steps.ifEmpty { listOf(EffectStep(true, true, 500)) }
-        val firstStep = steps[0]
+        val appliedSpeed = _uiState.value.settings.speedMultiplier.coerceIn(0.25f, 3.0f)
 
-        // Apply step 0 immediately on tap frame (0ms delay), matching the HTML controller
-        applyLampOutputs(firstStep.ch0, firstStep.ch1)
         _uiState.update {
             it.copy(
                 activeEffectName = if (isPreview) "__preview__" else effect.name,
@@ -478,58 +451,110 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         val s = _uiState.value.settings
         val demo = _uiState.value.demoMode
-        if (!demo) {
-            effectCommandJob = viewModelScope.launch(Dispatchers.IO) {
-                val csv = effect.toCsv(s.speedMultiplier)
-                val ok = espClient.sendEffectCsv(s.deviceIp, csv, s.bindWifi, false)
-                _uiState.update {
-                    it.copy(lastCommandLog = "ارسال افکت «${effect.name}» (${effect.steps.size} مرحله)" + if (ok) " ✓" else " ✗")
+        if (demo) {
+            deviceFxLoopActive = true
+            startEffectPreviewLoop(
+                steps = steps,
+                speedMultiplier = appliedSpeed,
+                originElapsedMs = SystemClock.elapsedRealtime()
+            )
+            _uiState.update {
+                it.copy(lastCommandLog = "اجرای افکت «${effect.name}» (${steps.size} مرحله) ✓")
+            }
+            return
+        }
+
+        // Wait for ESP-07 ACK and anchor the visual loop to the estimated device start instant
+        // so alternating effects stay strictly in phase with the physical lamps instead of inverting.
+        val csv = effect.copy(steps = steps).toCsv(appliedSpeed)
+        effectCommandJob = viewModelScope.launch {
+            var result = espClient.sendEffectCsvWithTiming(s.deviceIp, csv, s.bindWifi, false)
+            if (!result.ok && sessionId == effectSessionId) {
+                delay(60L)
+                if (sessionId == effectSessionId) {
+                    result = espClient.sendEffectCsvWithTiming(s.deviceIp, csv, s.bindWifi, false)
                 }
             }
-        } else {
-            _uiState.update {
-                it.copy(lastCommandLog = "اجرای افکت «${effect.name}» (${effect.steps.size} مرحله) ✓")
+            if (sessionId != effectSessionId) return@launch
+
+            if (result.ok) {
+                deviceFxLoopActive = true
+                startEffectPreviewLoop(
+                    steps = steps,
+                    speedMultiplier = appliedSpeed,
+                    originElapsedMs = result.estimatedDeviceStartMs
+                )
+                _uiState.update {
+                    it.copy(lastCommandLog = "ارسال افکت «${effect.name}» (${steps.size} مرحله) ✓")
+                }
+            } else {
+                deviceFxLoopActive = false
+                _lampState.value = LampVisualState(lamp0On = false, lamp1On = false)
+                _uiState.update {
+                    it.copy(
+                        activeEffectName = null,
+                        builder = it.builder.copy(isPreviewing = false),
+                        lastCommandLog = "ارسال افکت «${effect.name}» (${steps.size} مرحله) ✗",
+                        snackbarMessage = "خطا در ارسال افکت به کیت"
+                    )
+                }
             }
+        }
+    }
+
+    private fun startEffectPreviewLoop(
+        steps: List<EffectStep>,
+        speedMultiplier: Float,
+        originElapsedMs: Long
+    ) {
+        effectJob?.cancel()
+        val stepDurations = steps.map { it.scaledDurationMs(speedMultiplier).toLong() }
+        val cycleMs = stepDurations.sum().coerceAtLeast(20L)
+
+        if (steps.size == 1) {
+            val only = steps[0]
+            _lampState.value = LampVisualState(lamp0On = only.ch0, lamp1On = only.ch1)
+            effectJob = null
+            return
         }
 
         effectJob = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            var idx = 0
-            var nextDeadlineMs = SystemClock.elapsedRealtime()
             while (isActive) {
-                val step = steps[idx % steps.size]
-                if (idx > 0) {
-                    applyLampOutputs(step.ch0, step.ch1)
-                }
-                val speed = _uiState.value.settings.speedMultiplier.coerceIn(0.25f, 3.0f)
-                val waitMs = (step.clampedDuration() / speed).toLong().coerceAtLeast(20L)
-                nextDeadlineMs += waitMs
                 val now = SystemClock.elapsedRealtime()
-                val remaining = nextDeadlineMs - now
-                if (remaining < -120L) {
-                    nextDeadlineMs = now + waitMs
-                    delay(waitMs)
-                } else {
-                    delay(remaining.coerceAtLeast(1L))
+                val elapsed = (now - originElapsedMs).coerceAtLeast(0L)
+                val posInCycle = elapsed % cycleMs
+                var stepEnd = 0L
+                var stepIndex = 0
+                for (i in stepDurations.indices) {
+                    stepEnd += stepDurations[i]
+                    if (posInCycle < stepEnd) {
+                        stepIndex = i
+                        break
+                    }
                 }
-                idx++
+                val step = steps[stepIndex]
+                val nextVisual = LampVisualState(lamp0On = step.ch0, lamp1On = step.ch1)
+                if (_lampState.value != nextVisual) {
+                    _lampState.value = nextVisual
+                }
+                val remaining = (stepEnd - posInCycle).coerceAtLeast(1L)
+                delay(remaining)
             }
         }
     }
 
     fun stopAllOutputs(sendToDevice: Boolean = true) {
+        effectSessionId++
         effectJob?.cancel()
         effectJob = null
-        strobeJob?.cancel()
-        strobeJob = null
-        momentaryReleaseJob?.cancel()
-        testBurstJob?.cancel()
+        speedSyncJob?.cancel()
         effectCommandJob?.cancel()
         musicEngine.pause()
         musicSendJob?.cancel()
         lastSentCh0 = null
         lastSentCh1 = null
         deviceFxLoopActive = false
-        applyLampOutputs(false, false)
+        _lampState.value = LampVisualState(lamp0On = false, lamp1On = false)
         _uiState.update {
             it.copy(
                 activeEffectName = null,
@@ -547,21 +572,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleManualChannel(channel: Int) {
         val wasFxActive = deviceFxLoopActive || _uiState.value.activeEffectName != null
+        effectSessionId++
         effectJob?.cancel()
         effectJob = null
+        speedSyncJob?.cancel()
         effectCommandJob?.cancel()
         musicEngine.pause()
         musicSendJob?.cancel()
         lastSentCh0 = null
         lastSentCh1 = null
 
-        strobeJob?.cancel()
-        momentaryReleaseJob?.cancel()
-        testBurstJob?.cancel()
         val curr = _lampState.value
         val new0 = if (channel == 0) !curr.lamp0On else curr.lamp0On
         val new1 = if (channel == 1) !curr.lamp1On else curr.lamp1On
-        applyLampOutputs(new0, new1)
+        _lampState.value = LampVisualState(lamp0On = new0, lamp1On = new1)
         _uiState.update {
             it.copy(
                 activeEffectName = null,
@@ -620,11 +644,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleBothManual() {
         val wasEffectActive = deviceFxLoopActive || _uiState.value.activeEffectName != null
+        effectSessionId++
         effectJob?.cancel()
         effectJob = null
-        strobeJob?.cancel()
-        momentaryReleaseJob?.cancel()
-        testBurstJob?.cancel()
+        speedSyncJob?.cancel()
         effectCommandJob?.cancel()
         musicEngine.pause()
         musicSendJob?.cancel()
@@ -634,7 +657,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val curr = _lampState.value
         val bothOn = !(curr.lamp0On && curr.lamp1On)
         deviceFxLoopActive = bothOn
-        applyLampOutputs(bothOn, bothOn)
+        _lampState.value = LampVisualState(lamp0On = bothOn, lamp1On = bothOn)
         _uiState.update {
             it.copy(
                 activeEffectName = null,
@@ -673,17 +696,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         speedSyncJob = viewModelScope.launch {
             delay(140L)
             settingsRepo.setSpeedMultiplier(clamped)
-            val activeName = _uiState.value.activeEffectName
-            if (activeName != null && activeName != "__preview__") {
+            val activeName = _uiState.value.activeEffectName ?: return@launch
+            val activeEffect = if (activeName == "__preview__") {
+                LightEffect(name = "__preview__", steps = _uiState.value.builder.steps)
+            } else {
                 val all = PresetEffects.builtIn + _uiState.value.customEffects
-                all.firstOrNull { it.name == activeName }?.let { fx ->
-                    val s = _uiState.value
-                    espClient.sendEffectCsv(
-                        s.settings.deviceIp,
-                        fx.toCsv(clamped),
-                        s.settings.bindWifi,
-                        s.demoMode
-                    )
+                all.firstOrNull { it.name == activeName }
+            } ?: return@launch
+
+            val steps = activeEffect.steps.ifEmpty { listOf(EffectStep(true, true, 500)) }
+            val sessionId = effectSessionId
+            val s = _uiState.value
+            if (s.demoMode) {
+                startEffectPreviewLoop(steps, clamped, SystemClock.elapsedRealtime())
+            } else {
+                val result = espClient.sendEffectCsvWithTiming(
+                    s.settings.deviceIp,
+                    activeEffect.copy(steps = steps).toCsv(clamped),
+                    s.settings.bindWifi,
+                    false
+                )
+                if (sessionId == effectSessionId && result.ok) {
+                    startEffectPreviewLoop(steps, clamped, result.estimatedDeviceStartMs)
                 }
             }
         }
@@ -837,7 +871,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // --- Music Sync ---
 
     private fun handleMusicLamps(c0: Boolean, c1: Boolean) {
-        applyLampOutputs(c0, c1)
+        _lampState.value = LampVisualState(lamp0On = c0, lamp1On = c1)
         desiredMusicCh0 = c0
         desiredMusicCh1 = c1
         if (musicSendJob?.isActive == true) return
@@ -1101,8 +1135,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun playTrackAt(index: Int) {
         val list = _uiState.value.playlist
         if (index !in list.indices) return
+        effectSessionId++
         effectJob?.cancel()
         effectJob = null
+        speedSyncJob?.cancel()
         if (deviceFxLoopActive) {
             deviceFxLoopActive = false
             val s = _uiState.value
@@ -1130,8 +1166,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         if (!musicEngine.state.value.isPlaying) {
+            effectSessionId++
             effectJob?.cancel()
             effectJob = null
+            speedSyncJob?.cancel()
             if (deviceFxLoopActive) {
                 deviceFxLoopActive = false
                 effectCommandJob?.cancel()
@@ -1244,145 +1282,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // --- Sound Kit & Flash Pad Actions ---
-
-    fun toggleSoundEngineEnabled() {
-        updateSoundSettings { it.copy(enabled = !it.enabled) }
-    }
-
-    fun updateSoundSettings(transform: (SoundEngineSettings) -> SoundEngineSettings) {
-        val updated = transform(_uiState.value.settings.soundEngineSettings)
-        soundEngine.updateSettings(updated)
-        if (updated.torchSyncMode != _uiState.value.settings.soundEngineSettings.torchSyncMode) {
-            val lamps = _lampState.value
-            torchController.updateForLamps(lamps.lamp0On, lamps.lamp1On, updated.torchSyncMode)
-        }
-        _uiState.update { it.copy(settings = it.settings.copy(soundEngineSettings = updated)) }
-        soundSaveJob?.cancel()
-        soundSaveJob = viewModelScope.launch {
-            delay(140L)
-            settingsRepo.saveSoundEngineSettings(updated)
-        }
-    }
-
-    fun selectSoundProfileAndPreview(profile: SoundProfile) {
-        updateSoundSettings { it.copy(profile = profile, enabled = true) }
-        val isBusy = _uiState.value.activeEffectName != null || musicEngine.state.value.isPlaying
-        if (isBusy) {
-            soundEngine.triggerManualTest()
-        } else {
-            triggerTestFlashBurst()
-        }
-    }
-
-    fun triggerTestFlashBurst() {
-        val isBusy = _uiState.value.activeEffectName != null || musicEngine.state.value.isPlaying
-        if (isBusy) {
-            soundEngine.triggerManualTest()
-            return
-        }
-        testBurstJob?.cancel()
-        testBurstJob = viewModelScope.launch {
-            applyLampOutputs(true, false)
-            delay(130L)
-            applyLampOutputs(false, true)
-            delay(130L)
-            applyLampOutputs(true, true)
-            delay(170L)
-            applyLampOutputs(false, false)
-        }
-    }
-
-    fun onMomentaryFlashPress(ch0: Boolean, ch1: Boolean) {
-        effectJob?.cancel()
-        effectJob = null
-        strobeJob?.cancel()
-        momentaryReleaseJob?.cancel()
-        testBurstJob?.cancel()
-        musicEngine.pause()
-        musicSendJob?.cancel()
-        deviceFxLoopActive = false
-        momentaryMinEndMs = SystemClock.elapsedRealtime() + 110L
-        applyLampOutputs(ch0, ch1)
-        _uiState.update {
-            it.copy(
-                activeEffectName = null,
-                builder = it.builder.copy(isPreviewing = false)
-            )
-        }
-        val s = _uiState.value
-        if (!s.demoMode) {
-            effectCommandJob?.cancel()
-            effectCommandJob = viewModelScope.launch(Dispatchers.IO) {
-                val c0 = if (ch0) 1 else 0
-                val c1 = if (ch1) 1 else 0
-                espClient.sendEffectCsv(s.settings.deviceIp, "1000\n$c0,$c1", s.settings.bindWifi, false)
-            }
-        }
-    }
-
-    fun onMomentaryFlashRelease() {
-        momentaryReleaseJob?.cancel()
-        momentaryReleaseJob = viewModelScope.launch {
-            val wait = momentaryMinEndMs - SystemClock.elapsedRealtime()
-            if (wait > 0L) delay(wait)
-            applyLampOutputs(false, false)
-            val s = _uiState.value
-            if (!s.demoMode) {
-                espClient.stop(s.settings.deviceIp, s.settings.bindWifi, false)
-            }
-        }
-    }
-
-    fun startHoldStrobe() {
-        effectJob?.cancel()
-        effectJob = null
-        momentaryReleaseJob?.cancel()
-        testBurstJob?.cancel()
-        musicEngine.pause()
-        musicSendJob?.cancel()
-        strobeJob?.cancel()
-        _uiState.update {
-            it.copy(
-                activeEffectName = "رگبار استروب",
-                builder = it.builder.copy(isPreviewing = false)
-            )
-        }
-        strobeJob = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            var phase = 0
-            while (isActive) {
-                val hz = _uiState.value.settings.soundEngineSettings.strobeHz.coerceIn(2, 14)
-                val halfPeriodMs = (500L / hz).coerceAtLeast(35L)
-                val ch0 = (phase % 2 == 0)
-                val ch1 = (phase % 2 == 1)
-                applyLampOutputs(ch0, ch1)
-                delay(halfPeriodMs)
-                applyLampOutputs(false, false)
-                delay((halfPeriodMs * 0.65f).toLong().coerceAtLeast(25L))
-                phase++
-            }
-        }
-    }
-
-    fun stopHoldStrobe() {
-        strobeJob?.cancel()
-        strobeJob = null
-        applyLampOutputs(false, false)
-        _uiState.update {
-            if (it.activeEffectName == "رگبار استروب") it.copy(activeEffectName = null) else it
-        }
-    }
-
-    fun triggerQuickPresetByName(name: String) {
-        val fx = PresetEffects.builtIn.firstOrNull { it.name == name } ?: return
-        toggleOrRunEffect(fx)
-    }
-
-    fun onAppBackgrounded() {
-        strobeJob?.cancel()
-        torchController.turnOff()
-    }
-
     fun clearSnackbar() {
         _uiState.update { it.copy(snackbarMessage = null) }
     }
@@ -1390,11 +1289,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         super.onCleared()
         effectJob?.cancel()
-        strobeJob?.cancel()
         pollingJob?.cancel()
         musicEngine.stop()
-        soundEngine.release()
-        torchController.turnOff()
     }
 
     private fun queryFileName(context: Context, uri: Uri): String? {

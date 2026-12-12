@@ -24,6 +24,16 @@ data class EspPingResult(
     val endpoint: String
 )
 
+data class EspCommandResult(
+    val ok: Boolean,
+    val estimatedDeviceStartMs: Long
+)
+
+private data class FastGetResponse(
+    val statusCode: Int,
+    val estimatedDeviceExecMs: Long
+)
+
 class EspKitClient(context: Context) {
     private val appContext = context.applicationContext
     private val connectivityManager =
@@ -78,29 +88,32 @@ class EspKitClient(context: Context) {
      * Disables Nagle buffering (TCP_NODELAY), avoids OkHttp retry/pool teardown stalls,
      * and never wastes seconds falling back to cellular when Wi-Fi binding is active.
      */
-    private fun executeFastGet(
+    private fun executeFastGetTimed(
         ip: String,
         path: String,
         bindWifi: Boolean,
         connectTimeoutMs: Int,
         readTimeoutMs: Int
-    ): Int? {
+    ): FastGetResponse? {
         val (host, port) = parseHostPort(ip)
         val cleanPath = if (path.startsWith("/")) path else "/$path"
         val payload = "GET $cleanPath HTTP/1.1\r\nHost: $host\r\nConnection: close\r\n\r\n"
             .toByteArray(Charsets.US_ASCII)
 
-        fun trySocket(socketFactory: SocketFactory?): Int? {
+        fun trySocket(socketFactory: SocketFactory?): FastGetResponse? {
             val socket = socketFactory?.createSocket() ?: Socket()
             return socket.use { s ->
                 s.tcpNoDelay = true
                 s.soTimeout = readTimeoutMs
                 s.connect(InetSocketAddress(host, port), connectTimeoutMs)
                 val out = s.getOutputStream()
+                val sentAt = SystemClock.elapsedRealtime()
                 out.write(payload)
                 out.flush()
                 val reader = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.US_ASCII))
                 val statusLine = reader.readLine() ?: return null
+                val ackAt = SystemClock.elapsedRealtime()
+                val estimatedExecMs = sentAt + ((ackAt - sentAt) / 2L)
                 // Drain remaining headers/body briefly so ESP8266 finishes WiFiClient teardown cleanly
                 runCatching {
                     s.soTimeout = 100
@@ -110,7 +123,8 @@ class EspKitClient(context: Context) {
                     }
                 }
                 // Parse "HTTP/1.1 200 OK" -> 200
-                statusLine.split(' ').getOrNull(1)?.toIntOrNull()
+                val code = statusLine.split(' ').getOrNull(1)?.toIntOrNull() ?: return null
+                FastGetResponse(statusCode = code, estimatedDeviceExecMs = estimatedExecMs)
             }
         }
 
@@ -125,6 +139,14 @@ class EspKitClient(context: Context) {
 
         return runCatching { trySocket(null) }.getOrNull()
     }
+
+    private fun executeFastGet(
+        ip: String,
+        path: String,
+        bindWifi: Boolean,
+        connectTimeoutMs: Int,
+        readTimeoutMs: Int
+    ): Int? = executeFastGetTimed(ip, path, bindWifi, connectTimeoutMs, readTimeoutMs)?.statusCode
 
     private fun buildUrl(ip: String, path: String): String {
         val cleanIp = ip.trim().removePrefix("http://").removePrefix("https://").trimEnd('/')
@@ -285,23 +307,40 @@ class EspKitClient(context: Context) {
         }
     }
 
+    suspend fun sendEffectCsvWithTiming(
+        ip: String,
+        csv: String,
+        bindWifi: Boolean,
+        demoMode: Boolean
+    ): EspCommandResult {
+        if (demoMode) {
+            return EspCommandResult(ok = true, estimatedDeviceStartMs = SystemClock.elapsedRealtime())
+        }
+        val encoded = URLEncoder.encode(csv, "UTF-8").replace("+", "%20")
+        return withContext(Dispatchers.IO) {
+            requestMutex.withLock {
+                lastRequestAtMs = SystemClock.elapsedRealtime()
+                val response = executeFastGetTimed(
+                    ip = ip,
+                    path = "/fx?d=$encoded",
+                    bindWifi = bindWifi,
+                    connectTimeoutMs = 550,
+                    readTimeoutMs = 650
+                )
+                EspCommandResult(
+                    ok = response != null && response.statusCode in 200..299,
+                    estimatedDeviceStartMs = response?.estimatedDeviceExecMs ?: SystemClock.elapsedRealtime()
+                )
+            }
+        }
+    }
+
     suspend fun sendEffectCsv(
         ip: String,
         csv: String,
         bindWifi: Boolean,
         demoMode: Boolean
-    ): Boolean {
-        if (demoMode) return true
-        val encoded = URLEncoder.encode(csv, "UTF-8").replace("+", "%20")
-        return sendFastPath(
-            ip = ip,
-            path = "/fx?d=$encoded",
-            bindWifi = bindWifi,
-            demoMode = false,
-            connectTimeoutMs = 550,
-            readTimeoutMs = 650
-        )
-    }
+    ): Boolean = sendEffectCsvWithTiming(ip, csv, bindWifi, demoMode).ok
 
     suspend fun stop(ip: String, bindWifi: Boolean, demoMode: Boolean): Boolean {
         return sendFastPath(ip, "/stop", bindWifi, demoMode, connectTimeoutMs = 350, readTimeoutMs = 350)

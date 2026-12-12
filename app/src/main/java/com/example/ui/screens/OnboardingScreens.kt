@@ -229,7 +229,7 @@ fun ConnectionScreen(
         ) {
             Icon(Icons.Default.Science, contentDescription = null)
             Spacer(modifier = Modifier.width(8.dp))
-            Text("شروع کیت چراغ‌زن و صدا (بدون دستگاه)", style = MaterialTheme.typography.labelLarge)
+            Text("حالت آزمایشی (بدون دستگاه)", style = MaterialTheme.typography.labelLarge)
         }
     }
 
