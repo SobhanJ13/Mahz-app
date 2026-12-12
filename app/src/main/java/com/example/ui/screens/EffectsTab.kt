@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -42,6 +44,9 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,6 +84,15 @@ fun EffectsTab(
     onStopAll: () -> Unit,
     onSpeedChange: (Float) -> Unit
 ) {
+    val presetCategories = remember {
+        listOf("همه") + PresetEffects.builtIn.map { it.category }.distinct()
+    }
+    var selectedCategory by remember { mutableStateOf("همه") }
+    val filteredPresets = remember(selectedCategory) {
+        if (selectedCategory == "همه") PresetEffects.builtIn
+        else PresetEffects.builtIn.filter { it.category == selectedCategory }
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
@@ -242,25 +256,58 @@ fun EffectsTab(
 
         // Built-in Presets Section
         item {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(top = 4.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Bolt,
-                    contentDescription = null,
-                    tint = LedAmber,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "افکت‌های آماده",
-                    style = MaterialTheme.typography.titleMedium
-                )
+            Column(modifier = Modifier.padding(top = 4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.Bolt,
+                            contentDescription = null,
+                            tint = LedAmber,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "افکت‌های آماده (${filteredPresets.size})",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    }
+                    if (selectedCategory != "همه") {
+                        Text(
+                            text = "کل: ${PresetEffects.builtIn.size}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    presetCategories.forEach { category ->
+                        val isSelected = selectedCategory == category
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = { selectedCategory = category },
+                            label = { Text(category) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = LedCyan.copy(alpha = 0.2f),
+                                selectedLabelColor = LedCyan
+                            ),
+                            modifier = Modifier.testTag("category_chip_$category")
+                        )
+                    }
+                }
             }
         }
 
-        items(PresetEffects.builtIn, key = { "preset_${it.id}" }) { fx ->
+        items(filteredPresets, key = { "preset_${it.id}" }) { fx ->
             EffectCard(
                 effect = fx,
                 isActive = activeEffectName == fx.name,
@@ -405,7 +452,7 @@ fun MiniTimelineStrip(steps: List<EffectStep>, modifier: Modifier = Modifier) {
                 .background(Color(0xFF0A0E16)),
             horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            steps.take(18).forEach { step ->
+            steps.take(24).forEach { step ->
                 val weight = (step.clampedDuration().toFloat() / total.toFloat()).coerceAtLeast(0.04f)
                 val color = when {
                     step.ch0 && step.ch1 -> Color(0xFF93E5FF)

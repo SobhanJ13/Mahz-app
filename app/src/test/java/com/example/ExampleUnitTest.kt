@@ -56,4 +56,16 @@ class ExampleUnitTest {
         val sorted = listOf(t1, t0).sortedBy { it.sortOrder }.map { it.title }
         assertEquals(listOf("اول", "دوم"), sorted)
     }
+
+    @Test
+    fun presetCatalogHasRichUniqueEffects() {
+        val presets = PresetEffects.builtIn
+        assertEquals(34, presets.size)
+        assertEquals(presets.size, presets.map { it.id }.distinct().size)
+        assertEquals(presets.size, presets.map { it.name }.distinct().size)
+        presets.forEach { fx ->
+            org.junit.Assert.assertTrue("${fx.name} must have steps", fx.steps.isNotEmpty())
+            org.junit.Assert.assertTrue("${fx.name} must round-trip CSV", PresetEffects.parseCsv(fx.toCsv()).size == fx.steps.size)
+        }
+    }
 }
