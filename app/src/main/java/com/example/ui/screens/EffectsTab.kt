@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,11 +23,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.ButtonDefaults
@@ -36,10 +41,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -68,6 +75,12 @@ import com.example.ui.theme.StatusOffline
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.roundToInt
 
+private enum class EffectsScope(val labelFa: String) {
+    PRESETS("افکت‌های آماده"),
+    CUSTOM("افکت‌های شخصی‌سازی"),
+    ALL("همه افکت‌ها")
+}
+
 @Composable
 fun EffectsTab(
     ch0Name: String,
@@ -87,10 +100,26 @@ fun EffectsTab(
     val presetCategories = remember {
         listOf("همه") + PresetEffects.builtIn.map { it.category }.distinct()
     }
+    var selectedScope by remember { mutableStateOf(EffectsScope.ALL) }
     var selectedCategory by remember { mutableStateOf("همه") }
-    val filteredPresets = remember(selectedCategory) {
-        if (selectedCategory == "همه") PresetEffects.builtIn
-        else PresetEffects.builtIn.filter { it.category == selectedCategory }
+    var isSearchOpen by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+
+    val cleanQuery = searchQuery.trim().lowercase()
+    val filteredCustom = remember(customEffects, cleanQuery) {
+        if (cleanQuery.isEmpty()) customEffects
+        else customEffects.filter {
+            it.name.lowercase().contains(cleanQuery) || it.category.lowercase().contains(cleanQuery)
+        }
+    }
+    val filteredPresets = remember(selectedCategory, cleanQuery) {
+        PresetEffects.builtIn.filter { fx ->
+            val matchCat = selectedCategory == "همه" || fx.category == selectedCategory
+            val matchQuery = cleanQuery.isEmpty() ||
+                fx.name.lowercase().contains(cleanQuery) ||
+                fx.category.lowercase().contains(cleanQuery)
+            matchCat && matchQuery
+        }
     }
 
     LazyColumn(
@@ -233,17 +262,167 @@ fun EffectsTab(
             }
         }
 
-        // Custom Effects Section
-        if (customEffects.isNotEmpty()) {
+        // Effects Scope & Search Header Bar
+        item {
+            Column(modifier = Modifier.padding(top = 4.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterChip(
+                        selected = selectedScope == EffectsScope.PRESETS,
+                        onClick = { selectedScope = EffectsScope.PRESETS },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Bolt,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = { Text("افکت‌های آماده (${PresetEffects.builtIn.size})") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = LedAmber.copy(alpha = 0.2f),
+                            selectedLabelColor = LedAmber,
+                            selectedLeadingIconColor = LedAmber
+                        ),
+                        modifier = Modifier.testTag("scope_chip_presets")
+                    )
+
+                    FilterChip(
+                        selected = selectedScope == EffectsScope.CUSTOM,
+                        onClick = { selectedScope = EffectsScope.CUSTOM },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Build,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = { Text("افکت‌های شخصی‌سازی (${customEffects.size})") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = LedCyan.copy(alpha = 0.2f),
+                            selectedLabelColor = LedCyan,
+                            selectedLeadingIconColor = LedCyan
+                        ),
+                        modifier = Modifier.testTag("scope_chip_custom")
+                    )
+
+                    FilterChip(
+                        selected = selectedScope == EffectsScope.ALL,
+                        onClick = { selectedScope = EffectsScope.ALL },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.AutoAwesome,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = { Text("همه افکت‌ها") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
+                            selectedLabelColor = MaterialTheme.colorScheme.primary,
+                            selectedLeadingIconColor = MaterialTheme.colorScheme.primary
+                        ),
+                        modifier = Modifier.testTag("scope_chip_all")
+                    )
+
+                    FilterChip(
+                        selected = isSearchOpen || searchQuery.isNotBlank(),
+                        onClick = {
+                            if (isSearchOpen) {
+                                isSearchOpen = false
+                                searchQuery = ""
+                            } else {
+                                isSearchOpen = true
+                            }
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Search,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = { Text("جست‌وجو") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = LedCyan.copy(alpha = 0.2f),
+                            selectedLabelColor = LedCyan,
+                            selectedLeadingIconColor = LedCyan
+                        ),
+                        modifier = Modifier.testTag("scope_chip_search")
+                    )
+                }
+
+                AnimatedVisibility(visible = isSearchOpen) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text("جست‌وجو در نام یا دسته‌بندی افکت…") },
+                        leadingIcon = {
+                            Icon(Icons.Default.Search, contentDescription = null, tint = LedCyan)
+                        },
+                        trailingIcon = {
+                            IconButton(
+                                onClick = {
+                                    if (searchQuery.isNotEmpty()) {
+                                        searchQuery = ""
+                                    } else {
+                                        isSearchOpen = false
+                                    }
+                                }
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "بستن جست‌وجو")
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp)
+                            .testTag("effects_search_input")
+                    )
+                }
+
+                if (selectedScope != EffectsScope.CUSTOM) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        presetCategories.forEach { category ->
+                            val isSelected = selectedCategory == category
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { selectedCategory = category },
+                                label = { Text(category) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = LedCyan.copy(alpha = 0.2f),
+                                    selectedLabelColor = LedCyan
+                                ),
+                                modifier = Modifier.testTag("category_chip_$category")
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Custom Effects List (shown in ALL and CUSTOM scopes)
+        if (selectedScope != EffectsScope.PRESETS && filteredCustom.isNotEmpty()) {
             item {
                 Text(
-                    text = "افکت‌های ساخته شده (${customEffects.size})",
+                    text = "افکت‌های شخصی‌سازی (${filteredCustom.size})",
                     style = MaterialTheme.typography.titleMedium,
                     color = LedCyan,
-                    modifier = Modifier.padding(top = 4.dp)
+                    modifier = Modifier.padding(top = 2.dp)
                 )
             }
-            items(customEffects, key = { "custom_${it.id}" }) { fx ->
+            items(filteredCustom, key = { "custom_${it.id}" }) { fx ->
                 EffectCard(
                     effect = fx,
                     isActive = activeEffectName == fx.name,
@@ -254,15 +433,14 @@ fun EffectsTab(
             }
         }
 
-        // Built-in Presets Section
-        item {
-            Column(modifier = Modifier.padding(top = 4.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+        // Built-in Presets List (shown in ALL and PRESETS scopes)
+        if (selectedScope != EffectsScope.CUSTOM && filteredPresets.isNotEmpty()) {
+            if (selectedScope == EffectsScope.ALL && filteredCustom.isNotEmpty()) {
+                item {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(top = 4.dp)
+                    ) {
                         Icon(
                             imageVector = Icons.Default.Bolt,
                             contentDescription = null,
@@ -275,49 +453,87 @@ fun EffectsTab(
                             style = MaterialTheme.typography.titleMedium
                         )
                     }
-                    if (selectedCategory != "همه") {
-                        Text(
-                            text = "کل: ${PresetEffects.builtIn.size}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
                 }
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    presetCategories.forEach { category ->
-                        val isSelected = selectedCategory == category
-                        FilterChip(
-                            selected = isSelected,
-                            onClick = { selectedCategory = category },
-                            label = { Text(category) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = LedCyan.copy(alpha = 0.2f),
-                                selectedLabelColor = LedCyan
-                            ),
-                            modifier = Modifier.testTag("category_chip_$category")
-                        )
-                    }
-                }
+            }
+            items(filteredPresets, key = { "preset_${it.id}" }) { fx ->
+                EffectCard(
+                    effect = fx,
+                    isActive = activeEffectName == fx.name,
+                    onToggle = { onToggleEffect(fx) },
+                    onEdit = { onEditEffect(fx) },
+                    onDelete = null
+                )
             }
         }
 
-        items(filteredPresets, key = { "preset_${it.id}" }) { fx ->
-            EffectCard(
-                effect = fx,
-                isActive = activeEffectName == fx.name,
-                onToggle = { onToggleEffect(fx) },
-                onEdit = { onEditEffect(fx) },
-                onDelete = null
-            )
+        // Empty states for Custom scope or no search matches
+        val isEmptyResult = when (selectedScope) {
+            EffectsScope.CUSTOM -> filteredCustom.isEmpty()
+            EffectsScope.PRESETS -> filteredPresets.isEmpty()
+            EffectsScope.ALL -> filteredCustom.isEmpty() && filteredPresets.isEmpty()
+        }
+        if (isEmptyResult) {
+            item {
+                EffectsEmptyStateCard(
+                    isNoCustomYet = selectedScope == EffectsScope.CUSTOM && customEffects.isEmpty(),
+                    hasActiveFilter = cleanQuery.isNotEmpty() || selectedCategory != "همه",
+                    onResetFilter = {
+                        searchQuery = ""
+                        selectedCategory = "همه"
+                    }
+                )
+            }
         }
 
         item { Spacer(modifier = Modifier.height(12.dp)) }
+    }
+}
+
+@Composable
+private fun EffectsEmptyStateCard(
+    isNoCustomYet: Boolean,
+    hasActiveFilter: Boolean,
+    onResetFilter: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Icon(
+                imageVector = if (isNoCustomYet) Icons.Default.Build else Icons.Default.Search,
+                contentDescription = null,
+                tint = LedCyan,
+                modifier = Modifier.size(32.dp)
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = if (isNoCustomYet) "هنوز افکت شخصی‌سازی‌شده‌ای نساخته‌اید"
+                else "افکتی با این مشخصات پیدا نشد",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = if (isNoCustomYet) "از تب «شخصی‌سازی» در پایین صفحه، ریتم دلخواه خود را بسازید و ذخیره کنید."
+                else "عبارت جست‌وجو یا دسته‌بندی انتخاب‌شده را تغییر دهید.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (hasActiveFilter) {
+                Spacer(modifier = Modifier.height(8.dp))
+                TextButton(onClick = onResetFilter) {
+                    Text("پاک کردن فیلتر و جست‌وجو")
+                }
+            }
+        }
     }
 }
 

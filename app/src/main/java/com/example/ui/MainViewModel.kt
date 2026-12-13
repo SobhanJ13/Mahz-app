@@ -104,6 +104,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     @Volatile private var desiredMusicCh0: Boolean = false
     @Volatile private var desiredMusicCh1: Boolean = false
     @Volatile private var deviceFxLoopActive: Boolean = false
+    private var isDevicePairedOnline: Boolean = false
     private var effectSessionId: Long = 0L
     private var lastSentCh0: Boolean? = null
     private var lastSentCh1: Boolean? = null
@@ -229,6 +230,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (!s.demoMode && s.destination != AppDestination.SPLASH && !recentlySentCommand && !isBusyOutput) {
                     val result = espClient.ping(s.settings.deviceIp, s.settings.bindWifi, force = false)
                         ?: continue
+                    val justConnected = !isDevicePairedOnline && result.online
+                    isDevicePairedOnline = result.online
                     _uiState.update { curr ->
                         val updatedMode = if (curr.demoMode) ConnectionMode.DEMO
                         else if (result.online) ConnectionMode.ONLINE
@@ -245,6 +248,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             destination = autoRoute
                         )
                     }
+                    if (justConnected) {
+                        triggerConnectionHandshakeIfNeeded()
+                    }
                 }
             }
         }
@@ -258,6 +264,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         val result = espClient.ping(ip, bindWifi, force = true) ?: return
+        val justConnected = !isDevicePairedOnline && result.online
+        isDevicePairedOnline = result.online
         _uiState.update { curr ->
             curr.copy(
                 connectionMode = if (curr.demoMode) ConnectionMode.DEMO
@@ -269,6 +277,82 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 else if (!result.wifiConnected) "وای‌فای گوشی متصل نیست"
                 else "عدم پاسخ از ${result.endpoint}"
             )
+        }
+        if (justConnected) {
+            triggerConnectionHandshakeIfNeeded()
+        }
+    }
+
+    /**
+     * Plays a crisp, finite welcome flash (alternating sweep + double confirmation pulse)
+     * on the physical ESP-07 kit and VehicleStage as soon as real pairing succeeds,
+     * then stops cleanly during a trailing dark buffer so lamps return to OFF.
+     */
+    private fun triggerConnectionHandshakeIfNeeded() {
+        val s = _uiState.value
+        if (s.demoMode) return
+        val busy = s.activeEffectName != null ||
+            musicEngine.state.value.isPlaying ||
+            deviceFxLoopActive ||
+            _lampState.value.lamp0On ||
+            _lampState.value.lamp1On
+        if (busy) return
+
+        val sessionId = ++effectSessionId
+        val handshakeSteps = listOf(
+            EffectStep(ch0 = true, ch1 = false, durationMs = 90),
+            EffectStep(ch0 = false, ch1 = true, durationMs = 90),
+            EffectStep(ch0 = true, ch1 = false, durationMs = 90),
+            EffectStep(ch0 = false, ch1 = true, durationMs = 90),
+            EffectStep(ch0 = false, ch1 = false, durationMs = 70),
+            EffectStep(ch0 = true, ch1 = true, durationMs = 160),
+            EffectStep(ch0 = false, ch1 = false, durationMs = 90),
+            EffectStep(ch0 = true, ch1 = true, durationMs = 220),
+            EffectStep(ch0 = false, ch1 = false, durationMs = 450)
+        )
+        val visualDurationMs = 900L
+        val csv = LightEffect(name = "__handshake__", steps = handshakeSteps).toCsv(speedMultiplier = 1f)
+
+        effectCommandJob?.cancel()
+        effectCommandJob = viewModelScope.launch {
+            val result = espClient.sendEffectCsvWithTiming(
+                ip = s.settings.deviceIp,
+                csv = csv,
+                bindWifi = s.settings.bindWifi,
+                demoMode = false
+            )
+            if (sessionId != effectSessionId || !result.ok) return@launch
+
+            deviceFxLoopActive = true
+            _uiState.update {
+                it.copy(
+                    activeEffectName = "__handshake__",
+                    lastCommandLog = "اتصال برقرار شد · چشمک خوش‌آمد ✓"
+                )
+            }
+            startEffectPreviewLoop(
+                steps = handshakeSteps,
+                speedMultiplier = 1f,
+                originElapsedMs = result.estimatedDeviceStartMs
+            )
+
+            val elapsedSinceStart = (SystemClock.elapsedRealtime() - result.estimatedDeviceStartMs).coerceAtLeast(0L)
+            val waitUntilDarkBufferMs = (visualDurationMs + 40L - elapsedSinceStart).coerceAtLeast(20L)
+            delay(waitUntilDarkBufferMs)
+            if (sessionId != effectSessionId) return@launch
+
+            effectJob?.cancel()
+            effectJob = null
+            deviceFxLoopActive = false
+            _lampState.value = LampVisualState(lamp0On = false, lamp1On = false)
+            _uiState.update { curr ->
+                if (curr.activeEffectName == "__handshake__") {
+                    curr.copy(activeEffectName = null)
+                } else {
+                    curr
+                }
+            }
+            espClient.stop(s.settings.deviceIp, s.settings.bindWifi, demoMode = false)
         }
     }
 
@@ -295,6 +379,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun enableDemoMode() {
+        isDevicePairedOnline = false
         _uiState.update { curr ->
             val nextDest = if (curr.destination == AppDestination.CONNECT) {
                 if (curr.settings.onboardingDone) AppDestination.MAIN else AppDestination.VEHICLE_PICK
@@ -313,6 +398,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleDemoModeFromMain() {
         val currentDemo = _uiState.value.demoMode
         if (currentDemo) {
+            isDevicePairedOnline = false
             _uiState.update {
                 it.copy(
                     demoMode = false,
@@ -697,6 +783,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             delay(140L)
             settingsRepo.setSpeedMultiplier(clamped)
             val activeName = _uiState.value.activeEffectName ?: return@launch
+            if (activeName == "__handshake__") return@launch
             val activeEffect = if (activeName == "__preview__") {
                 LightEffect(name = "__preview__", steps = _uiState.value.builder.steps)
             } else {
@@ -1257,6 +1344,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // --- Settings Actions ---
 
     fun saveDeviceIp(ip: String) {
+        isDevicePairedOnline = false
         viewModelScope.launch {
             settingsRepo.setDeviceIp(ip)
             probeDevice(ip.trim().ifBlank { "192.168.4.1" }, _uiState.value.settings.bindWifi)
