@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -26,6 +29,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Timeline
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -52,6 +56,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.EffectStep
 import com.example.ui.BuilderState
+import com.example.ui.components.CockpitCard
+import com.example.ui.components.CockpitSectionTitle
 import com.example.ui.theme.LedAmber
 import com.example.ui.theme.LedCyan
 import com.example.ui.theme.StatusOffline
@@ -74,44 +80,45 @@ fun BuilderTab(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item {
-            OutlinedTextField(
-                value = builder.effectName,
-                onValueChange = onNameChange,
-                label = { Text("نام افکت") },
-                placeholder = { Text("مثلاً رقص نور اسپرت") },
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("builder_name_input")
-            )
-        }
+            CockpitCard(contentPadding = 14.dp) {
+                OutlinedTextField(
+                    value = builder.effectName,
+                    onValueChange = onNameChange,
+                    label = { Text("نام افکت") },
+                    placeholder = { Text("مثلاً رقص نور اسپرت") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("builder_name_input")
+                )
 
-        // Visual Timeline Summary
-        item {
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-            ) {
-                Column(modifier = Modifier.padding(12.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("نوار زمان افکت", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            text = "${builder.steps.size} مرحله · مجموع ${totalMs}ms",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = LedCyan
-                        )
+                Spacer(modifier = Modifier.height(12.dp))
+
+                CockpitSectionTitle(
+                    title = "نوار زمان افکت",
+                    icon = Icons.Default.Timeline,
+                    tint = LedCyan,
+                    trailing = {
+                        Surface(
+                            shape = RoundedCornerShape(99.dp),
+                            color = LedCyan.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = "${builder.steps.size} مرحله · ${totalMs}ms",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = LedCyan,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                            )
+                        }
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    MiniTimelineStrip(steps = builder.steps)
-                }
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                MiniTimelineStrip(steps = builder.steps)
             }
         }
 
@@ -120,13 +127,15 @@ fun BuilderTab(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 4.dp),
+                    .padding(horizontal = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                Spacer(modifier = Modifier.width(26.dp))
                 Text(
                     text = ch1Name,
                     style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
                     color = LedAmber,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -135,6 +144,7 @@ fun BuilderTab(
                 Text(
                     text = ch0Name,
                     style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
                     color = LedCyan,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -144,7 +154,7 @@ fun BuilderTab(
                     text = "زمان (ms)",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.width(86.dp)
+                    modifier = Modifier.width(84.dp)
                 )
                 Spacer(modifier = Modifier.width(64.dp))
             }
@@ -168,14 +178,16 @@ fun BuilderTab(
                 onClick = onAddStep,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .height(48.dp)
                     .minimumInteractiveComponentSize()
                     .testTag("add_step_button"),
                 shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                border = BorderStroke(1.dp, LedCyan.copy(alpha = 0.5f)),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = LedCyan)
             ) {
                 Icon(Icons.Default.Add, contentDescription = null)
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("افزودن ردیف جدید")
+                Text("افزودن ردیف جدید", fontWeight = FontWeight.Bold)
             }
         }
 
@@ -188,10 +200,16 @@ fun BuilderTab(
                     onClick = onTogglePreview,
                     modifier = Modifier
                         .weight(1f)
+                        .height(50.dp)
                         .minimumInteractiveComponentSize()
                         .testTag("preview_effect_button"),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(
+                        1.2.dp,
+                        if (builder.isPreviewing) LedAmber else MaterialTheme.colorScheme.outline
+                    ),
                     colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = if (builder.isPreviewing) LedAmber.copy(alpha = 0.14f) else Color.Transparent,
                         contentColor = if (builder.isPreviewing) LedAmber else MaterialTheme.colorScheme.onSurface
                     )
                 ) {
@@ -200,32 +218,40 @@ fun BuilderTab(
                         contentDescription = null
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(if (builder.isPreviewing) "توقف پیش‌نمایش" else "پیش‌نمایش")
+                    Text(if (builder.isPreviewing) "توقف پیش‌نمایش" else "پیش‌نمایش", fontWeight = FontWeight.Bold)
                 }
 
                 Button(
                     onClick = onSaveEffect,
                     modifier = Modifier
                         .weight(1f)
+                        .height(50.dp)
                         .minimumInteractiveComponentSize()
                         .testTag("save_effect_button"),
-                    shape = RoundedCornerShape(14.dp)
+                    shape = RoundedCornerShape(16.dp)
                 ) {
                     Icon(Icons.Default.Save, contentDescription = null)
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("ذخیره افکت")
+                    Text("ذخیره افکت", fontWeight = FontWeight.Bold)
                 }
             }
         }
 
         if (!builder.statusMessage.isNullOrBlank()) {
             item {
-                Text(
-                    text = builder.statusMessage,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = LedAmber,
-                    modifier = Modifier.padding(horizontal = 4.dp)
-                )
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = LedAmber.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, LedAmber.copy(alpha = 0.4f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = builder.statusMessage,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = LedAmber,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
             }
         }
 
@@ -246,99 +272,112 @@ private fun BuilderStepRow(
 ) {
     var durText by remember(index, step.durationMs) { mutableStateOf(step.durationMs.toString()) }
 
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+    CockpitCard(
+        shape = RoundedCornerShape(16.dp),
+        contentPadding = 10.dp
     ) {
-        Column(modifier = Modifier.padding(10.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center
             ) {
-                ChannelToggleChip(
-                    isOn = step.ch1,
-                    accent = LedAmber,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("step_${index}_ch1"),
-                    onClick = onToggleCh1
+                Text(
+                    text = "${index + 1}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                ChannelToggleChip(
-                    isOn = step.ch0,
-                    accent = LedCyan,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("step_${index}_ch0"),
-                    onClick = onToggleCh0
-                )
-
-                OutlinedTextField(
-                    value = durText,
-                    onValueChange = { raw ->
-                        durText = raw.filter { it.isDigit() }.take(5)
-                        durText.toIntOrNull()?.let { onDurationChange(it) }
-                    },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier
-                        .width(86.dp)
-                        .testTag("step_${index}_dur")
-                )
-
-                IconButton(
-                    onClick = onDuplicate,
-                    modifier = Modifier.size(32.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.ContentCopy,
-                        contentDescription = "تکرار ردیف",
-                        modifier = Modifier.size(17.dp)
-                    )
-                }
-
-                IconButton(
-                    onClick = onDelete,
-                    enabled = canDelete,
-                    modifier = Modifier.size(32.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.DeleteOutline,
-                        contentDescription = "حذف ردیف",
-                        tint = if (canDelete) StatusOffline else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
+            ChannelToggleChip(
+                isOn = step.ch1,
+                accent = LedAmber,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("step_${index}_ch1"),
+                onClick = onToggleCh1
+            )
+            ChannelToggleChip(
+                isOn = step.ch0,
+                accent = LedCyan,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("step_${index}_ch0"),
+                onClick = onToggleCh0
+            )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            OutlinedTextField(
+                value = durText,
+                onValueChange = { raw ->
+                    durText = raw.filter { it.isDigit() }.take(5)
+                    durText.toIntOrNull()?.let { onDurationChange(it) }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier
+                    .width(84.dp)
+                    .testTag("step_${index}_dur")
+            )
+
+            IconButton(
+                onClick = onDuplicate,
+                modifier = Modifier.size(32.dp)
             ) {
-                listOf(50, 100, 250, 500, 1000).forEach { ms ->
-                    val selected = step.durationMs == ms
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(
-                                if (selected) LedCyan.copy(alpha = 0.18f)
-                                else MaterialTheme.colorScheme.surfaceVariant
-                            )
-                            .clickable {
-                                durText = ms.toString()
-                                onDurationChange(ms)
-                            }
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
-                    ) {
-                        Text(
-                            text = "${ms}ms",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (selected) LedCyan else MaterialTheme.colorScheme.onSurfaceVariant
+                Icon(
+                    imageVector = Icons.Default.ContentCopy,
+                    contentDescription = "تکرار ردیف",
+                    modifier = Modifier.size(17.dp)
+                )
+            }
+
+            IconButton(
+                onClick = onDelete,
+                enabled = canDelete,
+                modifier = Modifier.size(32.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.DeleteOutline,
+                    contentDescription = "حذف ردیف",
+                    tint = if (canDelete) StatusOffline else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            listOf(50, 100, 250, 500, 1000).forEach { ms ->
+                val selected = step.durationMs == ms
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(
+                            if (selected) LedCyan.copy(alpha = 0.2f)
+                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
                         )
-                    }
+                        .clickable {
+                            durText = ms.toString()
+                            onDurationChange(ms)
+                        }
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = "${ms}ms",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                        color = if (selected) LedCyan else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
@@ -352,19 +391,38 @@ private fun ChannelToggleChip(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val bg by animateColorAsState(
+        targetValue = if (isOn) accent.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        animationSpec = tween(120),
+        label = "chipBg"
+    )
+    val border by animateColorAsState(
+        targetValue = if (isOn) accent else MaterialTheme.colorScheme.outline.copy(alpha = 0.7f),
+        animationSpec = tween(120),
+        label = "chipBorder"
+    )
+
     Surface(
         modifier = modifier
             .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(10.dp),
-        color = if (isOn) accent.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant,
-        border = BorderStroke(1.dp, if (isOn) accent else MaterialTheme.colorScheme.outline)
+        shape = RoundedCornerShape(12.dp),
+        color = bg,
+        border = BorderStroke(1.2.dp, border)
     ) {
-        Box(
-            modifier = Modifier.padding(vertical = 10.dp),
-            contentAlignment = Alignment.Center
+        Row(
+            modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
         ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(if (isOn) accent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f))
+            )
+            Spacer(modifier = Modifier.width(5.dp))
             Text(
                 text = if (isOn) "روشن" else "خاموش",
                 style = MaterialTheme.typography.labelMedium,

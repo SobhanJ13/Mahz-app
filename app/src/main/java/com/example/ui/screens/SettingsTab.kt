@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -10,13 +11,19 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BrightnessAuto
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.NetworkPing
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.TwoWheeler
@@ -40,12 +47,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.StoredAppSettings
 import com.example.model.ConnectionMode
 import com.example.model.ThemeMode
 import com.example.model.VehicleType
+import com.example.ui.components.CockpitCard
+import com.example.ui.components.CockpitSectionTitle
+import com.example.ui.components.PulsingDot
 import com.example.ui.theme.LedAmber
 import com.example.ui.theme.LedCyan
 import com.example.ui.theme.StatusOffline
@@ -75,226 +90,290 @@ fun SettingsTab(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // ESP-07 Connection & Diagnostics
         item {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-            ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Text("اتصال و عیب‌یابی کیت ESP-07", style = MaterialTheme.typography.titleMedium)
-                    Spacer(modifier = Modifier.height(6.dp))
+            val statusText = when {
+                demoMode -> "حالت آزمایشی (بدون سخت‌افزار)"
+                connectionMode == ConnectionMode.ONLINE -> "متصل · پینگ ${lastLatencyMs ?: "—"} میلی‌ثانیه"
+                connectionMode == ConnectionMode.CHECKING -> "در حال بررسی…"
+                else -> "قطع · کیت در دسترس نیست"
+            }
+            val statusColor = when {
+                demoMode -> LedAmber
+                connectionMode == ConnectionMode.ONLINE -> StatusOnline
+                else -> StatusOffline
+            }
 
-                    val statusText = when {
-                        demoMode -> "حالت آزمایشی (بدون سخت‌افزار)"
-                        connectionMode == ConnectionMode.ONLINE -> "متصل · پینگ ${lastLatencyMs ?: "—"} میلی‌ثانیه"
-                        connectionMode == ConnectionMode.CHECKING -> "در حال بررسی…"
-                        else -> "قطع · کیت در دسترس نیست"
-                    }
-                    val statusColor = when {
-                        demoMode -> LedAmber
-                        connectionMode == ConnectionMode.ONLINE -> StatusOnline
-                        else -> StatusOffline
-                    }
-                    Text(text = statusText, style = MaterialTheme.typography.bodyMedium, color = statusColor)
-                    Spacer(modifier = Modifier.height(10.dp))
+            CockpitCard(contentPadding = 14.dp) {
+                CockpitSectionTitle(
+                    title = "اتصال و عیب‌یابی کیت ESP-07",
+                    icon = Icons.Default.Router,
+                    tint = LedCyan
+                )
+                Spacer(modifier = Modifier.height(10.dp))
 
-                    OutlinedTextField(
-                        value = ipField,
-                        onValueChange = { ipField = it },
-                        label = { Text("آدرس IP کیت") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = statusColor.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, statusColor.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Button(
-                            onClick = { onSaveIp(ipField) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .minimumInteractiveComponentSize()
-                        ) {
-                            Text("ذخیره IP")
-                        }
-                        OutlinedButton(
-                            onClick = onPingNow,
-                            modifier = Modifier
-                                .weight(1f)
-                                .minimumInteractiveComponentSize()
-                                .testTag("ping_now_button")
-                        ) {
-                            Icon(Icons.Default.NetworkPing, contentDescription = null)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("تست پینگ")
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("مسیر‌یابی مستقیم روی وای‌فای", style = MaterialTheme.typography.bodyLarge)
-                            Text(
-                                text = "برای جلوگیری از تداخل اینترنت سیم‌کارت با وای‌فای کیت",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = settings.bindWifi,
-                            onCheckedChange = onBindWifiChange
+                        PulsingDot(color = statusColor, animate = demoMode || connectionMode == ConnectionMode.ONLINE)
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = statusColor
                         )
                     }
+                }
 
-                    Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
-                    OutlinedButton(
-                        onClick = onToggleDemo,
+                OutlinedTextField(
+                    value = ipField,
+                    onValueChange = { ipField = it },
+                    label = { Text("آدرس IP کیت") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = { onSaveIp(ipField) },
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
-                            .fillMaxWidth()
+                            .weight(1f)
                             .minimumInteractiveComponentSize()
-                            .testTag("toggle_demo_settings_button"),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = LedAmber)
                     ) {
-                        Icon(Icons.Default.Science, contentDescription = null)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (demoMode) "خروج از حالت آزمایشی و اتصال واقعی" else "فعال‌سازی حالت آزمایشی")
+                        Text("ذخیره IP", fontWeight = FontWeight.Bold)
                     }
+                    OutlinedButton(
+                        onClick = onPingNow,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("ping_now_button")
+                    ) {
+                        Icon(Icons.Default.NetworkPing, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("تست پینگ", fontWeight = FontWeight.Bold)
+                    }
+                }
 
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "آخرین رویداد: $lastCommandLog",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("مسیر‌یابی مستقیم روی وای‌فای", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            text = "برای جلوگیری از تداخل اینترنت سیم‌کارت با وای‌فای کیت",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Switch(
+                        checked = settings.bindWifi,
+                        onCheckedChange = onBindWifiChange
                     )
                 }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                OutlinedButton(
+                    onClick = onToggleDemo,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, LedAmber.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("toggle_demo_settings_button"),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = LedAmber.copy(alpha = 0.08f),
+                        contentColor = LedAmber
+                    )
+                ) {
+                    Icon(Icons.Default.Science, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(if (demoMode) "خروج از حالت آزمایشی و اتصال واقعی" else "فعال‌سازی حالت آزمایشی", fontWeight = FontWeight.Bold)
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "آخرین رویداد: $lastCommandLog",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
 
         // Vehicle & Channels Editor
         item {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-            ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Text("تنظیمات وسیله و کانال‌ها", style = MaterialTheme.typography.titleMedium)
-                    Spacer(modifier = Modifier.height(10.dp))
+            CockpitCard(contentPadding = 14.dp) {
+                CockpitSectionTitle(
+                    title = "تنظیمات وسیله و کانال‌ها",
+                    icon = Icons.Default.DirectionsCar,
+                    tint = LedAmber
+                )
+                Spacer(modifier = Modifier.height(10.dp))
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        FilterChip(
-                            selected = vehicleChoice == VehicleType.CAR,
-                            onClick = { vehicleChoice = VehicleType.CAR },
-                            label = { Text("ماشین") },
-                            leadingIcon = { Icon(Icons.Default.DirectionsCar, contentDescription = null) },
-                            modifier = Modifier.weight(1f)
-                        )
-                        FilterChip(
-                            selected = vehicleChoice == VehicleType.BIKE,
-                            onClick = { vehicleChoice = VehicleType.BIKE },
-                            label = { Text("موتور") },
-                            leadingIcon = { Icon(Icons.Default.TwoWheeler, contentDescription = null) },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FilterChip(
+                        selected = vehicleChoice == VehicleType.CAR,
+                        onClick = { vehicleChoice = VehicleType.CAR },
+                        label = { Text("ماشین") },
+                        shape = RoundedCornerShape(14.dp),
+                        leadingIcon = { Icon(Icons.Default.DirectionsCar, contentDescription = null) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilterChip(
+                        selected = vehicleChoice == VehicleType.BIKE,
+                        onClick = { vehicleChoice = VehicleType.BIKE },
+                        label = { Text("موتور") },
+                        shape = RoundedCornerShape(14.dp),
+                        leadingIcon = { Icon(Icons.Default.TwoWheeler, contentDescription = null) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
 
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = ch0Field,
-                        onValueChange = { ch0Field = it },
-                        label = { Text("نام کانال ۱ (آبی)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = ch1Field,
-                        onValueChange = { ch1Field = it },
-                        label = { Text("نام کانال ۲ (کهربایی)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = ch0Field,
+                    onValueChange = { ch0Field = it },
+                    label = { Text("نام کانال ۱ (آبی)") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = ch1Field,
+                    onValueChange = { ch1Field = it },
+                    label = { Text("نام کانال ۲ (کهربایی)") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.SwapHoriz,
-                                contentDescription = null,
-                                tint = if (swapChoice) LedAmber else LedCyan
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column {
-                                Text("جابه‌جایی چراغ چپ و راست", style = MaterialTheme.typography.bodyLarge)
-                                Text(
-                                    text = if (swapChoice) "خروجی ۲ برای چپ و خروجی ۱ برای راست"
-                                    else "اگر چراغ چپ و راست برعکس است فعال کنید",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        Switch(
-                            checked = swapChoice,
-                            onCheckedChange = { swapChoice = it },
-                            modifier = Modifier.testTag("settings_swap_channels_switch")
+                        Icon(
+                            imageVector = Icons.Default.SwapHoriz,
+                            contentDescription = null,
+                            tint = if (swapChoice) LedAmber else LedCyan
                         )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column {
+                            Text("جابه‌جایی چراغ چپ و راست", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                text = if (swapChoice) "خروجی ۲ برای چپ و خروجی ۱ برای راست"
+                                else "اگر چراغ چپ و راست برعکس است فعال کنید",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Button(
-                        onClick = { onUpdateVehicleAndChannels(vehicleChoice, ch0Field, ch1Field, swapChoice) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .minimumInteractiveComponentSize()
-                            .testTag("save_vehicle_settings_button")
-                    ) {
-                        Text("به‌روزرسانی مشخصات")
-                    }
+                    Switch(
+                        checked = swapChoice,
+                        onCheckedChange = { swapChoice = it },
+                        modifier = Modifier.testTag("settings_swap_channels_switch")
+                    )
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                Button(
+                    onClick = { onUpdateVehicleAndChannels(vehicleChoice, ch0Field, ch1Field, swapChoice) },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("save_vehicle_settings_button")
+                ) {
+                    Text("به‌روزرسانی مشخصات", fontWeight = FontWeight.Bold)
                 }
             }
         }
 
         // Theme Selector
         item {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-            ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Text("ظاهر برنامه", style = MaterialTheme.typography.titleMedium)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        ThemeMode.entries.forEach { mode ->
-                            FilterChip(
-                                selected = settings.themeMode == mode,
-                                onClick = { onThemeChange(mode) },
-                                label = { Text(mode.labelFa, maxLines = 1) },
-                                modifier = Modifier.weight(1f)
+            CockpitCard(contentPadding = 14.dp) {
+                CockpitSectionTitle(
+                    title = "ظاهر برنامه",
+                    icon = Icons.Default.Palette,
+                    tint = LedCyan
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ThemeMode.entries.forEach { mode ->
+                        val selected = settings.themeMode == mode
+                        val icon = when (mode) {
+                            ThemeMode.DARK -> Icons.Default.DarkMode
+                            ThemeMode.LIGHT -> Icons.Default.LightMode
+                            ThemeMode.SYSTEM -> Icons.Default.BrightnessAuto
+                        }
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { onThemeChange(mode) },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (selected) LedCyan.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            border = BorderStroke(
+                                if (selected) 1.3.dp else 1.dp,
+                                if (selected) LedCyan else MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
                             )
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = mode.labelFa,
+                                    tint = if (selected) LedCyan else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = mode.labelFa,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) LedCyan else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
                         }
                     }
                 }
@@ -307,15 +386,19 @@ fun SettingsTab(
                 onClick = { showResetDialog = true },
                 modifier = Modifier
                     .fillMaxWidth()
+                    .height(50.dp)
                     .minimumInteractiveComponentSize()
                     .testTag("reset_setup_button"),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = StatusOffline),
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = StatusOffline.copy(alpha = 0.08f),
+                    contentColor = StatusOffline
+                ),
                 border = BorderStroke(1.dp, StatusOffline.copy(alpha = 0.5f))
             ) {
                 Icon(Icons.Default.RestartAlt, contentDescription = null)
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("تنظیم مجدد کانال‌ها و وسیله")
+                Text("تنظیم مجدد کانال‌ها و وسیله", fontWeight = FontWeight.Bold)
             }
         }
 

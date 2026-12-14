@@ -109,36 +109,18 @@ fun EffectComposerCard(
         }
     }
 
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            width = if (isPlayingComposer) 1.5.dp else 1.dp,
-            color = if (isPlayingComposer) LedAmber else MaterialTheme.colorScheme.outline
-        )
+    CockpitCard(
+        shape = RoundedCornerShape(20.dp),
+        accentGlow = if (isPlayingComposer) LedAmber else null,
+        borderWidth = if (isPlayingComposer) 1.5.dp else 1.dp,
+        borderColor = if (isPlayingComposer) LedAmber else MaterialTheme.colorScheme.outline,
+        contentPadding = 14.dp
     ) {
-        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-            // Header
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Default.AutoAwesomeMotion,
-                        contentDescription = null,
-                        tint = LedCyan,
-                        modifier = Modifier.size(19.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "ساخت افکت ترکیبی",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
+        CockpitSectionTitle(
+            title = "ساخت افکت ترکیبی",
+            icon = Icons.Default.AutoAwesomeMotion,
+            tint = LedCyan,
+            trailing = {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -152,7 +134,7 @@ fun EffectComposerCard(
                                 text = "${composerItems.size} بخش · ${formatDurationCompact(totalSequenceMs)}",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = LedCyan,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                             )
                         }
                         IconButton(
@@ -169,238 +151,251 @@ fun EffectComposerCard(
                             )
                         }
                     } else {
-                        Text(
-                            text = "انتخاب + تکرار",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(99.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                        ) {
+                            Text(
+                                text = "انتخاب + تکرار",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                            )
+                        }
                     }
                 }
             }
+        )
 
-            Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
-            // Effect Picker Selector
-            Surface(
+        // Effect Picker Selector
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .minimumInteractiveComponentSize()
+                .clip(RoundedCornerShape(14.dp))
+                .clickable(enabled = availableEffects.isNotEmpty()) { showPickerDialog = true }
+                .testTag("composer_pick_effect_button"),
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+            border = BorderStroke(1.dp, LedCyan.copy(alpha = 0.4f))
+        ) {
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable(enabled = availableEffects.isNotEmpty()) { showPickerDialog = true }
-                    .testTag("composer_pick_effect_button"),
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
-                border = BorderStroke(1.dp, LedCyan.copy(alpha = 0.45f))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "افکت انتخابی",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = activePickedEffect?.name ?: "افکتی موجود نیست",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (activePickedEffect != null) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = LedCyan.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = formatDurationCompact(activePickedEffect.totalDurationMs),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = LedCyan,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
+                    Icon(
+                        imageVector = Icons.Default.KeyboardArrowDown,
+                        contentDescription = "انتخاب افکت",
+                        tint = LedCyan
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // Repeat Count Stepper + Add Button
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Surface(
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.8f))
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "افکت انتخابی",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                    IconButton(
+                        onClick = { if (repeatCount > 1) repeatCount-- },
+                        enabled = repeatCount > 1,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("composer_repeat_minus_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Remove,
+                            contentDescription = "کاهش تکرار",
+                            tint = if (repeatCount > 1) MaterialTheme.colorScheme.onSurface
+                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Repeat,
+                            contentDescription = null,
+                            tint = LedAmber,
+                            modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = activePickedEffect?.name ?: "افکتی موجود نیست",
+                            text = "تکرار: $repeatCount×",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            color = LedAmber
                         )
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (activePickedEffect != null) {
-                            Text(
-                                text = formatDurationCompact(activePickedEffect.totalDurationMs),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = LedCyan
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                        }
+
+                    IconButton(
+                        onClick = { if (repeatCount < 20) repeatCount++ },
+                        enabled = repeatCount < 20,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("composer_repeat_plus_button")
+                    ) {
                         Icon(
-                            imageVector = Icons.Default.KeyboardArrowDown,
-                            contentDescription = "انتخاب افکت",
-                            tint = LedCyan
+                            imageVector = Icons.Default.Add,
+                            contentDescription = "افزایش تکرار",
+                            tint = if (repeatCount < 20) MaterialTheme.colorScheme.onSurface
+                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Button(
+                onClick = {
+                    activePickedEffect?.let { fx ->
+                        onAddItem(fx, repeatCount)
+                    }
+                },
+                enabled = activePickedEffect != null,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("composer_add_button"),
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("افزودن", fontWeight = FontWeight.Bold)
+            }
+        }
 
-            // Repeat Count Stepper + Add Button
+        if (composerItems.isEmpty()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "افکت و تعداد تکرار را انتخاب و «افزودن» را بزنید تا افکت‌های دلخواه پشت‌سرهم ساخته و اجرا شوند.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        } else {
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                composerItems.forEachIndexed { index, item ->
+                    SequenceItemRow(
+                        index = index,
+                        item = item,
+                        canMoveUp = index > 0,
+                        canMoveDown = index < composerItems.lastIndex,
+                        onDecreaseRepeat = { onUpdateItemRepeat(item.uid, -1) },
+                        onIncreaseRepeat = { onUpdateItemRepeat(item.uid, +1) },
+                        onMoveUp = { onMoveItem(index, -1) },
+                        onMoveDown = { onMoveItem(index, +1) },
+                        onRemove = { onRemoveItem(item.uid) }
+                    )
+                }
+            }
+
+            if (previewSteps.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                MiniTimelineStrip(steps = previewSteps, maxSegments = 42)
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Surface(
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        IconButton(
-                            onClick = { if (repeatCount > 1) repeatCount-- },
-                            enabled = repeatCount > 1,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("composer_repeat_minus_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Remove,
-                                contentDescription = "کاهش تکرار",
-                                tint = if (repeatCount > 1) MaterialTheme.colorScheme.onSurface
-                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-                            )
-                        }
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Repeat,
-                                contentDescription = null,
-                                tint = LedAmber,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = "تکرار: $repeatCount×",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = LedAmber
-                            )
-                        }
-
-                        IconButton(
-                            onClick = { if (repeatCount < 20) repeatCount++ },
-                            enabled = repeatCount < 20,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("composer_repeat_plus_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Add,
-                                contentDescription = "افزایش تکرار",
-                                tint = if (repeatCount < 20) MaterialTheme.colorScheme.onSurface
-                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-                            )
-                        }
-                    }
-                }
-
                 Button(
-                    onClick = {
-                        activePickedEffect?.let { fx ->
-                            onAddItem(fx, repeatCount)
-                        }
-                    },
-                    enabled = activePickedEffect != null,
+                    onClick = onTogglePlay,
                     modifier = Modifier
+                        .weight(1.25f)
                         .minimumInteractiveComponentSize()
-                        .testTag("composer_add_button"),
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                        .testTag("composer_play_button"),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isPlayingComposer) LedAmber else MaterialTheme.colorScheme.primary,
+                        contentColor = if (isPlayingComposer) Color(0xFF1F1200) else MaterialTheme.colorScheme.onPrimary
+                    )
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("افزودن", fontWeight = FontWeight.Bold)
-                }
-            }
-
-            if (composerItems.isEmpty()) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "افکت و تعداد تکرار را انتخاب و «افزودن» را بزنید تا افکت‌های دلخواه پشت‌سرهم ساخته و اجرا شوند.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else {
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    composerItems.forEachIndexed { index, item ->
-                        SequenceItemRow(
-                            index = index,
-                            item = item,
-                            canMoveUp = index > 0,
-                            canMoveDown = index < composerItems.lastIndex,
-                            onDecreaseRepeat = { onUpdateItemRepeat(item.uid, -1) },
-                            onIncreaseRepeat = { onUpdateItemRepeat(item.uid, +1) },
-                            onMoveUp = { onMoveItem(index, -1) },
-                            onMoveDown = { onMoveItem(index, +1) },
-                            onRemove = { onRemoveItem(item.uid) }
-                        )
-                    }
+                    Icon(
+                        imageVector = if (isPlayingComposer) Icons.Default.Stop else Icons.Default.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(19.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (isPlayingComposer) "توقف ترکیب" else "اجرای ترکیب",
+                        fontWeight = FontWeight.Bold
+                    )
                 }
 
-                if (previewSteps.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    MiniTimelineStrip(steps = previewSteps, maxSegments = 42)
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                OutlinedButton(
+                    onClick = { showSaveDialog = true },
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .testTag("composer_save_button"),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, LedCyan.copy(alpha = 0.65f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = LedCyan)
                 ) {
-                    Button(
-                        onClick = onTogglePlay,
-                        modifier = Modifier
-                            .weight(1.25f)
-                            .minimumInteractiveComponentSize()
-                            .testTag("composer_play_button"),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (isPlayingComposer) LedAmber else MaterialTheme.colorScheme.primary,
-                            contentColor = if (isPlayingComposer) Color(0xFF1F1200) else MaterialTheme.colorScheme.onPrimary
-                        )
-                    ) {
-                        Icon(
-                            imageVector = if (isPlayingComposer) Icons.Default.Stop else Icons.Default.PlayArrow,
-                            contentDescription = null,
-                            modifier = Modifier.size(19.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (isPlayingComposer) "توقف ترکیب" else "اجرای ترکیب",
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
-                    OutlinedButton(
-                        onClick = { showSaveDialog = true },
-                        modifier = Modifier
-                            .weight(1f)
-                            .minimumInteractiveComponentSize()
-                            .testTag("composer_save_button"),
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, LedCyan.copy(alpha = 0.65f)),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = LedCyan)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Save,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text("ذخیره افکت", fontWeight = FontWeight.Bold)
-                    }
+                    Icon(
+                        imageVector = Icons.Default.Save,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text("ذخیره افکت", fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -444,20 +439,20 @@ private fun SequenceItemRow(
     onRemove: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 6.dp),
+                .padding(horizontal = 10.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(22.dp)
+                    .size(24.dp)
                     .clip(CircleShape)
                     .background(LedCyan.copy(alpha = 0.2f)),
                 contentAlignment = Alignment.Center
@@ -484,7 +479,6 @@ private fun SequenceItemRow(
                 )
             }
 
-            // Inline Repeat Adjuster
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
@@ -586,6 +580,7 @@ private fun EffectPickerDialog(
                     placeholder = { Text("جست‌وجوی نام افکت…") },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                     singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(modifier = Modifier.height(10.dp))
@@ -600,9 +595,9 @@ private fun EffectPickerDialog(
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .clickable { onSelect(fx) },
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             color = if (isSelected) LedCyan.copy(alpha = 0.16f)
                             else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
                             border = BorderStroke(
@@ -668,6 +663,7 @@ private fun SaveComposedEffectDialog(
                     },
                     label = { Text("نام افکت") },
                     singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (errorMsg != null) {

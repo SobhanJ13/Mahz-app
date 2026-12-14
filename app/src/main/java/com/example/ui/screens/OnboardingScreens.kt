@@ -3,6 +3,11 @@ package com.example.ui.screens
 import android.content.Intent
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -27,6 +32,7 @@ import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.TwoWheeler
@@ -53,6 +59,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -63,9 +70,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.model.ConnectionMode
 import com.example.model.VehicleType
+import com.example.ui.components.CockpitCard
+import com.example.ui.components.PulsingDot
 import com.example.ui.components.VehicleStage
 import com.example.ui.theme.LedAmber
 import com.example.ui.theme.LedCyan
+import com.example.ui.theme.LocalCockpitTokens
+import com.example.ui.theme.SpaceGroteskFontFamily
 
 @Composable
 fun ConnectionScreen(
@@ -79,6 +90,15 @@ fun ConnectionScreen(
     val context = LocalContext.current
     var showIpDialog by remember { mutableStateOf(false) }
 
+    val pulse = rememberInfiniteTransition(label = "connRadar")
+    val ringScale by pulse.animateFloat(
+        initialValue = 0.92f,
+        targetValue = 1.18f,
+        animationSpec = infiniteRepeatable(tween(1400), RepeatMode.Reverse),
+        label = "ringScale"
+    )
+    val accent = if (isWifiConnected) LedCyan else LedAmber
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -87,46 +107,70 @@ fun ConnectionScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Surface(
-            modifier = Modifier.size(92.dp),
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        // Radar beacon emblem
+        Box(
+            modifier = Modifier.size(124.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                if (connectionMode == ConnectionMode.CHECKING) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(42.dp),
-                        color = LedCyan,
-                        strokeWidth = 3.dp
+            Box(
+                modifier = Modifier
+                    .size(116.dp)
+                    .scale(ringScale)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.radialGradient(
+                            listOf(accent.copy(alpha = 0.22f), Color.Transparent)
+                        )
                     )
-                } else {
-                    Icon(
-                        imageVector = if (isWifiConnected) Icons.Default.Wifi else Icons.Default.WifiOff,
-                        contentDescription = if (isWifiConnected) "وای‌فای متصل است" else "وای‌فای متصل نیست",
-                        tint = if (isWifiConnected) LedCyan else LedAmber,
-                        modifier = Modifier.size(40.dp)
-                    )
+            )
+            Surface(
+                modifier = Modifier.size(86.dp),
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.5.dp, accent.copy(alpha = 0.5f))
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    if (connectionMode == ConnectionMode.CHECKING) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(40.dp),
+                            color = LedCyan,
+                            strokeWidth = 3.dp
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (isWifiConnected) Icons.Default.Wifi else Icons.Default.WifiOff,
+                            contentDescription = if (isWifiConnected) "وای‌فای متصل است" else "وای‌فای متصل نیست",
+                            tint = accent,
+                            modifier = Modifier.size(38.dp)
+                        )
+                    }
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
         Surface(
             shape = RoundedCornerShape(99.dp),
-            color = if (isWifiConnected) LedCyan.copy(alpha = 0.14f) else LedAmber.copy(alpha = 0.14f),
-            border = BorderStroke(1.dp, if (isWifiConnected) LedCyan.copy(alpha = 0.5f) else LedAmber.copy(alpha = 0.5f))
+            color = accent.copy(alpha = 0.12f),
+            border = BorderStroke(1.dp, accent.copy(alpha = 0.45f))
         ) {
-            Text(
-                text = if (isWifiConnected) "وای‌فای متصل است · در حال جستجوی کیت…" else "وای‌فای گوشی متصل نیست",
-                style = MaterialTheme.typography.labelMedium,
-                color = if (isWifiConnected) LedCyan else LedAmber,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-            )
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                PulsingDot(color = accent, animate = true, size = 7.dp)
+                Text(
+                    text = if (isWifiConnected) "وای‌فای متصل است · در حال جستجوی کیت…" else "وای‌فای گوشی متصل نیست",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = accent
+                )
+            }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
         Text(
             text = if (isWifiConnected) "در انتظار پاسخ کیت Mahz" else "به وای‌فای کیت وصل شوید",
@@ -143,32 +187,46 @@ fun ConnectionScreen(
             textAlign = TextAlign.Center
         )
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(20.dp))
 
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-            modifier = Modifier.fillMaxWidth()
-        ) {
+        CockpitCard(contentPadding = 14.dp) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column {
-                    Text(
-                        text = "آدرس کیت در شبکه",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = "http://$deviceIp",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = LedCyan
-                    )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(LedCyan.copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Router,
+                            contentDescription = null,
+                            tint = LedCyan,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = "آدرس کیت در شبکه",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "http://$deviceIp",
+                            fontFamily = SpaceGroteskFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = LedCyan
+                        )
+                    }
                 }
                 IconButton(
                     onClick = { showIpDialog = true },
@@ -176,21 +234,23 @@ fun ConnectionScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Edit,
-                        contentDescription = "ویرایش آدرس IP"
+                        contentDescription = "ویرایش آدرس IP",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(18.dp))
 
         Button(
             onClick = onRetry,
             modifier = Modifier
                 .fillMaxWidth()
+                .height(52.dp)
                 .minimumInteractiveComponentSize()
                 .testTag("retry_connection_button"),
-            shape = RoundedCornerShape(14.dp)
+            shape = RoundedCornerShape(16.dp)
         ) {
             Icon(Icons.Default.Refresh, contentDescription = null)
             Spacer(modifier = Modifier.width(8.dp))
@@ -207,9 +267,11 @@ fun ConnectionScreen(
             },
             modifier = Modifier
                 .fillMaxWidth()
+                .height(50.dp)
                 .minimumInteractiveComponentSize()
                 .testTag("open_wifi_settings_button"),
-            shape = RoundedCornerShape(14.dp)
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
         ) {
             Icon(Icons.Default.Wifi, contentDescription = null)
             Spacer(modifier = Modifier.width(8.dp))
@@ -222,11 +284,15 @@ fun ConnectionScreen(
             onClick = onEnableDemo,
             modifier = Modifier
                 .fillMaxWidth()
+                .height(50.dp)
                 .minimumInteractiveComponentSize()
                 .testTag("demo_mode_button"),
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = LedAmber),
-            border = BorderStroke(1.dp, LedAmber.copy(alpha = 0.6f))
+            shape = RoundedCornerShape(16.dp),
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = LedAmber.copy(alpha = 0.08f),
+                contentColor = LedAmber
+            ),
+            border = BorderStroke(1.dp, LedAmber.copy(alpha = 0.55f))
         ) {
             Icon(Icons.Default.Science, contentDescription = null)
             Spacer(modifier = Modifier.width(8.dp))
@@ -276,6 +342,20 @@ fun VehiclePickerScreen(
             .padding(20.dp),
         verticalArrangement = Arrangement.Center
     ) {
+        Surface(
+            shape = RoundedCornerShape(99.dp),
+            color = LedCyan.copy(alpha = 0.12f),
+            border = BorderStroke(1.dp, LedCyan.copy(alpha = 0.35f))
+        ) {
+            Text(
+                text = "گام ۱ از ۲ · انتخاب وسیله",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = LedCyan,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+            )
+        }
+        Spacer(modifier = Modifier.height(12.dp))
         Text(
             text = "کیت روی چه وسیله‌ای نصب است؟",
             style = MaterialTheme.typography.headlineMedium
@@ -286,7 +366,7 @@ fun VehiclePickerScreen(
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Spacer(modifier = Modifier.height(22.dp))
+        Spacer(modifier = Modifier.height(24.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -295,6 +375,7 @@ fun VehiclePickerScreen(
             VehicleChoiceCard(
                 title = "ماشین",
                 subtitle = "پژو ۴۰۵ · نمای عقب و راهنماها",
+                badge = "CAR",
                 icon = Icons.Default.DirectionsCar,
                 accent = LedCyan,
                 modifier = Modifier
@@ -305,6 +386,7 @@ fun VehiclePickerScreen(
             VehicleChoiceCard(
                 title = "موتور",
                 subtitle = "موتور · نمای عقب و فلاشرها",
+                badge = "BIKE",
                 icon = Icons.Default.TwoWheeler,
                 accent = LedAmber,
                 modifier = Modifier
@@ -320,52 +402,80 @@ fun VehiclePickerScreen(
 private fun VehicleChoiceCard(
     title: String,
     subtitle: String,
+    badge: String,
     icon: ImageVector,
     accent: Color,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val tokens = LocalCockpitTokens.current
     Surface(
         modifier = modifier
             .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(22.dp))
+            .clip(RoundedCornerShape(24.dp))
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
-        tonalElevation = 3.dp
+        shape = RoundedCornerShape(24.dp),
+        color = Color.Transparent,
+        border = BorderStroke(
+            width = 1.2.dp,
+            brush = Brush.verticalGradient(
+                listOf(accent.copy(alpha = 0.7f), MaterialTheme.colorScheme.outline)
+            )
+        ),
+        tonalElevation = 4.dp
     ) {
         Column(
             modifier = Modifier
                 .background(
                     Brush.verticalGradient(
-                        listOf(accent.copy(alpha = 0.10f), Color.Transparent)
+                        listOf(
+                            accent.copy(alpha = if (tokens.isDark) 0.16f else 0.10f),
+                            tokens.cardGlassBottom
+                        )
                     )
                 )
-                .padding(vertical = 28.dp, horizontal = 12.dp),
+                .padding(vertical = 26.dp, horizontal = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            Surface(
+                shape = RoundedCornerShape(99.dp),
+                color = accent.copy(alpha = 0.16f)
+            ) {
+                Text(
+                    text = badge,
+                    fontFamily = SpaceGroteskFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = accent,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                )
+            }
+            Spacer(modifier = Modifier.height(14.dp))
             Box(
                 modifier = Modifier
-                    .size(66.dp)
+                    .size(72.dp)
                     .clip(CircleShape)
-                    .background(accent.copy(alpha = 0.16f)),
+                    .background(
+                        Brush.radialGradient(
+                            listOf(accent.copy(alpha = 0.30f), accent.copy(alpha = 0.08f))
+                        )
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = title,
                     tint = accent,
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(38.dp)
                 )
             }
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(16.dp))
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold
             )
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodyMedium,
@@ -403,11 +513,20 @@ fun ChannelNamingScreen(
             IconButton(onClick = onBack, modifier = Modifier.testTag("back_to_vehicle_button")) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "بازگشت")
             }
-            Text(
-                text = "نام‌گذاری کانال‌ها",
-                style = MaterialTheme.typography.headlineMedium
-            )
+            Column {
+                Text(
+                    text = "نام‌گذاری کانال‌ها",
+                    style = MaterialTheme.typography.headlineSmall
+                )
+                Text(
+                    text = "گام ۲ از ۲ · تست و کالیبراسیون چپ و راست",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = LedCyan
+                )
+            }
         }
+
+        Spacer(modifier = Modifier.height(6.dp))
 
         Text(
             text = "روی هر دکمه تست بزنید تا چراغ مربوط روی وسیله روشن شود. اگر چراغ چپ و راست برعکس روشن شدند، از دکمه جابه‌جایی استفاده کنید.",
@@ -441,14 +560,14 @@ fun ChannelNamingScreen(
             onValueChange = { onNameChange(0, it) }
         )
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         SwapChannelsBridgeButton(
             swapped = swapChannels,
             onClick = onToggleSwapChannels
         )
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         ChannelInputCard(
             channelIndex = 1,
@@ -467,9 +586,10 @@ fun ChannelNamingScreen(
             onClick = onSave,
             modifier = Modifier
                 .fillMaxWidth()
+                .height(52.dp)
                 .minimumInteractiveComponentSize()
                 .testTag("save_channels_button"),
-            shape = RoundedCornerShape(14.dp)
+            shape = RoundedCornerShape(16.dp)
         ) {
             Text("ذخیره و ورود به کنترلر", style = MaterialTheme.typography.labelLarge)
         }
@@ -486,12 +606,12 @@ private fun SwapChannelsBridgeButton(
         modifier = Modifier
             .fillMaxWidth()
             .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
             .testTag("swap_channels_button"),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         color = if (swapped) LedAmber.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-        border = BorderStroke(1.2.dp, if (swapped) LedAmber else MaterialTheme.colorScheme.outline)
+        border = BorderStroke(1.2.dp, if (swapped) LedAmber.copy(alpha = 0.8f) else MaterialTheme.colorScheme.outline)
     ) {
         Row(
             modifier = Modifier
@@ -502,7 +622,7 @@ private fun SwapChannelsBridgeButton(
         ) {
             Box(
                 modifier = Modifier
-                    .size(36.dp)
+                    .size(38.dp)
                     .clip(CircleShape)
                     .background(accent.copy(alpha = 0.18f)),
                 contentAlignment = Alignment.Center
@@ -560,19 +680,14 @@ private fun ChannelInputCard(
     onTest: () -> Unit,
     onValueChange: (String) -> Unit
 ) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (isOn) accent else MaterialTheme.colorScheme.outline
-        ),
-        modifier = Modifier.fillMaxWidth()
+    CockpitCard(
+        shape = RoundedCornerShape(18.dp),
+        accentGlow = if (isOn) accent else null,
+        borderColor = if (isOn) accent else MaterialTheme.colorScheme.outline,
+        contentPadding = 12.dp
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -581,10 +696,10 @@ private fun ChannelInputCard(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
                     .testTag("test_channel_$channelIndex"),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.5.dp, if (isOn) accent else MaterialTheme.colorScheme.outline),
                 colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = if (isOn) accent.copy(alpha = 0.16f) else Color.Transparent,
+                    containerColor = if (isOn) accent.copy(alpha = 0.18f) else Color.Transparent,
                     contentColor = if (isOn) accent else MaterialTheme.colorScheme.onSurface
                 )
             ) {
@@ -603,6 +718,7 @@ private fun ChannelInputCard(
                 label = { Text(label) },
                 placeholder = { Text(placeholder) },
                 singleLine = true,
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .weight(1f)
                     .testTag("channel_name_input_$channelIndex")

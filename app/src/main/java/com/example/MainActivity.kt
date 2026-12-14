@@ -5,16 +5,28 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -28,15 +40,20 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Build
+import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -45,10 +62,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -59,6 +80,7 @@ import com.example.model.ConnectionMode
 import com.example.model.MainTab
 import com.example.ui.MainUiState
 import com.example.ui.MainViewModel
+import com.example.ui.components.PulsingDot
 import com.example.ui.components.VehicleStage
 import com.example.ui.screens.BuilderTab
 import com.example.ui.screens.ChannelNamingScreen
@@ -69,10 +91,12 @@ import com.example.ui.screens.SettingsTab
 import com.example.ui.screens.SplashScreen
 import com.example.ui.screens.VehiclePickerScreen
 import com.example.ui.theme.LedAmber
+import com.example.ui.theme.LedCyan
+import com.example.ui.theme.LocalCockpitTokens
+import com.example.ui.theme.MahzTheme
 import com.example.ui.theme.SpaceGroteskFontFamily
 import com.example.ui.theme.StatusOffline
 import com.example.ui.theme.StatusOnline
-import com.example.ui.theme.MahzTheme
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -92,6 +116,19 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private data class NavTabSpec(
+    val tab: MainTab,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector
+)
+
+private val mainNavTabs = listOf(
+    NavTabSpec(MainTab.EFFECTS, Icons.Filled.AutoAwesome, Icons.Outlined.AutoAwesome),
+    NavTabSpec(MainTab.BUILDER, Icons.Filled.Build, Icons.Outlined.Build),
+    NavTabSpec(MainTab.MUSIC, Icons.Filled.MusicNote, Icons.Outlined.MusicNote),
+    NavTabSpec(MainTab.SETTINGS, Icons.Filled.Settings, Icons.Outlined.Settings)
+)
+
 @Composable
 private fun MahzRootApp(
     uiState: MainUiState,
@@ -99,6 +136,7 @@ private fun MahzRootApp(
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val lifecycleOwner = LocalLifecycleOwner.current
+    val tokens = LocalCockpitTokens.current
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -123,103 +161,225 @@ private fun MahzRootApp(
         return
     }
 
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = WindowInsets.safeDrawing,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        topBar = {
-            CockpitHeader(
-                connectionMode = uiState.connectionMode,
-                demoMode = uiState.demoMode,
-                latencyMs = uiState.lastLatencyMs,
-                onBadgeClick = {
-                    if (uiState.destination == AppDestination.MAIN) {
-                        viewModel.selectTab(MainTab.SETTINGS)
-                    } else {
-                        viewModel.toggleDemoModeFromMain()
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    listOf(tokens.backdropTop, tokens.backdropBottom)
+                )
+            )
+    ) {
+        val useSideRail = maxWidth >= 700.dp && uiState.destination == AppDestination.MAIN
+
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = Color.Transparent,
+            contentWindowInsets = WindowInsets.safeDrawing,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            topBar = {
+                CockpitHeader(
+                    connectionMode = uiState.connectionMode,
+                    demoMode = uiState.demoMode,
+                    latencyMs = uiState.lastLatencyMs,
+                    onBadgeClick = {
+                        if (uiState.destination == AppDestination.MAIN) {
+                            viewModel.selectTab(MainTab.SETTINGS)
+                        } else {
+                            viewModel.toggleDemoModeFromMain()
+                        }
+                    }
+                )
+            },
+            bottomBar = {
+                if (uiState.destination == AppDestination.MAIN && !useSideRail) {
+                    CockpitBottomDock(
+                        activeTab = uiState.activeTab,
+                        onSelectTab = viewModel::selectTab
+                    )
+                }
+            }
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (useSideRail) {
+                    NavigationRail(
+                        containerColor = tokens.dockSurface,
+                        modifier = Modifier.fillMaxHeight()
+                    ) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        mainNavTabs.forEach { spec ->
+                            val selected = uiState.activeTab == spec.tab
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { viewModel.selectTab(spec.tab) },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) spec.selectedIcon else spec.unselectedIcon,
+                                        contentDescription = spec.tab.titleFa
+                                    )
+                                },
+                                label = { Text(spec.tab.titleFa) },
+                                modifier = Modifier.testTag("nav_tab_${spec.tab.name.lowercase()}")
+                            )
+                        }
                     }
                 }
-            )
-        },
-        bottomBar = {
-            if (uiState.destination == AppDestination.MAIN) {
-                NavigationBar(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 4.dp
+
+                Box(
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    contentAlignment = Alignment.TopCenter
                 ) {
-                    val tabs = listOf(
-                        MainTab.EFFECTS to Icons.Default.AutoAwesome,
-                        MainTab.BUILDER to Icons.Default.Build,
-                        MainTab.MUSIC to Icons.Default.MusicNote,
-                        MainTab.SETTINGS to Icons.Default.Settings
-                    )
-                    tabs.forEach { (tab, icon) ->
-                        NavigationBarItem(
-                            selected = uiState.activeTab == tab,
-                            onClick = { viewModel.selectTab(tab) },
-                            icon = { Icon(icon, contentDescription = tab.titleFa) },
-                            label = { Text(tab.titleFa) },
-                            modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
-                        )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .widthIn(max = if (useSideRail) 780.dp else 600.dp)
+                    ) {
+                        AnimatedContent(
+                            targetState = uiState.destination,
+                            transitionSpec = {
+                                fadeIn(tween(240)) togetherWith fadeOut(tween(180))
+                            },
+                            label = "rootDestination"
+                        ) { dest ->
+                            when (dest) {
+                                AppDestination.CONNECT -> ConnectionScreen(
+                                    deviceIp = uiState.settings.deviceIp,
+                                    connectionMode = uiState.connectionMode,
+                                    isWifiConnected = uiState.isWifiConnected,
+                                    onRetry = viewModel::retryConnection,
+                                    onEnableDemo = viewModel::enableDemoMode,
+                                    onSaveIp = viewModel::saveDeviceIp
+                                )
+
+                                AppDestination.VEHICLE_PICK -> VehiclePickerScreen(
+                                    onSelectVehicle = viewModel::selectVehicle
+                                )
+
+                                AppDestination.CHANNEL_NAME -> {
+                                    val lamps by viewModel.lampState.collectAsStateWithLifecycle()
+                                    ChannelNamingScreen(
+                                        vehicleType = uiState.pendingVehicle,
+                                        lamp0On = lamps.lamp0On,
+                                        lamp1On = lamps.lamp1On,
+                                        ch0Name = uiState.pendingCh0Name,
+                                        ch1Name = uiState.pendingCh1Name,
+                                        swapChannels = uiState.pendingSwapChannels,
+                                        commandStatus = uiState.lastCommandLog,
+                                        onTestChannel = viewModel::testChannelExclusive,
+                                        onNameChange = viewModel::updatePendingChannelName,
+                                        onToggleSwapChannels = viewModel::togglePendingSwapChannels,
+                                        onSave = viewModel::saveOnboardingAndEnterMain,
+                                        onBack = viewModel::backToVehiclePick
+                                    )
+                                }
+
+                                AppDestination.MAIN -> MainDashboardContent(
+                                    uiState = uiState,
+                                    viewModel = viewModel
+                                )
+
+                                AppDestination.SPLASH -> Unit
+                            }
+                        }
                     }
                 }
             }
         }
-    ) { innerPadding ->
-        Box(
+    }
+}
+
+@Composable
+private fun CockpitBottomDock(
+    activeTab: MainTab,
+    onSelectTab: (MainTab) -> Unit
+) {
+    val tokens = LocalCockpitTokens.current
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            contentAlignment = Alignment.TopCenter
+                .fillMaxWidth()
+                .widthIn(max = 560.dp),
+            shape = RoundedCornerShape(24.dp),
+            color = tokens.dockSurface,
+            border = BorderStroke(
+                width = 1.dp,
+                brush = Brush.verticalGradient(
+                    listOf(
+                        tokens.rimHighlight,
+                        MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+                    )
+                )
+            ),
+            shadowElevation = 10.dp
         ) {
-            Box(
+            Row(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .widthIn(max = 600.dp)
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                AnimatedContent(
-                    targetState = uiState.destination,
-                    label = "rootDestination"
-                ) { dest ->
-                    when (dest) {
-                        AppDestination.CONNECT -> ConnectionScreen(
-                            deviceIp = uiState.settings.deviceIp,
-                            connectionMode = uiState.connectionMode,
-                            isWifiConnected = uiState.isWifiConnected,
-                            onRetry = viewModel::retryConnection,
-                            onEnableDemo = viewModel::enableDemoMode,
-                            onSaveIp = viewModel::saveDeviceIp
-                        )
+                mainNavTabs.forEach { spec ->
+                    val selected = activeTab == spec.tab
+                    val accent = when (spec.tab) {
+                        MainTab.EFFECTS -> LedAmber
+                        MainTab.BUILDER -> LedCyan
+                        MainTab.MUSIC -> LedAmber
+                        MainTab.SETTINGS -> MaterialTheme.colorScheme.primary
+                    }
+                    val pillColor by animateColorAsState(
+                        targetValue = if (selected) accent.copy(alpha = 0.16f) else Color.Transparent,
+                        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                        label = "navPill"
+                    )
+                    val contentColor by animateColorAsState(
+                        targetValue = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                        animationSpec = tween(180),
+                        label = "navTint"
+                    )
 
-                        AppDestination.VEHICLE_PICK -> VehiclePickerScreen(
-                            onSelectVehicle = viewModel::selectVehicle
-                        )
-
-                        AppDestination.CHANNEL_NAME -> {
-                            val lamps by viewModel.lampState.collectAsStateWithLifecycle()
-                            ChannelNamingScreen(
-                                vehicleType = uiState.pendingVehicle,
-                                lamp0On = lamps.lamp0On,
-                                lamp1On = lamps.lamp1On,
-                                ch0Name = uiState.pendingCh0Name,
-                                ch1Name = uiState.pendingCh1Name,
-                                swapChannels = uiState.pendingSwapChannels,
-                                commandStatus = uiState.lastCommandLog,
-                                onTestChannel = viewModel::testChannelExclusive,
-                                onNameChange = viewModel::updatePendingChannelName,
-                                onToggleSwapChannels = viewModel::togglePendingSwapChannels,
-                                onSave = viewModel::saveOnboardingAndEnterMain,
-                                onBack = viewModel::backToVehiclePick
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(18.dp))
+                            .clickable { onSelectTab(spec.tab) }
+                            .testTag("nav_tab_${spec.tab.name.lowercase()}"),
+                        shape = RoundedCornerShape(18.dp),
+                        color = pillColor,
+                        border = if (selected) BorderStroke(1.dp, accent.copy(alpha = 0.35f)) else null
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = if (selected) spec.selectedIcon else spec.unselectedIcon,
+                                contentDescription = spec.tab.titleFa,
+                                tint = contentColor,
+                                modifier = Modifier.size(21.dp)
+                            )
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = spec.tab.titleFa,
+                                fontSize = 11.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = contentColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-
-                        AppDestination.MAIN -> MainDashboardContent(
-                            uiState = uiState,
-                            viewModel = viewModel
-                        )
-
-                        AppDestination.SPLASH -> Unit
                     }
                 }
             }
@@ -265,91 +425,99 @@ private fun MainDashboardContent(
         LiveVehicleStageBanner(uiState = uiState, viewModel = viewModel)
 
         Box(modifier = Modifier.weight(1f)) {
-            when (uiState.activeTab) {
-                MainTab.EFFECTS -> EffectsTab(
-                    ch0Name = uiState.settings.channel0Name,
-                    ch1Name = uiState.settings.channel1Name,
-                    lampStateFlow = viewModel.lampState,
-                    activeEffectName = uiState.activeEffectName,
-                    customEffects = uiState.customEffects,
-                    composerItems = uiState.composerItems,
-                    onToggleEffect = viewModel::toggleOrRunEffect,
-                    onEditEffect = viewModel::loadEffectIntoBuilder,
-                    onDeleteCustomEffect = viewModel::deleteCustomEffect,
-                    onManualChannel = viewModel::toggleManualChannel,
-                    onToggleBoth = viewModel::toggleBothManual,
-                    onStopAll = { viewModel.stopAllOutputs(sendToDevice = true) },
-                    onAddComposerItem = viewModel::addComposerItem,
-                    onUpdateComposerItemRepeat = viewModel::updateComposerItemRepeat,
-                    onMoveComposerItem = viewModel::moveComposerItem,
-                    onRemoveComposerItem = viewModel::removeComposerItem,
-                    onClearComposer = viewModel::clearComposer,
-                    onTogglePlayComposer = viewModel::toggleRunComposer,
-                    onSaveComposer = viewModel::saveComposerAsCustomEffect
-                )
+            AnimatedContent(
+                targetState = uiState.activeTab,
+                transitionSpec = {
+                    fadeIn(tween(200)) togetherWith fadeOut(tween(150))
+                },
+                label = "mainTab"
+            ) { activeTab ->
+                when (activeTab) {
+                    MainTab.EFFECTS -> EffectsTab(
+                        ch0Name = uiState.settings.channel0Name,
+                        ch1Name = uiState.settings.channel1Name,
+                        lampStateFlow = viewModel.lampState,
+                        activeEffectName = uiState.activeEffectName,
+                        customEffects = uiState.customEffects,
+                        composerItems = uiState.composerItems,
+                        onToggleEffect = viewModel::toggleOrRunEffect,
+                        onEditEffect = viewModel::loadEffectIntoBuilder,
+                        onDeleteCustomEffect = viewModel::deleteCustomEffect,
+                        onManualChannel = viewModel::toggleManualChannel,
+                        onToggleBoth = viewModel::toggleBothManual,
+                        onStopAll = { viewModel.stopAllOutputs(sendToDevice = true) },
+                        onAddComposerItem = viewModel::addComposerItem,
+                        onUpdateComposerItemRepeat = viewModel::updateComposerItemRepeat,
+                        onMoveComposerItem = viewModel::moveComposerItem,
+                        onRemoveComposerItem = viewModel::removeComposerItem,
+                        onClearComposer = viewModel::clearComposer,
+                        onTogglePlayComposer = viewModel::toggleRunComposer,
+                        onSaveComposer = viewModel::saveComposerAsCustomEffect
+                    )
 
-                MainTab.BUILDER -> BuilderTab(
-                    builder = uiState.builder,
-                    ch0Name = uiState.settings.channel0Name,
-                    ch1Name = uiState.settings.channel1Name,
-                    onNameChange = viewModel::setBuilderName,
-                    onToggleStepChannel = viewModel::toggleBuilderStepChannel,
-                    onUpdateDuration = viewModel::updateBuilderStepDuration,
-                    onAddStep = viewModel::addBuilderStep,
-                    onDuplicateStep = viewModel::duplicateBuilderStep,
-                    onRemoveStep = viewModel::removeBuilderStep,
-                    onTogglePreview = viewModel::toggleBuilderPreview,
-                    onSaveEffect = viewModel::saveBuilderEffect
-                )
+                    MainTab.BUILDER -> BuilderTab(
+                        builder = uiState.builder,
+                        ch0Name = uiState.settings.channel0Name,
+                        ch1Name = uiState.settings.channel1Name,
+                        onNameChange = viewModel::setBuilderName,
+                        onToggleStepChannel = viewModel::toggleBuilderStepChannel,
+                        onUpdateDuration = viewModel::updateBuilderStepDuration,
+                        onAddStep = viewModel::addBuilderStep,
+                        onDuplicateStep = viewModel::duplicateBuilderStep,
+                        onRemoveStep = viewModel::removeBuilderStep,
+                        onTogglePreview = viewModel::toggleBuilderPreview,
+                        onSaveEffect = viewModel::saveBuilderEffect
+                    )
 
-                MainTab.MUSIC -> {
-                    val playbackState by viewModel.musicEngine.state.collectAsStateWithLifecycle()
-                    MusicTab(
-                        playlists = uiState.playlists,
-                        activePlaylistId = uiState.activePlaylistId,
-                        playlist = uiState.playlist,
-                        activeTrackIndex = uiState.activeTrackIndex,
-                        searchQuery = uiState.searchQuery,
-                        playbackState = playbackState,
-                        musicSettings = uiState.settings.musicSettings,
-                        hasAudioPermission = viewModel.musicEngine.hasAudioPermission(),
-                    onPermissionResult = viewModel::onAudioPermissionResult,
-                    onCreatePlaylist = viewModel::createPlaylist,
-                    onSelectPlaylist = viewModel::selectPlaylist,
-                    onRenamePlaylist = viewModel::renamePlaylist,
-                    onDeletePlaylist = viewModel::deletePlaylist,
-                    onClearPlaylist = viewModel::clearActivePlaylist,
-                    onPickFiles = viewModel::loadPickedAudioFiles,
-                    onPickFolder = viewModel::loadPickedFolder,
-                    onRestoreDemoBeats = viewModel::restoreDemoPlaylist,
-                    onPlayTrack = viewModel::playTrackAt,
-                    onRemoveTrack = viewModel::removeTrackFromPlaylist,
-                    onMoveTrack = viewModel::moveTrackInPlaylist,
-                    onTogglePlayPause = viewModel::toggleMusicPlayPause,
-                    onNextTrack = { viewModel.playNextTrack(autoAdvance = false) },
-                    onPrevTrack = viewModel::playPrevTrack,
-                    onPlayAll = viewModel::playAllFromStart,
-                    onPlayShuffle = viewModel::playShuffleStart,
-                    onSeek = viewModel::seekMusicTo,
-                        onSearchChange = viewModel::setSearchQuery,
-                        onUpdateSettings = viewModel::updateMusicSettings
+                    MainTab.MUSIC -> {
+                        val playbackState by viewModel.musicEngine.state.collectAsStateWithLifecycle()
+                        MusicTab(
+                            playlists = uiState.playlists,
+                            activePlaylistId = uiState.activePlaylistId,
+                            playlist = uiState.playlist,
+                            activeTrackIndex = uiState.activeTrackIndex,
+                            searchQuery = uiState.searchQuery,
+                            playbackState = playbackState,
+                            musicSettings = uiState.settings.musicSettings,
+                            hasAudioPermission = viewModel.musicEngine.hasAudioPermission(),
+                            onPermissionResult = viewModel::onAudioPermissionResult,
+                            onCreatePlaylist = viewModel::createPlaylist,
+                            onSelectPlaylist = viewModel::selectPlaylist,
+                            onRenamePlaylist = viewModel::renamePlaylist,
+                            onDeletePlaylist = viewModel::deletePlaylist,
+                            onClearPlaylist = viewModel::clearActivePlaylist,
+                            onPickFiles = viewModel::loadPickedAudioFiles,
+                            onPickFolder = viewModel::loadPickedFolder,
+                            onRestoreDemoBeats = viewModel::restoreDemoPlaylist,
+                            onPlayTrack = viewModel::playTrackAt,
+                            onRemoveTrack = viewModel::removeTrackFromPlaylist,
+                            onMoveTrack = viewModel::moveTrackInPlaylist,
+                            onTogglePlayPause = viewModel::toggleMusicPlayPause,
+                            onNextTrack = { viewModel.playNextTrack(autoAdvance = false) },
+                            onPrevTrack = viewModel::playPrevTrack,
+                            onPlayAll = viewModel::playAllFromStart,
+                            onPlayShuffle = viewModel::playShuffleStart,
+                            onSeek = viewModel::seekMusicTo,
+                            onSearchChange = viewModel::setSearchQuery,
+                            onUpdateSettings = viewModel::updateMusicSettings
+                        )
+                    }
+
+                    MainTab.SETTINGS -> SettingsTab(
+                        settings = uiState.settings,
+                        connectionMode = uiState.connectionMode,
+                        demoMode = uiState.demoMode,
+                        lastLatencyMs = uiState.lastLatencyMs,
+                        lastCommandLog = uiState.lastCommandLog,
+                        onSaveIp = viewModel::saveDeviceIp,
+                        onBindWifiChange = viewModel::setBindWifi,
+                        onPingNow = viewModel::retryConnection,
+                        onToggleDemo = viewModel::toggleDemoModeFromMain,
+                        onThemeChange = viewModel::setThemeMode,
+                        onUpdateVehicleAndChannels = viewModel::updateVehicleAndChannels,
+                        onResetOnboarding = viewModel::resetSetup
                     )
                 }
-
-                MainTab.SETTINGS -> SettingsTab(
-                    settings = uiState.settings,
-                    connectionMode = uiState.connectionMode,
-                    demoMode = uiState.demoMode,
-                    lastLatencyMs = uiState.lastLatencyMs,
-                    lastCommandLog = uiState.lastCommandLog,
-                    onSaveIp = viewModel::saveDeviceIp,
-                    onBindWifiChange = viewModel::setBindWifi,
-                    onPingNow = viewModel::retryConnection,
-                    onToggleDemo = viewModel::toggleDemoModeFromMain,
-                    onThemeChange = viewModel::setThemeMode,
-                    onUpdateVehicleAndChannels = viewModel::updateVehicleAndChannels,
-                    onResetOnboarding = viewModel::resetSetup
-                )
             }
         }
     }
@@ -369,11 +537,12 @@ private fun CockpitHeader(
         else -> StatusOffline
     }
     val badgeText = when {
-        demoMode -> "آزمایشی"
+        demoMode -> "حالت آزمایشی"
         connectionMode == ConnectionMode.ONLINE -> if (latencyMs != null) "متصل · ${latencyMs}ms" else "متصل"
-        connectionMode == ConnectionMode.CHECKING -> "در حال بررسی…"
+        connectionMode == ConnectionMode.CHECKING -> "در حال اتصال…"
         else -> "قطع"
     }
+    val shouldPulse = demoMode || connectionMode == ConnectionMode.ONLINE || connectionMode == ConnectionMode.CHECKING
 
     Row(
         modifier = Modifier
@@ -383,42 +552,78 @@ private fun CockpitHeader(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column {
-            Text(
-                text = "MAHZ",
-                fontFamily = SpaceGroteskFontFamily,
-                fontWeight = FontWeight.Bold,
-                style = MaterialTheme.typography.titleLarge
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // Dual-channel LED signature emblem
+            Box(
+                modifier = Modifier
+                    .width(5.dp)
+                    .height(30.dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.verticalGradient(listOf(LedCyan, LedAmber))
+                    )
             )
-            Text(
-                text = "برای خاص بودن",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Column {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "MAHZ",
+                        fontFamily = SpaceGroteskFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.5.sp,
+                        style = MaterialTheme.typography.titleLarge
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = LedCyan.copy(alpha = 0.14f)
+                    ) {
+                        Text(
+                            text = "PRO",
+                            fontFamily = SpaceGroteskFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 9.sp,
+                            color = LedCyan,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = "برای خاص بودن",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
 
         Surface(
             modifier = Modifier
+                .minimumInteractiveComponentSize()
                 .clip(RoundedCornerShape(99.dp))
                 .clickable(onClick = onBadgeClick)
                 .testTag("connection_status_badge"),
             shape = RoundedCornerShape(99.dp),
             color = badgeColor.copy(alpha = 0.12f),
-            border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.7f))
+            border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.55f))
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    modifier = Modifier.size(8.dp),
-                    shape = CircleShape,
-                    color = badgeColor
-                ) {}
+                PulsingDot(
+                    color = badgeColor,
+                    animate = shouldPulse,
+                    size = 7.dp
+                )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     text = badgeText,
                     style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
                     color = badgeColor
                 )
             }
