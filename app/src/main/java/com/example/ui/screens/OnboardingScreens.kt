@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Science
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.TwoWheeler
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.WifiOff
@@ -382,9 +383,11 @@ fun ChannelNamingScreen(
     lamp1On: Boolean,
     ch0Name: String,
     ch1Name: String,
+    swapChannels: Boolean = false,
     commandStatus: String = "",
     onTestChannel: (Int) -> Unit,
     onNameChange: (Int, String) -> Unit,
+    onToggleSwapChannels: () -> Unit = {},
     onSave: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -407,7 +410,7 @@ fun ChannelNamingScreen(
         }
 
         Text(
-            text = "روی هر دکمه تست بزنید تا چراغ مربوط روی وسیله روشن شود، سپس اسم دلخواه آن را بنویسید.",
+            text = "روی هر دکمه تست بزنید تا چراغ مربوط روی وسیله روشن شود. اگر چراغ چپ و راست برعکس روشن شدند، از دکمه جابه‌جایی استفاده کنید.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 8.dp)
@@ -429,7 +432,7 @@ fun ChannelNamingScreen(
 
         ChannelInputCard(
             channelIndex = 0,
-            label = "کانال ۱ (آبی فیروزه‌ای)",
+            label = if (swapChannels) "چپ · خروجی ۲ کیت (آبی فیروزه‌ای)" else "چپ · خروجی ۱ کیت (آبی فیروزه‌ای)",
             placeholder = "مثلاً چراغ سمت چپ",
             value = ch0Name,
             isOn = lamp0On,
@@ -438,11 +441,18 @@ fun ChannelNamingScreen(
             onValueChange = { onNameChange(0, it) }
         )
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(8.dp))
+
+        SwapChannelsBridgeButton(
+            swapped = swapChannels,
+            onClick = onToggleSwapChannels
+        )
+
+        Spacer(modifier = Modifier.height(8.dp))
 
         ChannelInputCard(
             channelIndex = 1,
-            label = "کانال ۲ (کهربایی)",
+            label = if (swapChannels) "راست · خروجی ۱ کیت (کهربایی)" else "راست · خروجی ۲ کیت (کهربایی)",
             placeholder = "مثلاً چراغ سمت راست",
             value = ch1Name,
             isOn = lamp1On,
@@ -462,6 +472,79 @@ fun ChannelNamingScreen(
             shape = RoundedCornerShape(14.dp)
         ) {
             Text("ذخیره و ورود به کنترلر", style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}
+
+@Composable
+private fun SwapChannelsBridgeButton(
+    swapped: Boolean,
+    onClick: () -> Unit
+) {
+    val accent = if (swapped) LedAmber else LedCyan
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .testTag("swap_channels_button"),
+        shape = RoundedCornerShape(14.dp),
+        color = if (swapped) LedAmber.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+        border = BorderStroke(1.2.dp, if (swapped) LedAmber else MaterialTheme.colorScheme.outline)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(accent.copy(alpha = 0.18f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.SwapVert,
+                    contentDescription = "جابه‌جایی کانال چپ و راست",
+                    tint = accent,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "جابه‌جایی چراغ چپ و راست",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (swapped) LedAmber else MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = if (swapped) {
+                        "فعال ✓ · اگر اشتباه شد دوباره بزنید تا برگردد"
+                    } else {
+                        "اگر دکمه چپ چراغ راست را روشن کرد، بزنید"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Surface(
+                shape = RoundedCornerShape(99.dp),
+                color = if (swapped) LedAmber.copy(alpha = 0.24f) else MaterialTheme.colorScheme.surface
+            ) {
+                Text(
+                    text = if (swapped) "جابه‌جا شده" else "جابه‌جا کن",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (swapped) LedAmber else LedCyan,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                )
+            }
         }
     }
 }

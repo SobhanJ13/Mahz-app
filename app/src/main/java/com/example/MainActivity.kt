@@ -204,9 +204,11 @@ private fun MahzRootApp(
                                 lamp1On = lamps.lamp1On,
                                 ch0Name = uiState.pendingCh0Name,
                                 ch1Name = uiState.pendingCh1Name,
+                                swapChannels = uiState.pendingSwapChannels,
                                 commandStatus = uiState.lastCommandLog,
                                 onTestChannel = viewModel::testChannelExclusive,
                                 onNameChange = viewModel::updatePendingChannelName,
+                                onToggleSwapChannels = viewModel::togglePendingSwapChannels,
                                 onSave = viewModel::saveOnboardingAndEnterMain,
                                 onBack = viewModel::backToVehiclePick
                             )
@@ -236,6 +238,7 @@ private fun LiveVehicleStageBanner(
         playbackState.isPlaying -> "همگام با موزیک"
         uiState.builder.isPreviewing -> "پیش‌نمایش سازنده"
         uiState.activeEffectName == "__handshake__" -> "متصل شد ✓"
+        uiState.activeEffectName == "__composer__" -> "افکت ترکیبی (${uiState.composerItems.size})"
         uiState.activeEffectName != null -> uiState.activeEffectName
         else -> null
     }
@@ -268,15 +271,21 @@ private fun MainDashboardContent(
                     ch1Name = uiState.settings.channel1Name,
                     lampStateFlow = viewModel.lampState,
                     activeEffectName = uiState.activeEffectName,
-                    speedMultiplier = uiState.settings.speedMultiplier,
                     customEffects = uiState.customEffects,
+                    composerItems = uiState.composerItems,
                     onToggleEffect = viewModel::toggleOrRunEffect,
                     onEditEffect = viewModel::loadEffectIntoBuilder,
                     onDeleteCustomEffect = viewModel::deleteCustomEffect,
                     onManualChannel = viewModel::toggleManualChannel,
                     onToggleBoth = viewModel::toggleBothManual,
                     onStopAll = { viewModel.stopAllOutputs(sendToDevice = true) },
-                    onSpeedChange = viewModel::setSpeedMultiplier
+                    onAddComposerItem = viewModel::addComposerItem,
+                    onUpdateComposerItemRepeat = viewModel::updateComposerItemRepeat,
+                    onMoveComposerItem = viewModel::moveComposerItem,
+                    onRemoveComposerItem = viewModel::removeComposerItem,
+                    onClearComposer = viewModel::clearComposer,
+                    onTogglePlayComposer = viewModel::toggleRunComposer,
+                    onSaveComposer = viewModel::saveComposerAsCustomEffect
                 )
 
                 MainTab.BUILDER -> BuilderTab(

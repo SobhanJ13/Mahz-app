@@ -61,19 +61,30 @@ data class LightEffect(
     val name: String,
     val steps: List<EffectStep>,
     val isPreset: Boolean = false,
-    val category: String = "سفارشی"
+    val category: String = "سفارشی",
+    val subtitle: String? = null,
+    val isFeatured: Boolean = false
 ) {
     val totalDurationMs: Int
         get() = steps.sumOf { it.clampedDuration() }
 
-    fun toCsv(speedMultiplier: Float = 1f): String {
+    fun toCsv(speedMultiplier: Float = 1f, swapChannels: Boolean = false): String {
         return steps.joinToString("\n") { step ->
             val scaledMs = step.scaledDurationMs(speedMultiplier)
-            val c0 = if (step.ch0) 1 else 0
-            val c1 = if (step.ch1) 1 else 0
+            val c0 = if (if (swapChannels) step.ch1 else step.ch0) 1 else 0
+            val c1 = if (if (swapChannels) step.ch0 else step.ch1) 1 else 0
             "$scaledMs\n$c0,$c1"
         }
     }
+}
+
+data class EffectSequenceItem(
+    val uid: Long,
+    val effect: LightEffect,
+    val repeatCount: Int = 1
+) {
+    val safeRepeat: Int get() = repeatCount.coerceIn(1, 20)
+    val totalDurationMs: Int get() = effect.totalDurationMs * safeRepeat
 }
 
 data class MusicSettings(
@@ -102,6 +113,141 @@ data class MusicPlaylist(
 
 object PresetEffects {
     val builtIn: List<LightEffect> = listOf(
+        LightEffect(
+            id = -35,
+            name = "اختصاصی Mahz",
+            category = "اختصاصی Mahz",
+            subtitle = "سمفونی ۴ پرده‌ای · استارت، موج شتاب، رگبار تاج Mahz و خاتمه",
+            isPreset = true,
+            isFeatured = true,
+            steps = listOf(
+                // پرده اول: بیدارباش اختصاصی
+                EffectStep(ch0 = true, ch1 = false, durationMs = 75),
+                EffectStep(ch0 = true, ch1 = true, durationMs = 55),
+                EffectStep(ch0 = false, ch1 = true, durationMs = 75),
+                EffectStep(ch0 = false, ch1 = false, durationMs = 65),
+                EffectStep(ch0 = true, ch1 = true, durationMs = 140),
+                EffectStep(ch0 = false, ch1 = false, durationMs = 95),
+                // پرده دوم: موج شتاب‌گیر رفت‌وبرگشتی
+                EffectStep(ch0 = true, ch1 = false, durationMs = 140),
+                EffectStep(ch0 = false, ch1 = true, durationMs = 140),
+                EffectStep(ch0 = true, ch1 = false, durationMs = 95),
+                EffectStep(ch0 = false, ch1 = true, durationMs = 95),
+                EffectStep(ch0 = true, ch1 = false, durationMs = 60),
+                EffectStep(ch0 = false, ch1 = true, durationMs = 60),
+                EffectStep(ch0 = true, ch1 = false, durationMs = 45),
+                EffectStep(ch0 = false, ch1 = true, durationMs = 45),
+                // پرده سوم: ضربه تاج Mahz
+                EffectStep(ch0 = false, ch1 = false, durationMs = 55),
+                EffectStep(ch0 = true, ch1 = true, durationMs = 55),
+                EffectStep(ch0 = false, ch1 = false, durationMs = 45),
+                EffectStep(ch0 = true, ch1 = true, durationMs = 55),
+                EffectStep(ch0 = false, ch1 = false, durationMs = 45),
+                EffectStep(ch0 = true, ch1 = true, durationMs = 280),
+                // پرده چهارم: خاتمه نرم نمایشی
+                EffectStep(ch0 = true, ch1 = false, durationMs = 170),
+                EffectStep(ch0 = false, ch1 = true, durationMs = 170),
+                EffectStep(ch0 = false, ch1 = false, durationMs = 240)
+            )
+        ),
+        LightEffect(
+            id = -36,
+            name = "سلطان جاده",
+            category = "ویژه جاده",
+            subtitle = "حضور مقتدر، سلام دوگانه و نوربالای باوقار بزرگراه",
+            isPreset = true,
+            isFeatured = true,
+            steps = listOf(
+                EffectStep(ch0 = true, ch1 = true, durationMs = 220),
+                EffectStep(ch0 = false, ch1 = false, durationMs = 90),
+                EffectStep(ch0 = true, ch1 = true, durationMs = 220),
+                EffectStep(ch0 = false, ch1 = false, durationMs = 130),
+                EffectStep(ch0 = true, ch1 = false, durationMs = 260),
+                EffectStep(ch0 = true, ch1 = true, durationMs = 95),
+                EffectStep(ch0 = false, ch1 = true, durationMs = 260),
+                EffectStep(ch0 = true, ch1 = true, durationMs = 95),
+                EffectStep(ch0 = true, ch1 = false, durationMs = 90),
+                EffectStep(ch0 = false, ch1 = false, durationMs = 55),
+                EffectStep(ch0 = false, ch1 = true, durationMs = 90),
+                EffectStep(ch0 = false, ch1 = false, durationMs = 55),
+                EffectStep(ch0 = true, ch1 = true, durationMs = 400),
+                EffectStep(ch0 = false, ch1 = false, durationMs = 190)
+            )
+        ),
+        LightEffect(
+            id = -37,
+            name = "شکارچی شب",
+            category = "ویژه جاده",
+            subtitle = "ردیابی رادار در تاریکی و رگبار غافلگیرکننده روی هدف",
+            isPreset = true,
+            isFeatured = true,
+            steps = listOf(
+                EffectStep(ch0 = true, ch1 = false, durationMs = 65),
+                EffectStep(ch0 = false, ch1 = false, durationMs = 270),
+                EffectStep(ch0 = false, ch1 = true, durationMs = 65),
+                EffectStep(ch0 = false, ch1 = false, durationMs = 270),
+                EffectStep(ch0 = true, ch1 = false, durationMs = 85),
+                EffectStep(ch0 = false, ch1 = true, durationMs = 85),
+                EffectStep(ch0 = true, ch1 = false, durationMs = 60),
+                EffectStep(ch0 = false, ch1 = true, durationMs = 60),
+                EffectStep(ch0 = false, ch1 = false, durationMs = 70),
+                EffectStep(ch0 = true, ch1 = true, durationMs = 50),
+                EffectStep(ch0 = false, ch1 = false, durationMs = 45),
+                EffectStep(ch0 = true, ch1 = true, durationMs = 50),
+                EffectStep(ch0 = false, ch1 = false, durationMs = 45),
+                EffectStep(ch0 = true, ch1 = true, durationMs = 230),
+                EffectStep(ch0 = false, ch1 = false, durationMs = 415)
+            )
+        ),
+        LightEffect(
+            id = -38,
+            name = "گرگ درنده",
+            category = "ویژه جاده",
+            subtitle = "درخشش چشم در کمین، چنگال سریع چپ‌وراست و حمله دوبل",
+            isPreset = true,
+            isFeatured = true,
+            steps = listOf(
+                EffectStep(ch0 = true, ch1 = true, durationMs = 55),
+                EffectStep(ch0 = false, ch1 = false, durationMs = 230),
+                EffectStep(ch0 = true, ch1 = false, durationMs = 45),
+                EffectStep(ch0 = false, ch1 = true, durationMs = 45),
+                EffectStep(ch0 = true, ch1 = false, durationMs = 45),
+                EffectStep(ch0 = false, ch1 = true, durationMs = 45),
+                EffectStep(ch0 = true, ch1 = false, durationMs = 45),
+                EffectStep(ch0 = false, ch1 = true, durationMs = 45),
+                EffectStep(ch0 = true, ch1 = true, durationMs = 165),
+                EffectStep(ch0 = false, ch1 = false, durationMs = 55),
+                EffectStep(ch0 = true, ch1 = true, durationMs = 95),
+                EffectStep(ch0 = false, ch1 = false, durationMs = 55),
+                EffectStep(ch0 = true, ch1 = false, durationMs = 60),
+                EffectStep(ch0 = false, ch1 = true, durationMs = 60),
+                EffectStep(ch0 = true, ch1 = true, durationMs = 150),
+                EffectStep(ch0 = false, ch1 = false, durationMs = 355)
+            )
+        ),
+        LightEffect(
+            id = -39,
+            name = "جاده چالوس",
+            category = "ویژه جاده",
+            subtitle = "پیچ‌های کوهستانی رفت‌وبرگشتی، فلش سبقت و عبور از تونل",
+            isPreset = true,
+            isFeatured = true,
+            steps = listOf(
+                EffectStep(ch0 = true, ch1 = false, durationMs = 300),
+                EffectStep(ch0 = true, ch1 = true, durationMs = 85),
+                EffectStep(ch0 = false, ch1 = true, durationMs = 300),
+                EffectStep(ch0 = true, ch1 = true, durationMs = 85),
+                EffectStep(ch0 = true, ch1 = false, durationMs = 160),
+                EffectStep(ch0 = false, ch1 = true, durationMs = 160),
+                EffectStep(ch0 = true, ch1 = false, durationMs = 160),
+                EffectStep(ch0 = false, ch1 = true, durationMs = 160),
+                EffectStep(ch0 = false, ch1 = false, durationMs = 65),
+                EffectStep(ch0 = true, ch1 = true, durationMs = 85),
+                EffectStep(ch0 = false, ch1 = false, durationMs = 60),
+                EffectStep(ch0 = true, ch1 = true, durationMs = 150),
+                EffectStep(ch0 = false, ch1 = false, durationMs = 250)
+            )
+        ),
         LightEffect(
             id = -1,
             name = "چشمک متناوب",

@@ -20,6 +20,7 @@ import com.example.data.StoredAppSettings
 import com.example.model.AppDestination
 import com.example.model.AudioTrackItem
 import com.example.model.ConnectionMode
+import com.example.model.EffectSequenceItem
 import com.example.model.EffectStep
 import com.example.model.LightEffect
 import com.example.model.MainTab
@@ -79,6 +80,8 @@ data class MainUiState(
     val pendingVehicle: VehicleType = VehicleType.CAR,
     val pendingCh0Name: String = "",
     val pendingCh1Name: String = "",
+    val pendingSwapChannels: Boolean = false,
+    val composerItems: List<EffectSequenceItem> = emptyList(),
     val snackbarMessage: String? = null
 )
 
@@ -98,9 +101,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var effectJob: Job? = null
     private var effectCommandJob: Job? = null
+    private var composerPlayJob: Job? = null
     private var pollingJob: Job? = null
     private var musicSendJob: Job? = null
     private var speedSyncJob: Job? = null
+    private var composerSeqId: Long = 1L
     @Volatile private var desiredMusicCh0: Boolean = false
     @Volatile private var desiredMusicCh1: Boolean = false
     @Volatile private var deviceFxLoopActive: Boolean = false
@@ -311,7 +316,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             EffectStep(ch0 = false, ch1 = false, durationMs = 450)
         )
         val visualDurationMs = 900L
-        val csv = LightEffect(name = "__handshake__", steps = handshakeSteps).toCsv(speedMultiplier = 1f)
+        val csv = LightEffect(name = "__handshake__", steps = handshakeSteps)
+            .toCsv(speedMultiplier = 1f, swapChannels = s.settings.swapChannels)
 
         effectCommandJob?.cancel()
         effectCommandJob = viewModelScope.launch {
@@ -412,12 +418,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun mapHardwareChannel(logicalChannel: Int, swap: Boolean): Int =
+        if (swap) 1 - logicalChannel else logicalChannel
+
     fun selectVehicle(vehicle: VehicleType) {
         _uiState.update {
             it.copy(
                 pendingVehicle = vehicle,
                 pendingCh0Name = it.settings.channel0Name,
                 pendingCh1Name = it.settings.channel1Name,
+                pendingSwapChannels = it.settings.swapChannels,
                 destination = AppDestination.CHANNEL_NAME
             )
         }
@@ -436,6 +446,48 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun togglePendingSwapChannels() {
+        val oldSwap = _uiState.value.pendingSwapChannels
+        val newSwap = !oldSwap
+        val currLamps = _lampState.value
+        val activeLogical = when {
+            currLamps.lamp0On && !currLamps.lamp1On -> 0
+            currLamps.lamp1On && !currLamps.lamp0On -> 1
+            else -> null
+        }
+
+        _uiState.update {
+            it.copy(
+                pendingSwapChannels = newSwap,
+                lastCommandLog = if (newSwap) {
+                    "جابه جایی چپ و راست فعال شد (خروجی ۲ چپ / خروجی ۱ راست)"
+                } else {
+                    "حالت عادی کانال‌ها (خروجی ۱ چپ / خروجی ۲ راست)"
+                }
+            )
+        }
+
+        if (activeLogical != null) {
+            val s = _uiState.value
+            val oldHw = mapHardwareChannel(activeLogical, oldSwap)
+            val newHw = mapHardwareChannel(activeLogical, newSwap)
+            effectSessionId++
+            effectJob?.cancel()
+            effectJob = null
+            speedSyncJob?.cancel()
+            effectCommandJob?.cancel()
+            effectCommandJob = viewModelScope.launch {
+                espClient.setChannel(s.settings.deviceIp, oldHw, false, s.settings.bindWifi, s.demoMode)
+                val ok = espClient.setChannel(s.settings.deviceIp, newHw, true, s.settings.bindWifi, s.demoMode)
+                if (!ok && !s.demoMode) {
+                    _uiState.update {
+                        it.copy(lastCommandLog = "خطا در ارسال جابه جایی به کیت ✗")
+                    }
+                }
+            }
+        }
+    }
+
     fun testChannelExclusive(channel: Int) {
         val currLamps = _lampState.value
         val wasCh0On = currLamps.lamp0On
@@ -446,6 +498,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _lampState.value = LampVisualState(lamp0On = new0, lamp1On = new1)
 
         val s = _uiState.value
+        val swap = s.pendingSwapChannels
+        val hwTarget = mapHardwareChannel(channel, swap)
+        val hwOther = mapHardwareChannel(1 - channel, swap)
+        val logicalLabel = if (channel == 0) "چپ" else "راست"
         effectSessionId++
         effectJob?.cancel()
         effectJob = null
@@ -453,22 +509,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         effectCommandJob?.cancel()
         effectCommandJob = viewModelScope.launch {
             if (targetOn) {
-                if (channel == 0 && wasCh1On) {
-                    espClient.setChannel(s.settings.deviceIp, 1, false, s.settings.bindWifi, s.demoMode)
-                } else if (channel == 1 && wasCh0On) {
-                    espClient.setChannel(s.settings.deviceIp, 0, false, s.settings.bindWifi, s.demoMode)
+                if ((channel == 0 && wasCh1On) || (channel == 1 && wasCh0On)) {
+                    espClient.setChannel(s.settings.deviceIp, hwOther, false, s.settings.bindWifi, s.demoMode)
                 }
-                val ok = espClient.setChannel(s.settings.deviceIp, channel, true, s.settings.bindWifi, s.demoMode)
+                val ok = espClient.setChannel(s.settings.deviceIp, hwTarget, true, s.settings.bindWifi, s.demoMode)
                 _uiState.update {
                     it.copy(
-                        lastCommandLog = "تست کانال ${channel + 1}: روشن" + if (ok) " ✓" else " (خطا در ارسال به کیت)"
+                        lastCommandLog = "تست کانال $logicalLabel (خروجی ${hwTarget + 1}): روشن" + if (ok) " ✓" else " (خطا در ارسال به کیت)"
                     )
                 }
             } else {
-                val ok = espClient.setChannel(s.settings.deviceIp, channel, false, s.settings.bindWifi, s.demoMode)
+                val ok = espClient.setChannel(s.settings.deviceIp, hwTarget, false, s.settings.bindWifi, s.demoMode)
                 _uiState.update {
                     it.copy(
-                        lastCommandLog = "تست کانال ${channel + 1}: خاموش" + if (ok) " ✓" else " (خطا در ارسال به کیت)"
+                        lastCommandLog = "تست کانال $logicalLabel (خروجی ${hwTarget + 1}): خاموش" + if (ok) " ✓" else " (خطا در ارسال به کیت)"
                     )
                 }
             }
@@ -480,7 +534,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val c0 = s.pendingCh0Name.trim().ifBlank { "چراغ چپ" }
         val c1 = s.pendingCh1Name.trim().ifBlank { "چراغ راست" }
         viewModelScope.launch {
-            settingsRepo.saveOnboarding(s.pendingVehicle, c0, c1)
+            settingsRepo.saveOnboarding(s.pendingVehicle, c0, c1, s.pendingSwapChannels)
             stopAllOutputs(sendToDevice = true)
             _uiState.update { it.copy(destination = AppDestination.MAIN) }
         }
@@ -518,6 +572,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         musicEngine.pause()
         musicSendJob?.cancel()
         speedSyncJob?.cancel()
+        composerPlayJob?.cancel()
+        composerPlayJob = null
         lastSentCh0 = null
         lastSentCh1 = null
         effectJob?.cancel()
@@ -527,6 +583,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         val steps = effect.steps.ifEmpty { listOf(EffectStep(true, true, 500)) }
         val appliedSpeed = _uiState.value.settings.speedMultiplier.coerceIn(0.25f, 3.0f)
+        val displayLabel = if (effect.name == "__composer__") "افکت ترکیبی" else "افکت «${effect.name}»"
 
         _uiState.update {
             it.copy(
@@ -545,14 +602,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 originElapsedMs = SystemClock.elapsedRealtime()
             )
             _uiState.update {
-                it.copy(lastCommandLog = "اجرای افکت «${effect.name}» (${steps.size} مرحله) ✓")
+                it.copy(lastCommandLog = "اجرای $displayLabel (${steps.size} مرحله) ✓")
             }
             return
         }
 
         // Wait for ESP-07 ACK and anchor the visual loop to the estimated device start instant
         // so alternating effects stay strictly in phase with the physical lamps instead of inverting.
-        val csv = effect.copy(steps = steps).toCsv(appliedSpeed)
+        val csv = effect.copy(steps = steps).toCsv(
+            speedMultiplier = appliedSpeed,
+            swapChannels = s.swapChannels
+        )
         effectCommandJob = viewModelScope.launch {
             var result = espClient.sendEffectCsvWithTiming(s.deviceIp, csv, s.bindWifi, false)
             if (!result.ok && sessionId == effectSessionId) {
@@ -571,7 +631,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     originElapsedMs = result.estimatedDeviceStartMs
                 )
                 _uiState.update {
-                    it.copy(lastCommandLog = "ارسال افکت «${effect.name}» (${steps.size} مرحله) ✓")
+                    it.copy(lastCommandLog = "ارسال $displayLabel (${steps.size} مرحله) ✓")
                 }
             } else {
                 deviceFxLoopActive = false
@@ -580,7 +640,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         activeEffectName = null,
                         builder = it.builder.copy(isPreviewing = false),
-                        lastCommandLog = "ارسال افکت «${effect.name}» (${steps.size} مرحله) ✗",
+                        lastCommandLog = "ارسال $displayLabel (${steps.size} مرحله) ✗",
                         snackbarMessage = "خطا در ارسال افکت به کیت"
                     )
                 }
@@ -631,6 +691,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun stopAllOutputs(sendToDevice: Boolean = true) {
         effectSessionId++
+        composerPlayJob?.cancel()
+        composerPlayJob = null
         effectJob?.cancel()
         effectJob = null
         speedSyncJob?.cancel()
@@ -659,6 +721,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleManualChannel(channel: Int) {
         val wasFxActive = deviceFxLoopActive || _uiState.value.activeEffectName != null
         effectSessionId++
+        composerPlayJob?.cancel()
+        composerPlayJob = null
         effectJob?.cancel()
         effectJob = null
         speedSyncJob?.cancel()
@@ -698,8 +762,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                     else -> {
-                        val c0 = if (new0) 1 else 0
-                        val c1 = if (new1) 1 else 0
+                        val swap = s.settings.swapChannels
+                        val c0 = if (if (swap) new1 else new0) 1 else 0
+                        val c1 = if (if (swap) new0 else new1) 1 else 0
                         val fxOk = espClient.sendEffectCsv(
                             s.settings.deviceIp,
                             "1000\n$c0,$c1",
@@ -713,7 +778,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             deviceFxLoopActive = false
                             espClient.stop(s.settings.deviceIp, s.settings.bindWifi, s.demoMode)
                             delay(90)
-                            val activeChannel = if (new0) 0 else 1
+                            val activeChannel = mapHardwareChannel(if (new0) 0 else 1, swap)
                             espClient.setChannel(s.settings.deviceIp, activeChannel, true, s.settings.bindWifi, s.demoMode)
                         }
                     }
@@ -731,6 +796,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleBothManual() {
         val wasEffectActive = deviceFxLoopActive || _uiState.value.activeEffectName != null
         effectSessionId++
+        composerPlayJob?.cancel()
+        composerPlayJob = null
         effectJob?.cancel()
         effectJob = null
         speedSyncJob?.cancel()
@@ -767,8 +834,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun sendChannelToDevice(channel: Int, on: Boolean) {
         val s = _uiState.value
+        val hwChannel = mapHardwareChannel(channel, s.settings.swapChannels)
         effectCommandJob = viewModelScope.launch(Dispatchers.IO) {
-            val ok = espClient.setChannel(s.settings.deviceIp, channel, on, s.settings.bindWifi, s.demoMode)
+            val ok = espClient.setChannel(s.settings.deviceIp, hwChannel, on, s.settings.bindWifi, s.demoMode)
             _uiState.update {
                 it.copy(lastCommandLog = "کانال ${channel + 1}: ${if (on) "روشن" else "خاموش"}" + if (ok) " ✓" else " ✗")
             }
@@ -799,7 +867,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 val result = espClient.sendEffectCsvWithTiming(
                     s.settings.deviceIp,
-                    activeEffect.copy(steps = steps).toCsv(clamped),
+                    activeEffect.copy(steps = steps).toCsv(clamped, swapChannels = s.settings.swapChannels),
                     s.settings.bindWifi,
                     false
                 )
@@ -808,6 +876,185 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+    }
+
+    // --- Effect Composer (Select Effect + Repeat Count) ---
+
+    fun addComposerItem(effect: LightEffect, repeatCount: Int) {
+        val newItem = EffectSequenceItem(
+            uid = composerSeqId++,
+            effect = effect,
+            repeatCount = repeatCount.coerceIn(1, 20)
+        )
+        _uiState.update { state ->
+            state.copy(composerItems = state.composerItems + newItem)
+        }
+        if (_uiState.value.activeEffectName == "__composer__") {
+            restartComposerPlayback()
+        }
+    }
+
+    fun updateComposerItemRepeat(uid: Long, delta: Int) {
+        _uiState.update { state ->
+            val updated = state.composerItems.map { item ->
+                if (item.uid == uid) {
+                    item.copy(repeatCount = (item.safeRepeat + delta).coerceIn(1, 20))
+                } else item
+            }
+            state.copy(composerItems = updated)
+        }
+        if (_uiState.value.activeEffectName == "__composer__") {
+            restartComposerPlayback()
+        }
+    }
+
+    fun moveComposerItem(index: Int, delta: Int) {
+        val list = _uiState.value.composerItems
+        val target = index + delta
+        if (index !in list.indices || target !in list.indices) return
+        val mutable = list.toMutableList()
+        val item = mutable.removeAt(index)
+        mutable.add(target, item)
+        _uiState.update { it.copy(composerItems = mutable) }
+        if (_uiState.value.activeEffectName == "__composer__") {
+            restartComposerPlayback()
+        }
+    }
+
+    fun removeComposerItem(uid: Long) {
+        _uiState.update { state ->
+            state.copy(composerItems = state.composerItems.filterNot { it.uid == uid })
+        }
+        if (_uiState.value.activeEffectName == "__composer__") {
+            if (_uiState.value.composerItems.isEmpty()) {
+                stopAllOutputs(sendToDevice = true)
+            } else {
+                restartComposerPlayback()
+            }
+        }
+    }
+
+    fun clearComposer() {
+        _uiState.update { it.copy(composerItems = emptyList()) }
+        if (_uiState.value.activeEffectName == "__composer__") {
+            stopAllOutputs(sendToDevice = true)
+        }
+    }
+
+    fun toggleRunComposer() {
+        if (_uiState.value.activeEffectName == "__composer__") {
+            stopAllOutputs(sendToDevice = true)
+            return
+        }
+        restartComposerPlayback()
+    }
+
+    private fun restartComposerPlayback() {
+        val items = _uiState.value.composerItems
+        if (items.isEmpty()) return
+        val flattened = items.flatMap { item ->
+            List(item.safeRepeat) { item.effect.steps }.flatten()
+        }
+        if (flattened.size <= 72) {
+            runEffect(
+                LightEffect(name = "__composer__", steps = flattened),
+                isPreview = false
+            )
+            return
+        }
+
+        // For very large sequences (>72 steps), stream each segment cleanly to stay well within ESP-07 HTTP GET limits.
+        musicEngine.pause()
+        musicSendJob?.cancel()
+        speedSyncJob?.cancel()
+        composerPlayJob?.cancel()
+        lastSentCh0 = null
+        lastSentCh1 = null
+        effectJob?.cancel()
+        effectJob = null
+        effectCommandJob?.cancel()
+        val sessionId = ++effectSessionId
+        val appliedSpeed = _uiState.value.settings.speedMultiplier.coerceIn(0.25f, 3.0f)
+
+        _uiState.update {
+            it.copy(
+                activeEffectName = "__composer__",
+                builder = it.builder.copy(isPreviewing = false)
+            )
+        }
+
+        composerPlayJob = viewModelScope.launch {
+            var idx = 0
+            while (isActive && sessionId == effectSessionId) {
+                val item = items[idx % items.size]
+                val steps = item.effect.steps.ifEmpty { listOf(EffectStep(true, true, 500)) }
+                val s = _uiState.value.settings
+                val demo = _uiState.value.demoMode
+                val originMs = if (demo) {
+                    deviceFxLoopActive = true
+                    SystemClock.elapsedRealtime()
+                } else {
+                    val csv = item.effect.copy(steps = steps).toCsv(
+                        speedMultiplier = appliedSpeed,
+                        swapChannels = s.swapChannels
+                    )
+                    val res = espClient.sendEffectCsvWithTiming(s.deviceIp, csv, s.bindWifi, false)
+                    if (sessionId != effectSessionId) break
+                    if (!res.ok) {
+                        deviceFxLoopActive = false
+                        _lampState.value = LampVisualState(lamp0On = false, lamp1On = false)
+                        _uiState.update {
+                            it.copy(
+                                activeEffectName = null,
+                                lastCommandLog = "ارسال افکت ترکیبی ✗",
+                                snackbarMessage = "خطا در ارسال افکت ترکیبی به کیت"
+                            )
+                        }
+                        break
+                    }
+                    deviceFxLoopActive = true
+                    res.estimatedDeviceStartMs
+                }
+
+                _uiState.update {
+                    it.copy(lastCommandLog = "اجرای ترکیبی: ${item.effect.name} (${item.safeRepeat}×) ✓")
+                }
+                startEffectPreviewLoop(steps, appliedSpeed, originMs)
+
+                val segmentMs = (steps.sumOf { it.scaledDurationMs(appliedSpeed) }.toLong() * item.safeRepeat)
+                    .coerceAtLeast(40L)
+                val elapsed = (SystemClock.elapsedRealtime() - originMs).coerceAtLeast(0L)
+                delay((segmentMs - elapsed).coerceAtLeast(20L))
+                idx++
+            }
+        }
+    }
+
+    fun saveComposerAsCustomEffect(name: String): Boolean {
+        val clean = name.trim()
+        val state = _uiState.value
+        if (clean.isEmpty() || state.composerItems.isEmpty()) return false
+        val duplicatePreset = PresetEffects.builtIn.any { it.name == clean }
+        val duplicateCustom = state.customEffects.any { it.name == clean }
+        if (duplicatePreset || duplicateCustom) return false
+
+        val combinedSteps = state.composerItems.flatMap { item ->
+            List(item.safeRepeat) { item.effect.steps }.flatten()
+        }
+        viewModelScope.launch {
+            effectsRepo.saveEffect(
+                LightEffect(
+                    name = clean,
+                    steps = combinedSteps,
+                    isPreset = false,
+                    category = "ساخته شده"
+                )
+            )
+            _uiState.update {
+                it.copy(snackbarMessage = "افکت ترکیبی «$clean» ذخیره شد")
+            }
+        }
+        return true
     }
 
     // --- Custom Effect Builder ---
@@ -970,13 +1217,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val need1 = target1 != lastSentCh1
                 if (!need0 && !need1) break
                 val s = _uiState.value
+                val swap = s.settings.swapChannels
                 if (need0) {
                     lastSentCh0 = target0
-                    espClient.setChannel(s.settings.deviceIp, 0, target0, s.settings.bindWifi, s.demoMode)
+                    val hw0 = mapHardwareChannel(0, swap)
+                    espClient.setChannel(s.settings.deviceIp, hw0, target0, s.settings.bindWifi, s.demoMode)
                 }
                 if (need1) {
                     lastSentCh1 = target1
-                    espClient.setChannel(s.settings.deviceIp, 1, target1, s.settings.bindWifi, s.demoMode)
+                    val hw1 = mapHardwareChannel(1, swap)
+                    espClient.setChannel(s.settings.deviceIp, hw1, target1, s.settings.bindWifi, s.demoMode)
                 }
             }
         }
@@ -1223,6 +1473,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val list = _uiState.value.playlist
         if (index !in list.indices) return
         effectSessionId++
+        composerPlayJob?.cancel()
+        composerPlayJob = null
         effectJob?.cancel()
         effectJob = null
         speedSyncJob?.cancel()
@@ -1254,6 +1506,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (!musicEngine.state.value.isPlaying) {
             effectSessionId++
+            composerPlayJob?.cancel()
+            composerPlayJob = null
             effectJob?.cancel()
             effectJob = null
             speedSyncJob?.cancel()
@@ -1363,9 +1617,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun updateVehicleAndChannels(vehicle: VehicleType, ch0: String, ch1: String) {
+    fun updateVehicleAndChannels(
+        vehicle: VehicleType,
+        ch0: String,
+        ch1: String,
+        swapChannels: Boolean = _uiState.value.settings.swapChannels
+    ) {
+        val oldSwap = _uiState.value.settings.swapChannels
         viewModelScope.launch {
-            settingsRepo.saveOnboarding(vehicle, ch0, ch1)
+            settingsRepo.saveOnboarding(vehicle, ch0, ch1, swapChannels)
+            if (oldSwap != swapChannels) {
+                val activeName = _uiState.value.activeEffectName
+                val currLamps = _lampState.value
+                if (activeName != null && activeName != "__handshake__") {
+                    val activeEffect = if (activeName == "__preview__") {
+                        LightEffect(name = "__preview__", steps = _uiState.value.builder.steps)
+                    } else {
+                        (PresetEffects.builtIn + _uiState.value.customEffects).firstOrNull { it.name == activeName }
+                    }
+                    if (activeEffect != null) {
+                        val steps = activeEffect.steps.ifEmpty { listOf(EffectStep(true, true, 500)) }
+                        val s = _uiState.value
+                        val result = espClient.sendEffectCsvWithTiming(
+                            s.settings.deviceIp,
+                            activeEffect.copy(steps = steps).toCsv(s.settings.speedMultiplier, swapChannels = swapChannels),
+                            s.settings.bindWifi,
+                            s.demoMode
+                        )
+                        if (result.ok) {
+                            startEffectPreviewLoop(steps, s.settings.speedMultiplier, result.estimatedDeviceStartMs)
+                        }
+                    }
+                } else if (currLamps.lamp0On != currLamps.lamp1On) {
+                    val s = _uiState.value
+                    val c0 = if (if (swapChannels) currLamps.lamp1On else currLamps.lamp0On) 1 else 0
+                    val c1 = if (if (swapChannels) currLamps.lamp0On else currLamps.lamp1On) 1 else 0
+                    espClient.sendEffectCsv(s.settings.deviceIp, "1000\n$c0,$c1", s.settings.bindWifi, s.demoMode)
+                }
+            }
             _uiState.update { it.copy(snackbarMessage = "مشخصات وسیله و کانال‌ها ذخیره شد") }
         }
     }

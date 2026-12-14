@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.NetworkPing
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Science
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.TwoWheeler
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -62,13 +63,14 @@ fun SettingsTab(
     onPingNow: () -> Unit,
     onToggleDemo: () -> Unit,
     onThemeChange: (ThemeMode) -> Unit,
-    onUpdateVehicleAndChannels: (VehicleType, String, String) -> Unit,
+    onUpdateVehicleAndChannels: (VehicleType, String, String, Boolean) -> Unit,
     onResetOnboarding: () -> Unit
 ) {
     var ipField by remember(settings.deviceIp) { mutableStateOf(settings.deviceIp) }
     var ch0Field by remember(settings.channel0Name) { mutableStateOf(settings.channel0Name) }
     var ch1Field by remember(settings.channel1Name) { mutableStateOf(settings.channel1Name) }
     var vehicleChoice by remember(settings.vehicleType) { mutableStateOf(settings.vehicleType) }
+    var swapChoice by remember(settings.swapChannels) { mutableStateOf(settings.swapChannels) }
     var showResetDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
@@ -227,8 +229,40 @@ fun SettingsTab(
                         modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.SwapHoriz,
+                                contentDescription = null,
+                                tint = if (swapChoice) LedAmber else LedCyan
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column {
+                                Text("جابه‌جایی چراغ چپ و راست", style = MaterialTheme.typography.bodyLarge)
+                                Text(
+                                    text = if (swapChoice) "خروجی ۲ برای چپ و خروجی ۱ برای راست"
+                                    else "اگر چراغ چپ و راست برعکس است فعال کنید",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = swapChoice,
+                            onCheckedChange = { swapChoice = it },
+                            modifier = Modifier.testTag("settings_swap_channels_switch")
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
                     Button(
-                        onClick = { onUpdateVehicleAndChannels(vehicleChoice, ch0Field, ch1Field) },
+                        onClick = { onUpdateVehicleAndChannels(vehicleChoice, ch0Field, ch1Field, swapChoice) },
                         modifier = Modifier
                             .fillMaxWidth()
                             .minimumInteractiveComponentSize()

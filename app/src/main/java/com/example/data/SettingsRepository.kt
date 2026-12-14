@@ -20,6 +20,7 @@ data class StoredAppSettings(
     val vehicleType: VehicleType = VehicleType.CAR,
     val channel0Name: String = "چراغ چپ",
     val channel1Name: String = "چراغ راست",
+    val swapChannels: Boolean = false,
     val deviceIp: String = "192.168.4.1",
     val bindWifi: Boolean = true,
     val themeMode: ThemeMode = ThemeMode.DARK,
@@ -33,6 +34,7 @@ class SettingsRepository(private val context: Context) {
         val VEHICLE_TYPE = stringPreferencesKey("vehicle_type")
         val CHANNEL_0_NAME = stringPreferencesKey("channel_0_name")
         val CHANNEL_1_NAME = stringPreferencesKey("channel_1_name")
+        val SWAP_CHANNELS = booleanPreferencesKey("swap_channels")
         val DEVICE_IP = stringPreferencesKey("device_ip")
         val BIND_WIFI = booleanPreferencesKey("bind_wifi")
         val THEME_MODE = stringPreferencesKey("theme_mode")
@@ -51,6 +53,7 @@ class SettingsRepository(private val context: Context) {
             vehicleType = VehicleType.fromId(prefs[Keys.VEHICLE_TYPE]),
             channel0Name = prefs[Keys.CHANNEL_0_NAME] ?: "چراغ چپ",
             channel1Name = prefs[Keys.CHANNEL_1_NAME] ?: "چراغ راست",
+            swapChannels = prefs[Keys.SWAP_CHANNELS] ?: false,
             deviceIp = prefs[Keys.DEVICE_IP] ?: "192.168.4.1",
             bindWifi = prefs[Keys.BIND_WIFI] ?: true,
             themeMode = ThemeMode.fromId(prefs[Keys.THEME_MODE]),
@@ -66,12 +69,18 @@ class SettingsRepository(private val context: Context) {
         )
     }
 
-    suspend fun saveOnboarding(vehicleType: VehicleType, ch0: String, ch1: String) {
+    suspend fun saveOnboarding(
+        vehicleType: VehicleType,
+        ch0: String,
+        ch1: String,
+        swapChannels: Boolean = false
+    ) {
         context.dataStore.edit { prefs ->
             prefs[Keys.ONBOARDING_DONE] = true
             prefs[Keys.VEHICLE_TYPE] = vehicleType.id
             prefs[Keys.CHANNEL_0_NAME] = ch0.ifBlank { "کانال ۱" }
             prefs[Keys.CHANNEL_1_NAME] = ch1.ifBlank { "کانال ۲" }
+            prefs[Keys.SWAP_CHANNELS] = swapChannels
         }
     }
 

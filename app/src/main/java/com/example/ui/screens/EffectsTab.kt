@@ -23,25 +23,26 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AltRoute
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.FlashOn
+import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Whatshot
+import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -56,8 +57,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -66,15 +69,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.model.EffectSequenceItem
 import com.example.model.EffectStep
 import com.example.model.LightEffect
 import com.example.model.PresetEffects
 import com.example.ui.LampVisualState
+import com.example.ui.components.EffectComposerCard
 import com.example.ui.theme.LedAmber
 import com.example.ui.theme.LedCyan
 import com.example.ui.theme.StatusOffline
 import kotlinx.coroutines.flow.StateFlow
-import kotlin.math.roundToInt
+
+private fun normalizeFaSearch(text: String): String =
+    text.trim().lowercase().replace('چ', 'ج').replace('ی', 'ي').replace('ک', 'ك')
 
 private enum class EffectsScope(val labelFa: String) {
     ALL("همه افکت‌ها"),
@@ -88,15 +95,21 @@ fun EffectsTab(
     ch1Name: String,
     lampStateFlow: StateFlow<LampVisualState>,
     activeEffectName: String?,
-    speedMultiplier: Float,
     customEffects: List<LightEffect>,
+    composerItems: List<EffectSequenceItem>,
     onToggleEffect: (LightEffect) -> Unit,
     onEditEffect: (LightEffect) -> Unit,
     onDeleteCustomEffect: (LightEffect) -> Unit,
     onManualChannel: (Int) -> Unit,
     onToggleBoth: () -> Unit,
     onStopAll: () -> Unit,
-    onSpeedChange: (Float) -> Unit
+    onAddComposerItem: (LightEffect, Int) -> Unit,
+    onUpdateComposerItemRepeat: (Long, Int) -> Unit,
+    onMoveComposerItem: (Int, Int) -> Unit,
+    onRemoveComposerItem: (Long) -> Unit,
+    onClearComposer: () -> Unit,
+    onTogglePlayComposer: () -> Unit,
+    onSaveComposer: (String) -> Boolean
 ) {
     val presetCategories = remember {
         listOf("همه") + PresetEffects.builtIn.map { it.category }.distinct()
@@ -105,19 +118,21 @@ fun EffectsTab(
     var selectedCategory by remember { mutableStateOf("همه") }
     var searchQuery by remember { mutableStateOf("") }
 
-    val cleanQuery = searchQuery.trim().lowercase()
+    val cleanQuery = normalizeFaSearch(searchQuery)
     val filteredCustom = remember(customEffects, cleanQuery) {
         if (cleanQuery.isEmpty()) customEffects
         else customEffects.filter {
-            it.name.lowercase().contains(cleanQuery) || it.category.lowercase().contains(cleanQuery)
+            normalizeFaSearch(it.name).contains(cleanQuery) ||
+                normalizeFaSearch(it.category).contains(cleanQuery)
         }
     }
     val filteredPresets = remember(selectedCategory, cleanQuery) {
         PresetEffects.builtIn.filter { fx ->
             val matchCat = selectedCategory == "همه" || fx.category == selectedCategory
             val matchQuery = cleanQuery.isEmpty() ||
-                fx.name.lowercase().contains(cleanQuery) ||
-                fx.category.lowercase().contains(cleanQuery)
+                normalizeFaSearch(fx.name).contains(cleanQuery) ||
+                normalizeFaSearch(fx.category).contains(cleanQuery) ||
+                (fx.subtitle != null && normalizeFaSearch(fx.subtitle).contains(cleanQuery))
             matchCat && matchQuery
         }
     }
@@ -200,66 +215,23 @@ fun EffectsTab(
             }
         }
 
-        // Speed Multiplier Control
+        // Effect Sequence Composer (replaces Speed Multiplier Control)
         item {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.Speed,
-                                contentDescription = null,
-                                tint = LedAmber,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("سرعت اجرای افکت", style = MaterialTheme.typography.titleMedium)
-                        }
-                        val rounded = (speedMultiplier * 100).roundToInt() / 100f
-                        Text(
-                            text = "${rounded}x",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = LedAmber
-                        )
-                    }
-                    Slider(
-                        value = speedMultiplier,
-                        onValueChange = onSpeedChange,
-                        valueRange = 0.25f..3.0f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = LedAmber,
-                            activeTrackColor = LedAmber
-                        ),
-                        modifier = Modifier.testTag("speed_slider")
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf(0.5f to "۰.۵×", 1.0f to "۱×", 1.5f to "۱.۵×", 2.0f to "۲×").forEach { (spd, label) ->
-                            val selected = kotlin.math.abs(speedMultiplier - spd) < 0.08f
-                            FilterChip(
-                                selected = selected,
-                                onClick = { onSpeedChange(spd) },
-                                label = { Text(label) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = LedAmber.copy(alpha = 0.2f),
-                                    selectedLabelColor = LedAmber
-                                ),
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                }
+            val allAvailable = remember(customEffects) {
+                PresetEffects.builtIn + customEffects
             }
+            EffectComposerCard(
+                availableEffects = allAvailable,
+                composerItems = composerItems,
+                isPlayingComposer = activeEffectName == "__composer__",
+                onAddItem = onAddComposerItem,
+                onUpdateItemRepeat = onUpdateComposerItemRepeat,
+                onMoveItem = onMoveComposerItem,
+                onRemoveItem = onRemoveComposerItem,
+                onClearAll = onClearComposer,
+                onTogglePlay = onTogglePlayComposer,
+                onSaveComposed = onSaveComposer
+            )
         }
 
         // Compact Effects Hub Header: Title (Right) + Inline Search (Left) + Segmented Scope + Category Strip
@@ -636,6 +608,15 @@ private fun QuickToggleButton(
     }
 }
 
+private fun featuredThemeFor(effectName: String): Pair<ImageVector, Color>? = when (effectName) {
+    "اختصاصی Mahz" -> Icons.Default.WorkspacePremium to LedAmber
+    "سلطان جاده" -> Icons.Default.EmojiEvents to LedAmber
+    "شکارچی شب" -> Icons.Default.NightsStay to LedCyan
+    "گرگ درنده" -> Icons.Default.Whatshot to Color(0xFFFF6B4A)
+    "جاده چالوس" -> Icons.Default.AltRoute to Color(0xFF34D399)
+    else -> null
+}
+
 @Composable
 private fun EffectCard(
     effect: LightEffect,
@@ -644,8 +625,28 @@ private fun EffectCard(
     onEdit: () -> Unit,
     onDelete: (() -> Unit)?
 ) {
-    val borderColor = if (isActive) LedAmber else MaterialTheme.colorScheme.outline
-    val bgColor = if (isActive) LedAmber.copy(alpha = 0.11f) else MaterialTheme.colorScheme.surface
+    if (effect.name == "اختصاصی Mahz") {
+        MahzExclusiveEffectCard(
+            effect = effect,
+            isActive = isActive,
+            onToggle = onToggle,
+            onEdit = onEdit
+        )
+        return
+    }
+
+    val featuredTheme = featuredThemeFor(effect.name)
+    val accent = featuredTheme?.second ?: LedAmber
+    val borderColor = when {
+        isActive -> accent
+        featuredTheme != null -> accent.copy(alpha = 0.45f)
+        else -> MaterialTheme.colorScheme.outline
+    }
+    val bgColor = when {
+        isActive -> accent.copy(alpha = 0.13f)
+        featuredTheme != null -> accent.copy(alpha = 0.05f)
+        else -> MaterialTheme.colorScheme.surface
+    }
 
     Surface(
         modifier = Modifier
@@ -655,7 +656,7 @@ private fun EffectCard(
             .testTag("effect_card_${effect.name}"),
         shape = RoundedCornerShape(16.dp),
         color = bgColor,
-        border = BorderStroke(if (isActive) 1.5.dp else 1.dp, borderColor)
+        border = BorderStroke(if (isActive || featuredTheme != null) 1.4.dp else 1.dp, borderColor)
     ) {
         Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
             Row(
@@ -664,28 +665,70 @@ private fun EffectCard(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(40.dp)
                         .clip(CircleShape)
-                        .background(if (isActive) LedAmber else MaterialTheme.colorScheme.surfaceVariant),
+                        .background(
+                            when {
+                                isActive -> accent
+                                featuredTheme != null -> accent.copy(alpha = 0.18f)
+                                else -> MaterialTheme.colorScheme.surfaceVariant
+                            }
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = if (isActive) Icons.Default.Stop else Icons.Default.PlayArrow,
+                        imageVector = when {
+                            isActive -> Icons.Default.Stop
+                            featuredTheme != null -> featuredTheme.first
+                            else -> Icons.Default.PlayArrow
+                        },
                         contentDescription = if (isActive) "توقف" else "اجرا",
-                        tint = if (isActive) Color(0xFF1F1200) else MaterialTheme.colorScheme.onSurface
+                        tint = when {
+                            isActive -> Color(0xFF140E04)
+                            featuredTheme != null -> accent
+                            else -> MaterialTheme.colorScheme.onSurface
+                        },
+                        modifier = Modifier.size(21.dp)
                     )
                 }
 
                 Spacer(modifier = Modifier.width(12.dp))
 
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = effect.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = effect.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (featuredTheme != null) {
+                            Surface(
+                                shape = RoundedCornerShape(99.dp),
+                                color = accent.copy(alpha = 0.18f)
+                            ) {
+                                Text(
+                                    text = "ویژه",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = accent,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
+                    }
+                    if (!effect.subtitle.isNullOrBlank()) {
+                        Text(
+                            text = effect.subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     Text(
                         text = "${effect.category} · ${effect.steps.size} مرحله · ${effect.totalDurationMs}ms",
                         style = MaterialTheme.typography.bodyMedium,
@@ -727,8 +770,162 @@ private fun EffectCard(
 }
 
 @Composable
-fun MiniTimelineStrip(steps: List<EffectStep>, modifier: Modifier = Modifier) {
-    val total = steps.sumOf { it.clampedDuration() }.coerceAtLeast(1)
+private fun MahzExclusiveEffectCard(
+    effect: LightEffect,
+    isActive: Boolean,
+    onToggle: () -> Unit,
+    onEdit: () -> Unit
+) {
+    val borderBrush = Brush.linearGradient(
+        colors = if (isActive) {
+            listOf(LedAmber, Color(0xFFFFE082), LedCyan)
+        } else {
+            listOf(LedCyan.copy(alpha = 0.85f), LedAmber.copy(alpha = 0.9f))
+        }
+    )
+    val bgBrush = Brush.linearGradient(
+        colors = if (isActive) {
+            listOf(
+                LedAmber.copy(alpha = 0.22f),
+                Color(0xFF131B2B),
+                LedCyan.copy(alpha = 0.18f)
+            )
+        } else {
+            listOf(
+                LedCyan.copy(alpha = 0.10f),
+                MaterialTheme.colorScheme.surface,
+                LedAmber.copy(alpha = 0.12f)
+            )
+        }
+    )
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(bgBrush)
+            .clickable(onClick = onToggle)
+            .testTag("effect_card_${effect.name}"),
+        shape = RoundedCornerShape(18.dp),
+        color = Color.Transparent,
+        border = BorderStroke(if (isActive) 2.dp else 1.5.dp, borderBrush)
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 13.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.linearGradient(
+                                if (isActive) listOf(LedAmber, Color(0xFFFFD166))
+                                else listOf(LedCyan.copy(alpha = 0.28f), LedAmber.copy(alpha = 0.28f))
+                            )
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isActive) Icons.Default.Stop else Icons.Default.WorkspacePremium,
+                        contentDescription = if (isActive) "توقف" else "اجرا",
+                        tint = if (isActive) Color(0xFF1A1000) else LedAmber,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(12.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = effect.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(99.dp),
+                            color = LedAmber.copy(alpha = 0.22f),
+                            border = BorderStroke(1.dp, LedAmber.copy(alpha = 0.6f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = LedAmber,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Text(
+                                    text = "VIP درجه یک",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = LedAmber
+                                )
+                            }
+                        }
+                    }
+
+                    if (!effect.subtitle.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = effect.subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = LedCyan,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "${effect.steps.size} مرحله · ${effect.totalDurationMs}ms · امضای رسمی Mahz",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                IconButton(
+                    onClick = onEdit,
+                    modifier = Modifier.testTag("edit_effect_${effect.name}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Edit,
+                        contentDescription = "ویرایش در سازنده",
+                        tint = LedCyan,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            MiniTimelineStrip(steps = effect.steps)
+        }
+    }
+}
+
+@Composable
+fun MiniTimelineStrip(
+    steps: List<EffectStep>,
+    modifier: Modifier = Modifier,
+    maxSegments: Int = 24
+) {
+    val displaySteps = remember(steps, maxSegments) {
+        if (steps.size <= maxSegments) steps
+        else {
+            val stride = steps.size.toFloat() / maxSegments
+            List(maxSegments) { idx -> steps[(idx * stride).toInt().coerceIn(steps.indices)] }
+        }
+    }
+    val total = displaySteps.sumOf { it.clampedDuration() }.coerceAtLeast(1)
     // Keep LTR direction so ch0 (cyan/left) and ch1 (amber/right) align with VehicleStage lamps.
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Row(
@@ -739,7 +936,7 @@ fun MiniTimelineStrip(steps: List<EffectStep>, modifier: Modifier = Modifier) {
                 .background(Color(0xFF0A0E16)),
             horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            steps.take(24).forEach { step ->
+            displaySteps.forEach { step ->
                 val weight = (step.clampedDuration().toFloat() / total.toFloat()).coerceAtLeast(0.04f)
                 val color = when {
                     step.ch0 && step.ch1 -> Color(0xFF93E5FF)

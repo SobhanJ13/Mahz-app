@@ -34,6 +34,18 @@ class ExampleUnitTest {
     }
 
     @Test
+    fun csvChannelSwapWorks() {
+        val fx = LightEffect(
+            name = "جابه‌جا",
+            steps = listOf(
+                EffectStep(ch0 = true, ch1 = false, durationMs = 250),
+                EffectStep(ch0 = false, ch1 = true, durationMs = 350)
+            )
+        )
+        assertEquals("250\n0,1\n350\n1,0", fx.toCsv(speedMultiplier = 1f, swapChannels = true))
+    }
+
+    @Test
     fun roomEntityRoundTripPreservesSteps() {
         val domain = LightEffect(
             id = 5L,
@@ -60,9 +72,19 @@ class ExampleUnitTest {
     @Test
     fun presetCatalogHasRichUniqueEffects() {
         val presets = PresetEffects.builtIn
-        assertEquals(34, presets.size)
+        assertEquals(39, presets.size)
         assertEquals(presets.size, presets.map { it.id }.distinct().size)
         assertEquals(presets.size, presets.map { it.name }.distinct().size)
+        val requiredSignatureNames = listOf(
+            "اختصاصی Mahz",
+            "سلطان جاده",
+            "شکارچی شب",
+            "گرگ درنده",
+            "جاده چالوس"
+        )
+        requiredSignatureNames.forEach { name ->
+            org.junit.Assert.assertTrue("Missing preset: $name", presets.any { it.name == name })
+        }
         presets.forEach { fx ->
             org.junit.Assert.assertTrue("${fx.name} must have steps", fx.steps.isNotEmpty())
             org.junit.Assert.assertTrue("${fx.name} must round-trip CSV", PresetEffects.parseCsv(fx.toCsv()).size == fx.steps.size)
