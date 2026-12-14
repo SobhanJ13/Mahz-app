@@ -130,20 +130,30 @@ fun VehicleStage(
                     .then(
                         if (vehicleType == VehicleType.CAR) {
                             Modifier
-                                .aspectRatio(1376f / 768f)
-                                .heightIn(min = 166.dp, max = 216.dp)
+                                .aspectRatio(3f / 2f)
+                                .heightIn(min = 176.dp, max = 256.dp)
                         } else {
                             Modifier.height(166.dp)
                         }
                     )
                     .clip(RoundedCornerShape(18.dp))
                     .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color(0xFF0C121E),
-                                Color(0xFF05080E)
+                        if (vehicleType == VehicleType.CAR) {
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color(0xFF282828),
+                                    Color(0xFFECECEC),
+                                    Color(0xFFFAFAFA)
+                                )
                             )
-                        )
+                        } else {
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color(0xFF0C121E),
+                                    Color(0xFF05080E)
+                                )
+                            )
+                        }
                     )
             ) {
                 if (vehicleType == VehicleType.CAR) {

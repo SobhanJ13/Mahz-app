@@ -20,13 +20,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AutoAwesomeMotion
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
-import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Repeat
@@ -87,18 +88,9 @@ fun EffectComposerCard(
     onTogglePlay: () -> Unit,
     onSaveComposed: (String) -> Boolean
 ) {
-    var selectedEffect by remember(availableEffects) {
-        mutableStateOf(availableEffects.firstOrNull())
-    }
     var repeatCount by remember { mutableIntStateOf(2) }
     var showPickerDialog by remember { mutableStateOf(false) }
     var showSaveDialog by remember { mutableStateOf(false) }
-
-    val activePickedEffect = remember(selectedEffect, availableEffects) {
-        val current = selectedEffect
-        if (current != null && availableEffects.any { it.name == current.name }) current
-        else availableEffects.firstOrNull()
-    }
 
     val totalSequenceMs = remember(composerItems) {
         composerItems.sumOf { it.totalDurationMs }
@@ -169,68 +161,7 @@ fun EffectComposerCard(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Effect Picker Selector
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .minimumInteractiveComponentSize()
-                .clip(RoundedCornerShape(14.dp))
-                .clickable(enabled = availableEffects.isNotEmpty()) { showPickerDialog = true }
-                .testTag("composer_pick_effect_button"),
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-            border = BorderStroke(1.dp, LedCyan.copy(alpha = 0.4f))
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "افکت انتخابی",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = activePickedEffect?.name ?: "افکتی موجود نیست",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (activePickedEffect != null) {
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = LedCyan.copy(alpha = 0.14f)
-                        ) {
-                            Text(
-                                text = formatDurationCompact(activePickedEffect.totalDurationMs),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = LedCyan,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(6.dp))
-                    }
-                    Icon(
-                        imageVector = Icons.Default.KeyboardArrowDown,
-                        contentDescription = "انتخاب افکت",
-                        tint = LedCyan
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        // Repeat Count Stepper + Add Button
+        // Repeat Count Stepper + Add Effect Button (opens searchable list every click)
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -300,28 +231,24 @@ fun EffectComposerCard(
             }
 
             Button(
-                onClick = {
-                    activePickedEffect?.let { fx ->
-                        onAddItem(fx, repeatCount)
-                    }
-                },
-                enabled = activePickedEffect != null,
+                onClick = { showPickerDialog = true },
+                enabled = availableEffects.isNotEmpty(),
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
                     .testTag("composer_add_button"),
                 shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
             ) {
                 Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(4.dp))
-                Text("افزودن", fontWeight = FontWeight.Bold)
+                Text("افزودن افکت", fontWeight = FontWeight.Bold)
             }
         }
 
         if (composerItems.isEmpty()) {
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "افکت و تعداد تکرار را انتخاب و «افزودن» را بزنید تا افکت‌های دلخواه پشت‌سرهم ساخته و اجرا شوند.",
+                text = "تعداد تکرار را تنظیم کنید و «افزودن افکت» را بزنید تا از لیست افکت‌ها انتخاب و ترکیب خود را بسازید.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -404,9 +331,10 @@ fun EffectComposerCard(
     if (showPickerDialog) {
         EffectPickerDialog(
             effects = availableEffects,
-            selectedName = activePickedEffect?.name,
+            repeatCount = repeatCount,
+            onRepeatChange = { repeatCount = it },
             onSelect = { fx ->
-                selectedEffect = fx
+                onAddItem(fx, repeatCount)
                 showPickerDialog = false
             },
             onDismiss = { showPickerDialog = false }
@@ -555,23 +483,54 @@ private fun SequenceItemRow(
 @Composable
 private fun EffectPickerDialog(
     effects: List<LightEffect>,
-    selectedName: String?,
+    repeatCount: Int,
+    onRepeatChange: (Int) -> Unit,
     onSelect: (LightEffect) -> Unit,
     onDismiss: () -> Unit
 ) {
     var query by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf("همه") }
+    val categories = remember(effects) {
+        listOf("همه") + effects.map { it.category }.distinct()
+    }
     val normalizedQuery = normalizeComposerSearch(query)
-    val filtered = remember(effects, normalizedQuery) {
-        if (normalizedQuery.isEmpty()) effects
-        else effects.filter {
-            normalizeComposerSearch(it.name).contains(normalizedQuery) ||
-                normalizeComposerSearch(it.category).contains(normalizedQuery)
+    val filtered = remember(effects, normalizedQuery, selectedCategory) {
+        effects.filter { fx ->
+            val matchCat = selectedCategory == "همه" || fx.category == selectedCategory
+            val matchQuery = normalizedQuery.isEmpty() ||
+                normalizeComposerSearch(fx.name).contains(normalizedQuery) ||
+                normalizeComposerSearch(fx.category).contains(normalizedQuery) ||
+                (fx.subtitle != null && normalizeComposerSearch(fx.subtitle).contains(normalizedQuery))
+            matchCat && matchQuery
         }
     }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("انتخاب افکت برای ترکیب") },
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "افزودن افکت به ترکیب",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Surface(
+                    shape = RoundedCornerShape(99.dp),
+                    color = LedCyan.copy(alpha = 0.14f)
+                ) {
+                    Text(
+                        text = "${filtered.size} افکت",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = LedCyan,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+        },
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
                 OutlinedTextField(
@@ -579,54 +538,222 @@ private fun EffectPickerDialog(
                     onValueChange = { query = it },
                     placeholder = { Text("جست‌وجوی نام افکت…") },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (query.isNotEmpty()) {
+                            IconButton(
+                                onClick = { query = "" },
+                                modifier = Modifier.testTag("composer_picker_clear_search")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "پاک کردن جست‌وجو"
+                                )
+                            }
+                        }
+                    },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 320.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        .testTag("composer_picker_search_input")
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Category filter pills
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    items(filtered, key = { "${it.isPreset}_${it.id}_${it.name}" }) { fx ->
-                        val isSelected = fx.name == selectedName
+                    categories.forEach { category ->
+                        val isSelected = selectedCategory == category
                         Surface(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable { onSelect(fx) },
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (isSelected) LedCyan.copy(alpha = 0.16f)
-                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                .clip(RoundedCornerShape(99.dp))
+                                .clickable { selectedCategory = category },
+                            shape = RoundedCornerShape(99.dp),
+                            color = if (isSelected) LedCyan.copy(alpha = 0.18f)
+                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
                             border = BorderStroke(
                                 1.dp,
-                                if (isSelected) LedCyan else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                                if (isSelected) LedCyan.copy(alpha = 0.7f)
+                                else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
                             )
                         ) {
-                            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = fx.name,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Text(
-                                        text = "${fx.steps.size} مرحله · ${formatDurationCompact(fx.totalDurationMs)}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (isSelected) LedCyan else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                            Text(
+                                text = category,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelected) LedCyan else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Compact Repeat Count Stepper inside picker
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Repeat,
+                                contentDescription = null,
+                                tint = LedAmber,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "تعداد تکرار:",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = { if (repeatCount > 1) onRepeatChange(repeatCount - 1) },
+                                enabled = repeatCount > 1,
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Remove,
+                                    contentDescription = "کاهش تکرار",
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            Text(
+                                text = "${repeatCount}×",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = LedAmber
+                            )
+                            IconButton(
+                                onClick = { if (repeatCount < 20) onRepeatChange(repeatCount + 1) },
+                                enabled = repeatCount < 20,
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = "افزایش تکرار",
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                if (filtered.isEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = null,
+                            tint = LedCyan,
+                            modifier = Modifier.size(28.dp)
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "افکتی با این مشخصات پیدا نشد",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        TextButton(
+                            onClick = {
+                                query = ""
+                                selectedCategory = "همه"
+                            }
+                        ) {
+                            Text("نمایش همه افکت‌ها")
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 310.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(filtered, key = { "${it.isPreset}_${it.id}_${it.name}" }) { fx ->
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { onSelect(fx) }
+                                    .testTag("composer_picker_item_${fx.name}"),
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                                )
+                            ) {
+                                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = fx.name,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "${fx.category} · ${fx.steps.size} مرحله · ${formatDurationCompact(fx.totalDurationMs)}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .size(28.dp)
+                                                .clip(CircleShape)
+                                                .background(LedCyan.copy(alpha = 0.16f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Add,
+                                                contentDescription = "افزودن ${fx.name}",
+                                                tint = LedCyan,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    MiniTimelineStrip(steps = fx.steps)
                                 }
-                                Spacer(modifier = Modifier.height(5.dp))
-                                MiniTimelineStrip(steps = fx.steps)
                             }
                         }
                     }
