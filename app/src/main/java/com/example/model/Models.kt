@@ -11,6 +11,23 @@ enum class VehicleType(val id: String, val labelFa: String) {
     }
 }
 
+enum class CarModel(
+    val id: String,
+    val labelFa: String,
+    val shortLabelFa: String,
+    val subtitleFa: String
+) {
+    PEUGEOT_405("peugeot_405", "پژو ۴۰۵", "پژو ۴۰۵", "سدان کلاسیک ایران‌خودرو"),
+    PEUGEOT_PARS("peugeot_pars", "پژو پارس", "پارس", "سدان محبوب با چراغ دوتکه"),
+    PEUGEOT_206("peugeot_206", "پژو ۲۰۶", "۲۰۶", "هاچ‌بک اسپرت با چراغ قطره‌ای"),
+    PRIDE_131("pride_131", "پراید ۱۳۱", "پراید ۱۳۱", "سدان شهری سایپا"),
+    DENA_PLUS("dena_plus", "دنا پلاس", "دنا پلاس", "سدان مدرن با چراغ نئون LED");
+
+    companion object {
+        fun fromId(id: String?): CarModel = entries.firstOrNull { it.id == id } ?: PEUGEOT_405
+    }
+}
+
 enum class ThemeMode(val id: String, val labelFa: String) {
     DARK("dark", "تیره (کاکپیت)"),
     LIGHT("light", "روشن"),

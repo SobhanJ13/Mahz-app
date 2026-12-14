@@ -263,6 +263,7 @@ private fun MahzRootApp(
                                     val lamps by viewModel.lampState.collectAsStateWithLifecycle()
                                     ChannelNamingScreen(
                                         vehicleType = uiState.pendingVehicle,
+                                        carModel = uiState.pendingCarModel,
                                         lamp0On = lamps.lamp0On,
                                         lamp1On = lamps.lamp1On,
                                         ch0Name = uiState.pendingCh0Name,
@@ -270,6 +271,7 @@ private fun MahzRootApp(
                                         swapChannels = uiState.pendingSwapChannels,
                                         commandStatus = uiState.lastCommandLog,
                                         onTestChannel = viewModel::testChannelExclusive,
+                                        onSelectCarModel = viewModel::selectPendingCarModel,
                                         onNameChange = viewModel::updatePendingChannelName,
                                         onToggleSwapChannels = viewModel::togglePendingSwapChannels,
                                         onSave = viewModel::saveOnboardingAndEnterMain,
@@ -405,12 +407,14 @@ private fun LiveVehicleStageBanner(
     Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
         VehicleStage(
             vehicleType = uiState.settings.vehicleType,
+            carModel = uiState.settings.carModel,
             lamp0On = lamps.lamp0On,
             lamp1On = lamps.lamp1On,
             ch0Name = uiState.settings.channel0Name,
             ch1Name = uiState.settings.channel1Name,
             activeEffectLabel = stageLabel,
-            onToggleChannel = viewModel::toggleManualChannel
+            onToggleChannel = viewModel::toggleManualChannel,
+            onSelectCarModel = viewModel::selectCarModel
         )
     }
 }

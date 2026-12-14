@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.model.CarModel
 import com.example.model.MusicSettings
 import com.example.model.ThemeMode
 import com.example.model.VehicleType
@@ -18,6 +19,7 @@ private val Context.dataStore by preferencesDataStore(name = "mahz_kit_prefs")
 data class StoredAppSettings(
     val onboardingDone: Boolean = false,
     val vehicleType: VehicleType = VehicleType.CAR,
+    val carModel: CarModel = CarModel.PEUGEOT_405,
     val channel0Name: String = "چراغ چپ",
     val channel1Name: String = "چراغ راست",
     val swapChannels: Boolean = false,
@@ -32,6 +34,7 @@ class SettingsRepository(private val context: Context) {
     private object Keys {
         val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
         val VEHICLE_TYPE = stringPreferencesKey("vehicle_type")
+        val CAR_MODEL = stringPreferencesKey("car_model")
         val CHANNEL_0_NAME = stringPreferencesKey("channel_0_name")
         val CHANNEL_1_NAME = stringPreferencesKey("channel_1_name")
         val SWAP_CHANNELS = booleanPreferencesKey("swap_channels")
@@ -51,6 +54,7 @@ class SettingsRepository(private val context: Context) {
         StoredAppSettings(
             onboardingDone = prefs[Keys.ONBOARDING_DONE] ?: false,
             vehicleType = VehicleType.fromId(prefs[Keys.VEHICLE_TYPE]),
+            carModel = CarModel.fromId(prefs[Keys.CAR_MODEL]),
             channel0Name = prefs[Keys.CHANNEL_0_NAME] ?: "چراغ چپ",
             channel1Name = prefs[Keys.CHANNEL_1_NAME] ?: "چراغ راست",
             swapChannels = prefs[Keys.SWAP_CHANNELS] ?: false,
@@ -73,14 +77,24 @@ class SettingsRepository(private val context: Context) {
         vehicleType: VehicleType,
         ch0: String,
         ch1: String,
-        swapChannels: Boolean = false
+        swapChannels: Boolean = false,
+        carModel: CarModel? = null
     ) {
         context.dataStore.edit { prefs ->
             prefs[Keys.ONBOARDING_DONE] = true
             prefs[Keys.VEHICLE_TYPE] = vehicleType.id
+            if (carModel != null) {
+                prefs[Keys.CAR_MODEL] = carModel.id
+            }
             prefs[Keys.CHANNEL_0_NAME] = ch0.ifBlank { "کانال ۱" }
             prefs[Keys.CHANNEL_1_NAME] = ch1.ifBlank { "کانال ۲" }
             prefs[Keys.SWAP_CHANNELS] = swapChannels
+        }
+    }
+
+    suspend fun setCarModel(carModel: CarModel) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.CAR_MODEL] = carModel.id
         }
     }
 

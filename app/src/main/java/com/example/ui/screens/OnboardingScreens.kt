@@ -68,6 +68,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.model.CarModel
 import com.example.model.ConnectionMode
 import com.example.model.VehicleType
 import com.example.ui.components.CockpitCard
@@ -374,7 +375,7 @@ fun VehiclePickerScreen(
         ) {
             VehicleChoiceCard(
                 title = "ماشین",
-                subtitle = "پژو ۴۰۵ · نمای عقب و راهنماها",
+                subtitle = "پژو ۴۰۵، پارس، ۲۰۶، پراید و دنا",
                 badge = "CAR",
                 icon = Icons.Default.DirectionsCar,
                 accent = LedCyan,
@@ -489,6 +490,7 @@ private fun VehicleChoiceCard(
 @Composable
 fun ChannelNamingScreen(
     vehicleType: VehicleType,
+    carModel: CarModel = CarModel.PEUGEOT_405,
     lamp0On: Boolean,
     lamp1On: Boolean,
     ch0Name: String,
@@ -496,6 +498,7 @@ fun ChannelNamingScreen(
     swapChannels: Boolean = false,
     commandStatus: String = "",
     onTestChannel: (Int) -> Unit,
+    onSelectCarModel: (CarModel) -> Unit = {},
     onNameChange: (Int, String) -> Unit,
     onToggleSwapChannels: () -> Unit = {},
     onSave: () -> Unit,
@@ -539,12 +542,14 @@ fun ChannelNamingScreen(
 
         VehicleStage(
             vehicleType = vehicleType,
+            carModel = carModel,
             lamp0On = lamp0On,
             lamp1On = lamp1On,
             ch0Name = ch0Name.ifBlank { "کانال ۱" },
             ch1Name = ch1Name.ifBlank { "کانال ۲" },
             activeEffectLabel = commandStatus.ifBlank { null },
-            onToggleChannel = onTestChannel
+            onToggleChannel = onTestChannel,
+            onSelectCarModel = onSelectCarModel
         )
 
         Spacer(modifier = Modifier.height(14.dp))

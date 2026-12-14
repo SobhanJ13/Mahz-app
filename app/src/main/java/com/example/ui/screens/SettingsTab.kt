@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BrightnessAuto
@@ -55,6 +57,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.StoredAppSettings
+import com.example.model.CarModel
 import com.example.model.ConnectionMode
 import com.example.model.ThemeMode
 import com.example.model.VehicleType
@@ -78,13 +81,14 @@ fun SettingsTab(
     onPingNow: () -> Unit,
     onToggleDemo: () -> Unit,
     onThemeChange: (ThemeMode) -> Unit,
-    onUpdateVehicleAndChannels: (VehicleType, String, String, Boolean) -> Unit,
+    onUpdateVehicleAndChannels: (VehicleType, String, String, Boolean, CarModel) -> Unit,
     onResetOnboarding: () -> Unit
 ) {
     var ipField by remember(settings.deviceIp) { mutableStateOf(settings.deviceIp) }
     var ch0Field by remember(settings.channel0Name) { mutableStateOf(settings.channel0Name) }
     var ch1Field by remember(settings.channel1Name) { mutableStateOf(settings.channel1Name) }
     var vehicleChoice by remember(settings.vehicleType) { mutableStateOf(settings.vehicleType) }
+    var carChoice by remember(settings.carModel) { mutableStateOf(settings.carModel) }
     var swapChoice by remember(settings.swapChannels) { mutableStateOf(settings.swapChannels) }
     var showResetDialog by remember { mutableStateOf(false) }
 
@@ -256,6 +260,32 @@ fun SettingsTab(
                     )
                 }
 
+                if (vehicleChoice == VehicleType.CAR) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "مدل خودروی ایرانی",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CarModel.entries.forEach { model ->
+                            FilterChip(
+                                selected = carChoice == model,
+                                onClick = { carChoice = model },
+                                label = { Text(model.shortLabelFa) },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.testTag("settings_car_${model.id}")
+                            )
+                        }
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedTextField(
                     value = ch0Field,
@@ -308,7 +338,7 @@ fun SettingsTab(
                 }
                 Spacer(modifier = Modifier.height(12.dp))
                 Button(
-                    onClick = { onUpdateVehicleAndChannels(vehicleChoice, ch0Field, ch1Field, swapChoice) },
+                    onClick = { onUpdateVehicleAndChannels(vehicleChoice, ch0Field, ch1Field, swapChoice, carChoice) },
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
