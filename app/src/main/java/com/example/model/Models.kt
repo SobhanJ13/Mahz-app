@@ -28,6 +28,22 @@ enum class CarModel(
     }
 }
 
+enum class BikeModel(
+    val id: String,
+    val labelFa: String,
+    val shortLabelFa: String,
+    val subtitleFa: String
+) {
+    HONDA_125("honda_125", "هوندا ۱۲۵", "هوندا ۱۲۵", "موتور کلاسیک شهری با چراغ و راهنمای جدا"),
+    PULSAR_NS("pulsar_ns", "پالس NS / آپاچی", "پالس NS", "نیکد اسپرت با چراغ عقب دوتکه"),
+    SCOOTER_CLICK("scooter_click", "اسکوتر / کلیک", "اسکوتر", "اسکوتر شهری با چراغ عقب یکپارچه"),
+    SPORT_RACING("sport_racing", "موتور ریس", "ریس", "سوپراسپرت با دم تیز و راهنمای جمع‌وجور");
+
+    companion object {
+        fun fromId(id: String?): BikeModel = entries.firstOrNull { it.id == id } ?: HONDA_125
+    }
+}
+
 enum class ThemeMode(val id: String, val labelFa: String) {
     DARK("dark", "تیره (کاکپیت)"),
     LIGHT("light", "روشن"),
@@ -35,6 +51,15 @@ enum class ThemeMode(val id: String, val labelFa: String) {
 
     companion object {
         fun fromId(id: String?): ThemeMode = entries.firstOrNull { it.id == id } ?: DARK
+    }
+}
+
+enum class TurnSignalColor(val id: String, val labelFa: String) {
+    YELLOW("yellow", "زرد"),
+    WHITE("white", "سفید");
+
+    companion object {
+        fun fromId(id: String?): TurnSignalColor = entries.firstOrNull { it.id == id } ?: YELLOW
     }
 }
 
@@ -49,6 +74,7 @@ enum class AppDestination {
     SPLASH,
     CONNECT,
     VEHICLE_PICK,
+    VEHICLE_MODEL,
     CHANNEL_NAME,
     MAIN
 }

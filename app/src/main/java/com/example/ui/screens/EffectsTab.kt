@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -77,6 +78,7 @@ import com.example.ui.theme.LedCyan
 import com.example.ui.theme.LocalCockpitTokens
 import com.example.ui.theme.StatusOffline
 import kotlinx.coroutines.flow.StateFlow
+import kotlin.math.abs
 
 private fun normalizeFaSearch(text: String): String =
     text.trim().lowercase().replace('چ', 'ج').replace('ی', 'ي').replace('ک', 'ك')
@@ -93,6 +95,7 @@ fun EffectsTab(
     ch1Name: String,
     lampStateFlow: StateFlow<LampVisualState>,
     activeEffectName: String?,
+    speedMultiplier: Float,
     customEffects: List<LightEffect>,
     composerItems: List<EffectSequenceItem>,
     onToggleEffect: (LightEffect) -> Unit,
@@ -101,6 +104,7 @@ fun EffectsTab(
     onManualChannel: (Int) -> Unit,
     onToggleBoth: () -> Unit,
     onStopAll: () -> Unit,
+    onSpeedChange: (Float) -> Unit,
     onAddComposerItem: (LightEffect, Int) -> Unit,
     onUpdateComposerItemRepeat: (Long, Int) -> Unit,
     onMoveComposerItem: (Int, Int) -> Unit,
@@ -200,6 +204,14 @@ fun EffectsTab(
             }
         }
 
+        // Effect Speed Selector (matching compact pill bar design)
+        item {
+            SpeedControlBar(
+                speedMultiplier = speedMultiplier,
+                onSpeedChange = onSpeedChange
+            )
+        }
+
         // Effect Sequence Composer
         item {
             val allAvailable = remember(customEffects) {
@@ -274,6 +286,7 @@ fun EffectsTab(
                             .height(40.dp),
                         shape = RoundedCornerShape(99.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        contentColor = MaterialTheme.colorScheme.onSurface,
                         border = BorderStroke(
                             width = 1.dp,
                             color = if (searchQuery.isNotEmpty()) LedCyan.copy(alpha = 0.75f)
@@ -345,6 +358,7 @@ fun EffectsTab(
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    contentColor = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -594,6 +608,7 @@ private fun QuickToggleButton(
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(14.dp),
         color = bg,
+        contentColor = if (active) accent else MaterialTheme.colorScheme.onSurface,
         border = BorderStroke(1.2.dp, border)
     ) {
         Column(
@@ -617,6 +632,101 @@ private fun QuickToggleButton(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+        }
+    }
+}
+
+private data class SpeedPreset(
+    val multiplier: Float,
+    val label: String
+)
+
+private val speedPresets = listOf(
+    SpeedPreset(0.5f, ".5x"),
+    SpeedPreset(1.0f, "1x"),
+    SpeedPreset(1.5f, "1.5x"),
+    SpeedPreset(2.0f, "2x")
+)
+
+@Composable
+private fun SpeedControlBar(
+    speedMultiplier: Float,
+    onSpeedChange: (Float) -> Unit
+) {
+    val tokens = LocalCockpitTokens.current
+    val trackColor = if (tokens.isDark) Color(0xFF282E38) else MaterialTheme.colorScheme.surfaceVariant
+    val activePillColor = if (tokens.isDark) Color(0xFF0A0D12) else MaterialTheme.colorScheme.surface
+    val activeTextColor = if (tokens.isDark) Color.White else MaterialTheme.colorScheme.onSurface
+    val inactiveTextColor = if (tokens.isDark) Color(0xFFE2E8F0) else MaterialTheme.colorScheme.onSurfaceVariant
+
+    CockpitCard(contentPadding = 12.dp) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Speed,
+                    contentDescription = "سرعت افکت",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(22.dp)
+                )
+                Text(
+                    text = "سرعت",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Surface(
+                    shape = RoundedCornerShape(99.dp),
+                    color = trackColor
+                ) {
+                    Row(
+                        modifier = Modifier.padding(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        speedPresets.forEach { preset ->
+                            val selected = abs(speedMultiplier - preset.multiplier) < 0.05f
+                            val pillBg by animateColorAsState(
+                                targetValue = if (selected) activePillColor else Color.Transparent,
+                                animationSpec = tween(140),
+                                label = "speedPillBg_${preset.label}"
+                            )
+                            val txtColor by animateColorAsState(
+                                targetValue = if (selected) activeTextColor else inactiveTextColor,
+                                animationSpec = tween(140),
+                                label = "speedText_${preset.label}"
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(99.dp))
+                                    .background(pillBg)
+                                    .clickable { onSpeedChange(preset.multiplier) }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    .testTag("speed_option_${preset.label}"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = preset.label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = txtColor,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -654,6 +764,7 @@ private fun EffectCard(
             .testTag("effect_card_${effect.name}"),
         shape = RoundedCornerShape(18.dp),
         color = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onSurface,
         border = BorderStroke(if (isActive) 1.4.dp else 1.dp, borderColor),
         tonalElevation = if (isActive) 4.dp else 1.dp
     ) {

@@ -19,6 +19,7 @@ import com.example.data.SettingsRepository
 import com.example.data.StoredAppSettings
 import com.example.model.AppDestination
 import com.example.model.AudioTrackItem
+import com.example.model.BikeModel
 import com.example.model.CarModel
 import com.example.model.ConnectionMode
 import com.example.model.EffectSequenceItem
@@ -29,6 +30,7 @@ import com.example.model.MusicPlaylist
 import com.example.model.MusicSettings
 import com.example.model.PresetEffects
 import com.example.model.ThemeMode
+import com.example.model.TurnSignalColor
 import com.example.model.VehicleType
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -80,6 +82,7 @@ data class MainUiState(
     val searchQuery: String = "",
     val pendingVehicle: VehicleType = VehicleType.CAR,
     val pendingCarModel: CarModel = CarModel.PEUGEOT_405,
+    val pendingBikeModel: BikeModel = BikeModel.HONDA_125,
     val pendingCh0Name: String = "",
     val pendingCh1Name: String = "",
     val pendingSwapChannels: Boolean = false,
@@ -134,10 +137,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             settingsRepo.settingsFlow.collect { stored ->
                 _uiState.update { state ->
+                    val inOnboarding = state.destination == AppDestination.VEHICLE_PICK ||
+                        state.destination == AppDestination.VEHICLE_MODEL ||
+                        state.destination == AppDestination.CHANNEL_NAME
                     state.copy(
                         settings = stored,
-                        pendingVehicle = if (state.destination == AppDestination.VEHICLE_PICK) state.pendingVehicle else stored.vehicleType,
-                        pendingCarModel = if (state.destination == AppDestination.VEHICLE_PICK || state.destination == AppDestination.CHANNEL_NAME) state.pendingCarModel else stored.carModel
+                        pendingVehicle = if (inOnboarding) state.pendingVehicle else stored.vehicleType,
+                        pendingCarModel = if (inOnboarding) state.pendingCarModel else stored.carModel,
+                        pendingBikeModel = if (inOnboarding) state.pendingBikeModel else stored.bikeModel
                     )
                 }
                 musicEngine.updateSettings(stored.musicSettings)
@@ -429,10 +436,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 pendingVehicle = vehicle,
                 pendingCarModel = it.settings.carModel,
+                pendingBikeModel = it.settings.bikeModel,
                 pendingCh0Name = it.settings.channel0Name,
                 pendingCh1Name = it.settings.channel1Name,
                 pendingSwapChannels = it.settings.swapChannels,
-                destination = AppDestination.CHANNEL_NAME
+                destination = AppDestination.VEHICLE_MODEL
             )
         }
         stopAllOutputs(sendToDevice = true)
@@ -440,6 +448,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectPendingCarModel(carModel: CarModel) {
         _uiState.update { it.copy(pendingCarModel = carModel) }
+    }
+
+    fun selectPendingBikeModel(bikeModel: BikeModel) {
+        _uiState.update { it.copy(pendingBikeModel = bikeModel) }
     }
 
     fun selectCarModel(carModel: CarModel) {
@@ -451,9 +463,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun selectBikeModel(bikeModel: BikeModel) {
+        _uiState.update {
+            it.copy(settings = it.settings.copy(bikeModel = bikeModel))
+        }
+        viewModelScope.launch {
+            settingsRepo.setBikeModel(bikeModel)
+        }
+    }
+
+    fun proceedToCalibration() {
+        stopAllOutputs(sendToDevice = true)
+        _uiState.update { it.copy(destination = AppDestination.CHANNEL_NAME) }
+    }
+
     fun backToVehiclePick() {
         stopAllOutputs(sendToDevice = true)
         _uiState.update { it.copy(destination = AppDestination.VEHICLE_PICK) }
+    }
+
+    fun backToVehicleModel() {
+        stopAllOutputs(sendToDevice = true)
+        _uiState.update { it.copy(destination = AppDestination.VEHICLE_MODEL) }
+    }
+
+    fun navigateOnboardingStep(stepIndex: Int) {
+        val target = when (stepIndex) {
+            0 -> AppDestination.VEHICLE_PICK
+            1 -> AppDestination.VEHICLE_MODEL
+            2 -> AppDestination.CHANNEL_NAME
+            else -> return
+        }
+        if (_uiState.value.destination == target) return
+        stopAllOutputs(sendToDevice = true)
+        _uiState.update { it.copy(destination = target) }
     }
 
     fun updatePendingChannelName(channel: Int, value: String) {
@@ -556,7 +599,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 ch0 = c0,
                 ch1 = c1,
                 swapChannels = s.pendingSwapChannels,
-                carModel = s.pendingCarModel
+                carModel = s.pendingCarModel,
+                bikeModel = s.pendingBikeModel
             )
             stopAllOutputs(sendToDevice = true)
             _uiState.update { it.copy(destination = AppDestination.MAIN) }
@@ -875,6 +919,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             settingsRepo.setSpeedMultiplier(clamped)
             val activeName = _uiState.value.activeEffectName ?: return@launch
             if (activeName == "__handshake__") return@launch
+            if (activeName == "__composer__") {
+                restartComposerPlayback()
+                return@launch
+            }
             val activeEffect = if (activeName == "__preview__") {
                 LightEffect(name = "__preview__", steps = _uiState.value.builder.steps)
             } else {
@@ -1640,16 +1688,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun selectTurnSignalColor(color: TurnSignalColor) {
+        _uiState.update {
+            it.copy(settings = it.settings.copy(turnSignalColor = color))
+        }
+        viewModelScope.launch {
+            settingsRepo.setTurnSignalColor(color)
+        }
+    }
+
     fun updateVehicleAndChannels(
         vehicle: VehicleType,
         ch0: String,
         ch1: String,
         swapChannels: Boolean = _uiState.value.settings.swapChannels,
-        carModel: CarModel = _uiState.value.settings.carModel
+        carModel: CarModel = _uiState.value.settings.carModel,
+        bikeModel: BikeModel = _uiState.value.settings.bikeModel
     ) {
         val oldSwap = _uiState.value.settings.swapChannels
         viewModelScope.launch {
-            settingsRepo.saveOnboarding(vehicle, ch0, ch1, swapChannels, carModel)
+            settingsRepo.saveOnboarding(vehicle, ch0, ch1, swapChannels, carModel, bikeModel)
             if (oldSwap != swapChannels) {
                 val activeName = _uiState.value.activeEffectName
                 val currLamps = _lampState.value

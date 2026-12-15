@@ -7,9 +7,11 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.model.BikeModel
 import com.example.model.CarModel
 import com.example.model.MusicSettings
 import com.example.model.ThemeMode
+import com.example.model.TurnSignalColor
 import com.example.model.VehicleType
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -20,12 +22,14 @@ data class StoredAppSettings(
     val onboardingDone: Boolean = false,
     val vehicleType: VehicleType = VehicleType.CAR,
     val carModel: CarModel = CarModel.PEUGEOT_405,
+    val bikeModel: BikeModel = BikeModel.HONDA_125,
     val channel0Name: String = "چراغ چپ",
     val channel1Name: String = "چراغ راست",
     val swapChannels: Boolean = false,
     val deviceIp: String = "192.168.4.1",
     val bindWifi: Boolean = true,
     val themeMode: ThemeMode = ThemeMode.DARK,
+    val turnSignalColor: TurnSignalColor = TurnSignalColor.YELLOW,
     val speedMultiplier: Float = 1.0f,
     val musicSettings: MusicSettings = MusicSettings()
 )
@@ -35,12 +39,14 @@ class SettingsRepository(private val context: Context) {
         val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
         val VEHICLE_TYPE = stringPreferencesKey("vehicle_type")
         val CAR_MODEL = stringPreferencesKey("car_model")
+        val BIKE_MODEL = stringPreferencesKey("bike_model")
         val CHANNEL_0_NAME = stringPreferencesKey("channel_0_name")
         val CHANNEL_1_NAME = stringPreferencesKey("channel_1_name")
         val SWAP_CHANNELS = booleanPreferencesKey("swap_channels")
         val DEVICE_IP = stringPreferencesKey("device_ip")
         val BIND_WIFI = booleanPreferencesKey("bind_wifi")
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val TURN_SIGNAL_COLOR = stringPreferencesKey("turn_signal_color")
         val SPEED_MULTIPLIER = floatPreferencesKey("speed_multiplier")
         val MUS_SENSITIVITY = intPreferencesKey("mus_sensitivity")
         val MUS_STEREO = booleanPreferencesKey("mus_stereo")
@@ -55,12 +61,14 @@ class SettingsRepository(private val context: Context) {
             onboardingDone = prefs[Keys.ONBOARDING_DONE] ?: false,
             vehicleType = VehicleType.fromId(prefs[Keys.VEHICLE_TYPE]),
             carModel = CarModel.fromId(prefs[Keys.CAR_MODEL]),
+            bikeModel = BikeModel.fromId(prefs[Keys.BIKE_MODEL]),
             channel0Name = prefs[Keys.CHANNEL_0_NAME] ?: "چراغ چپ",
             channel1Name = prefs[Keys.CHANNEL_1_NAME] ?: "چراغ راست",
             swapChannels = prefs[Keys.SWAP_CHANNELS] ?: false,
             deviceIp = prefs[Keys.DEVICE_IP] ?: "192.168.4.1",
             bindWifi = prefs[Keys.BIND_WIFI] ?: true,
             themeMode = ThemeMode.fromId(prefs[Keys.THEME_MODE]),
+            turnSignalColor = TurnSignalColor.fromId(prefs[Keys.TURN_SIGNAL_COLOR]),
             speedMultiplier = (prefs[Keys.SPEED_MULTIPLIER] ?: 1.0f).coerceIn(0.25f, 3.0f),
             musicSettings = MusicSettings(
                 sensitivity = prefs[Keys.MUS_SENSITIVITY] ?: 60,
@@ -78,13 +86,17 @@ class SettingsRepository(private val context: Context) {
         ch0: String,
         ch1: String,
         swapChannels: Boolean = false,
-        carModel: CarModel? = null
+        carModel: CarModel? = null,
+        bikeModel: BikeModel? = null
     ) {
         context.dataStore.edit { prefs ->
             prefs[Keys.ONBOARDING_DONE] = true
             prefs[Keys.VEHICLE_TYPE] = vehicleType.id
             if (carModel != null) {
                 prefs[Keys.CAR_MODEL] = carModel.id
+            }
+            if (bikeModel != null) {
+                prefs[Keys.BIKE_MODEL] = bikeModel.id
             }
             prefs[Keys.CHANNEL_0_NAME] = ch0.ifBlank { "کانال ۱" }
             prefs[Keys.CHANNEL_1_NAME] = ch1.ifBlank { "کانال ۲" }
@@ -95,6 +107,12 @@ class SettingsRepository(private val context: Context) {
     suspend fun setCarModel(carModel: CarModel) {
         context.dataStore.edit { prefs ->
             prefs[Keys.CAR_MODEL] = carModel.id
+        }
+    }
+
+    suspend fun setBikeModel(bikeModel: BikeModel) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.BIKE_MODEL] = bikeModel.id
         }
     }
 
@@ -119,6 +137,12 @@ class SettingsRepository(private val context: Context) {
     suspend fun setThemeMode(mode: ThemeMode) {
         context.dataStore.edit { prefs ->
             prefs[Keys.THEME_MODE] = mode.id
+        }
+    }
+
+    suspend fun setTurnSignalColor(color: TurnSignalColor) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.TURN_SIGNAL_COLOR] = color.id
         }
     }
 

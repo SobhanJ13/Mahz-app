@@ -69,6 +69,7 @@ fun CockpitCard(
         modifier = modifier.fillMaxWidth(),
         shape = shape,
         color = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onSurface,
         border = BorderStroke(
             width = borderWidth,
             brush = Brush.verticalGradient(

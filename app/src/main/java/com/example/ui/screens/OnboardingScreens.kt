@@ -3,10 +3,13 @@ package com.example.ui.screens
 import android.content.Intent
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -19,15 +22,18 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lightbulb
@@ -67,9 +73,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.model.BikeModel
 import com.example.model.CarModel
 import com.example.model.ConnectionMode
+import com.example.model.TurnSignalColor
 import com.example.model.VehicleType
 import com.example.ui.components.CockpitCard
 import com.example.ui.components.PulsingDot
@@ -334,36 +344,23 @@ fun ConnectionScreen(
 
 @Composable
 fun VehiclePickerScreen(
+    selectedVehicle: VehicleType? = null,
     onSelectVehicle: (VehicleType) -> Unit
 ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(20.dp),
+            .padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.Center
     ) {
-        Surface(
-            shape = RoundedCornerShape(99.dp),
-            color = LedCyan.copy(alpha = 0.12f),
-            border = BorderStroke(1.dp, LedCyan.copy(alpha = 0.35f))
-        ) {
-            Text(
-                text = "گام ۱ از ۲ · انتخاب وسیله",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = LedCyan,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-            )
-        }
-        Spacer(modifier = Modifier.height(12.dp))
         Text(
             text = "کیت روی چه وسیله‌ای نصب است؟",
             style = MaterialTheme.typography.headlineMedium
         )
         Spacer(modifier = Modifier.height(6.dp))
         Text(
-            text = "برای نمایش دقیق چراغ‌ها روی پیش‌نمایش زنده، نوع وسیله نقلیه را انتخاب کنید.",
+            text = "ابتدا مشخص کنید دستگاه روی ماشین نصب شده یا موتور.",
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -379,6 +376,7 @@ fun VehiclePickerScreen(
                 badge = "CAR",
                 icon = Icons.Default.DirectionsCar,
                 accent = LedCyan,
+                selected = selectedVehicle == VehicleType.CAR,
                 modifier = Modifier
                     .weight(1f)
                     .testTag("pick_car_button"),
@@ -386,10 +384,11 @@ fun VehiclePickerScreen(
             )
             VehicleChoiceCard(
                 title = "موتور",
-                subtitle = "موتور · نمای عقب و فلاشرها",
+                subtitle = "هوندا ۱۲۵، پالس، اسکوتر و ریس",
                 badge = "BIKE",
                 icon = Icons.Default.TwoWheeler,
                 accent = LedAmber,
+                selected = selectedVehicle == VehicleType.BIKE,
                 modifier = Modifier
                     .weight(1f)
                     .testTag("pick_bike_button"),
@@ -406,6 +405,7 @@ private fun VehicleChoiceCard(
     badge: String,
     icon: ImageVector,
     accent: Color,
+    selected: Boolean = false,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
@@ -417,10 +417,14 @@ private fun VehicleChoiceCard(
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(24.dp),
         color = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onSurface,
         border = BorderStroke(
-            width = 1.2.dp,
+            width = if (selected) 1.8.dp else 1.2.dp,
             brush = Brush.verticalGradient(
-                listOf(accent.copy(alpha = 0.7f), MaterialTheme.colorScheme.outline)
+                listOf(
+                    accent.copy(alpha = if (selected) 0.95f else 0.7f),
+                    if (selected) accent.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline
+                )
             )
         ),
         tonalElevation = 4.dp
@@ -488,18 +492,218 @@ private fun VehicleChoiceCard(
 }
 
 @Composable
+fun VehicleModelPickerScreen(
+    vehicleType: VehicleType,
+    carModel: CarModel,
+    bikeModel: BikeModel,
+    signalColor: TurnSignalColor = TurnSignalColor.YELLOW,
+    onSelectCarModel: (CarModel) -> Unit,
+    onSelectBikeModel: (BikeModel) -> Unit,
+    onSelectSignalColor: (TurnSignalColor) -> Unit = {},
+    onContinue: () -> Unit,
+    onBack: () -> Unit
+) {
+    BackHandler(onBack = onBack)
+
+    val isCar = vehicleType == VehicleType.CAR
+    val accent = if (isCar) LedCyan else LedAmber
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.testTag("back_to_vehicle_button")
+            ) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "بازگشت")
+            }
+            Column {
+                Text(
+                    text = if (isCar) "انتخاب نوع ماشین" else "انتخاب نوع موتور",
+                    style = MaterialTheme.typography.headlineSmall
+                )
+                Text(
+                    text = if (isCar) {
+                        "مدل خودروی خود را برای پیش‌نمایش دقیق انتخاب کنید"
+                    } else {
+                        "سبک موتور خود را برای نمایش نمای عقب انتخاب کنید"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        VehicleStage(
+            vehicleType = vehicleType,
+            carModel = carModel,
+            bikeModel = bikeModel,
+            lamp0On = true,
+            lamp1On = true,
+            ch0Name = "چراغ چپ",
+            ch1Name = "چراغ راست",
+            signalColor = signalColor,
+            onSelectSignalColor = onSelectSignalColor
+        )
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (isCar) {
+                CarModel.entries.forEach { model ->
+                    VehicleModelOptionCard(
+                        title = model.labelFa,
+                        subtitle = model.subtitleFa,
+                        icon = Icons.Default.DirectionsCar,
+                        accent = accent,
+                        selected = model == carModel,
+                        testTag = "select_car_model_${model.id}",
+                        onClick = { onSelectCarModel(model) }
+                    )
+                }
+            } else {
+                BikeModel.entries.forEach { model ->
+                    VehicleModelOptionCard(
+                        title = model.labelFa,
+                        subtitle = model.subtitleFa,
+                        icon = Icons.Default.TwoWheeler,
+                        accent = accent,
+                        selected = model == bikeModel,
+                        testTag = "select_bike_model_${model.id}",
+                        onClick = { onSelectBikeModel(model) }
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(18.dp))
+
+        Button(
+            onClick = onContinue,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+                .minimumInteractiveComponentSize()
+                .testTag("proceed_to_calibration_button"),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Text("ادامه به کالیبره چراغ‌ها", style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}
+
+@Composable
+private fun VehicleModelOptionCard(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    accent: Color,
+    selected: Boolean,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) accent.copy(alpha = 0.13f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        animationSpec = tween(160),
+        label = "modelCardBg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) accent else MaterialTheme.colorScheme.outline.copy(alpha = 0.7f),
+        animationSpec = tween(160),
+        label = "modelCardBorder"
+    )
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
+            .testTag(testTag),
+        shape = RoundedCornerShape(18.dp),
+        color = bgColor,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(accent.copy(alpha = if (selected) 0.22f else 0.10f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = title,
+                    tint = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = if (selected) accent else MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .background(if (selected) accent else MaterialTheme.colorScheme.surface),
+                contentAlignment = Alignment.Center
+            ) {
+                if (selected) {
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = "انتخاب شده",
+                        tint = Color(0xFF06101C),
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun ChannelNamingScreen(
     vehicleType: VehicleType,
     carModel: CarModel = CarModel.PEUGEOT_405,
+    bikeModel: BikeModel = BikeModel.HONDA_125,
     lamp0On: Boolean,
     lamp1On: Boolean,
     ch0Name: String,
     ch1Name: String,
+    signalColor: TurnSignalColor = TurnSignalColor.YELLOW,
     swapChannels: Boolean = false,
     commandStatus: String = "",
     onTestChannel: (Int) -> Unit,
-    onSelectCarModel: (CarModel) -> Unit = {},
     onNameChange: (Int, String) -> Unit,
+    onSelectSignalColor: (TurnSignalColor) -> Unit = {},
     onToggleSwapChannels: () -> Unit = {},
     onSave: () -> Unit,
     onBack: () -> Unit
@@ -513,18 +717,18 @@ fun ChannelNamingScreen(
             .padding(16.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack, modifier = Modifier.testTag("back_to_vehicle_button")) {
+            IconButton(onClick = onBack, modifier = Modifier.testTag("back_to_model_button")) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "بازگشت")
             }
             Column {
                 Text(
-                    text = "نام‌گذاری کانال‌ها",
+                    text = "کالیبره چراغ‌ها",
                     style = MaterialTheme.typography.headlineSmall
                 )
                 Text(
-                    text = "گام ۲ از ۲ · تست و کالیبراسیون چپ و راست",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = LedCyan
+                    text = "تست، نام‌گذاری و تنظیم جهت چپ و راست",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
@@ -543,13 +747,15 @@ fun ChannelNamingScreen(
         VehicleStage(
             vehicleType = vehicleType,
             carModel = carModel,
+            bikeModel = bikeModel,
             lamp0On = lamp0On,
             lamp1On = lamp1On,
             ch0Name = ch0Name.ifBlank { "کانال ۱" },
             ch1Name = ch1Name.ifBlank { "کانال ۲" },
+            signalColor = signalColor,
             activeEffectLabel = commandStatus.ifBlank { null },
             onToggleChannel = onTestChannel,
-            onSelectCarModel = onSelectCarModel
+            onSelectSignalColor = onSelectSignalColor
         )
 
         Spacer(modifier = Modifier.height(14.dp))
@@ -601,6 +807,172 @@ fun ChannelNamingScreen(
     }
 }
 
+private data class OnboardingStepSpec(
+    val numberFa: String,
+    val titleFa: String
+)
+
+private val onboardingSteps = listOf(
+    OnboardingStepSpec("۱", "انتخاب موتور یا ماشین"),
+    OnboardingStepSpec("۲", "انتخاب نوع ماشین یا موتور"),
+    OnboardingStepSpec("۳", "کالیبره چراغ‌ها")
+)
+
+@Composable
+fun OnboardingBottomStepper(
+    currentStep: Int,
+    onStepClick: (Int) -> Unit
+) {
+    val tokens = LocalCockpitTokens.current
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 560.dp)
+                .testTag("onboarding_bottom_stepper"),
+            shape = RoundedCornerShape(24.dp),
+            color = tokens.dockSurface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            border = BorderStroke(
+                width = 1.dp,
+                brush = Brush.verticalGradient(
+                    listOf(
+                        tokens.rimHighlight,
+                        MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+                    )
+                )
+            ),
+            shadowElevation = 10.dp
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    onboardingSteps.forEachIndexed { index, step ->
+                        val isCompleted = index < currentStep
+                        val isActive = index == currentStep
+                        val accent = when {
+                            isCompleted -> LedCyan
+                            isActive -> LedAmber
+                            else -> MaterialTheme.colorScheme.outline
+                        }
+                        val pillColor by animateColorAsState(
+                            targetValue = when {
+                                isActive -> LedAmber.copy(alpha = 0.16f)
+                                isCompleted -> LedCyan.copy(alpha = 0.12f)
+                                else -> Color.Transparent
+                            },
+                            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                            label = "stepBg_$index"
+                        )
+
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(16.dp))
+                                .then(
+                                    if (isCompleted) {
+                                        Modifier.clickable { onStepClick(index) }
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .testTag("onboarding_step_${index + 1}"),
+                            shape = RoundedCornerShape(16.dp),
+                            color = pillColor,
+                            border = if (isActive) {
+                                BorderStroke(1.dp, LedAmber.copy(alpha = 0.45f))
+                            } else if (isCompleted) {
+                                BorderStroke(1.dp, LedCyan.copy(alpha = 0.28f))
+                            } else null
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(24.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            when {
+                                                isCompleted -> LedCyan
+                                                isActive -> LedAmber
+                                                else -> MaterialTheme.colorScheme.surfaceVariant
+                                            }
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (isCompleted) {
+                                        Icon(
+                                            imageVector = Icons.Default.Check,
+                                            contentDescription = "تکمیل شده",
+                                            tint = Color(0xFF06101C),
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    } else {
+                                        Text(
+                                            text = step.numberFa,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isActive) {
+                                                Color(0xFF140D02)
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            }
+                                        )
+                                    }
+                                }
+
+                                Text(
+                                    text = step.titleFa,
+                                    fontSize = 10.sp,
+                                    lineHeight = 13.sp,
+                                    fontWeight = if (isActive || isCompleted) FontWeight.Bold else FontWeight.Medium,
+                                    color = when {
+                                        isActive -> LedAmber
+                                        isCompleted -> LedCyan
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        if (index < onboardingSteps.lastIndex) {
+                            Box(
+                                modifier = Modifier
+                                    .width(12.dp)
+                                    .height(2.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (index < currentStep) LedCyan else accent.copy(alpha = 0.35f)
+                                    )
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun SwapChannelsBridgeButton(
     swapped: Boolean,
@@ -616,6 +988,7 @@ private fun SwapChannelsBridgeButton(
             .testTag("swap_channels_button"),
         shape = RoundedCornerShape(16.dp),
         color = if (swapped) LedAmber.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+        contentColor = MaterialTheme.colorScheme.onSurface,
         border = BorderStroke(1.2.dp, if (swapped) LedAmber.copy(alpha = 0.8f) else MaterialTheme.colorScheme.outline)
     ) {
         Row(

@@ -236,6 +236,7 @@ fun MusicTab(
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = Color(0xFF080C14),
+                contentColor = Color.White,
                 border = BorderStroke(1.dp, Color(0xFF25324A)),
                 shadowElevation = 4.dp
             ) {
@@ -689,6 +690,7 @@ fun MusicTab(
                         .testTag("track_item_$origIdx"),
                     shape = RoundedCornerShape(16.dp),
                     color = if (isCurrent) LedAmber.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surface,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
                     border = BorderStroke(
                         if (isCurrent) 1.3.dp else 1.dp,
                         if (isCurrent) LedAmber else MaterialTheme.colorScheme.outline.copy(alpha = 0.75f)

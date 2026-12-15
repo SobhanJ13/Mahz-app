@@ -2,8 +2,10 @@ package com.example
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -87,8 +89,10 @@ import com.example.ui.screens.ChannelNamingScreen
 import com.example.ui.screens.ConnectionScreen
 import com.example.ui.screens.EffectsTab
 import com.example.ui.screens.MusicTab
+import com.example.ui.screens.OnboardingBottomStepper
 import com.example.ui.screens.SettingsTab
 import com.example.ui.screens.SplashScreen
+import com.example.ui.screens.VehicleModelPickerScreen
 import com.example.ui.screens.VehiclePickerScreen
 import com.example.ui.theme.LedAmber
 import com.example.ui.theme.LedCyan
@@ -105,6 +109,34 @@ class MainActivity : ComponentActivity() {
         setContent {
             val viewModel: MainViewModel = viewModel()
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val systemDark = isSystemInDarkTheme()
+            val useDark = when (uiState.settings.themeMode) {
+                com.example.model.ThemeMode.DARK -> true
+                com.example.model.ThemeMode.LIGHT -> false
+                com.example.model.ThemeMode.SYSTEM -> systemDark
+            }
+
+            DisposableEffect(useDark) {
+                enableEdgeToEdge(
+                    statusBarStyle = if (useDark) {
+                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(
+                            android.graphics.Color.TRANSPARENT,
+                            android.graphics.Color.TRANSPARENT
+                        )
+                    },
+                    navigationBarStyle = if (useDark) {
+                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(
+                            android.graphics.Color.TRANSPARENT,
+                            android.graphics.Color.TRANSPARENT
+                        )
+                    }
+                )
+                onDispose {}
+            }
 
             MahzTheme(themeMode = uiState.settings.themeMode) {
                 MahzRootApp(
@@ -175,6 +207,7 @@ private fun MahzRootApp(
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             containerColor = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onBackground,
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
@@ -192,11 +225,32 @@ private fun MahzRootApp(
                 )
             },
             bottomBar = {
-                if (uiState.destination == AppDestination.MAIN && !useSideRail) {
-                    CockpitBottomDock(
-                        activeTab = uiState.activeTab,
-                        onSelectTab = viewModel::selectTab
+                when (uiState.destination) {
+                    AppDestination.MAIN -> {
+                        if (!useSideRail) {
+                            CockpitBottomDock(
+                                activeTab = uiState.activeTab,
+                                onSelectTab = viewModel::selectTab
+                            )
+                        }
+                    }
+
+                    AppDestination.VEHICLE_PICK -> OnboardingBottomStepper(
+                        currentStep = 0,
+                        onStepClick = viewModel::navigateOnboardingStep
                     )
+
+                    AppDestination.VEHICLE_MODEL -> OnboardingBottomStepper(
+                        currentStep = 1,
+                        onStepClick = viewModel::navigateOnboardingStep
+                    )
+
+                    AppDestination.CHANNEL_NAME -> OnboardingBottomStepper(
+                        currentStep = 2,
+                        onStepClick = viewModel::navigateOnboardingStep
+                    )
+
+                    else -> Unit
                 }
             }
         ) { innerPadding ->
@@ -208,6 +262,7 @@ private fun MahzRootApp(
                 if (useSideRail) {
                     NavigationRail(
                         containerColor = tokens.dockSurface,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.fillMaxHeight()
                     ) {
                         Spacer(modifier = Modifier.height(12.dp))
@@ -256,7 +311,20 @@ private fun MahzRootApp(
                                 )
 
                                 AppDestination.VEHICLE_PICK -> VehiclePickerScreen(
+                                    selectedVehicle = uiState.pendingVehicle,
                                     onSelectVehicle = viewModel::selectVehicle
+                                )
+
+                                AppDestination.VEHICLE_MODEL -> VehicleModelPickerScreen(
+                                    vehicleType = uiState.pendingVehicle,
+                                    carModel = uiState.pendingCarModel,
+                                    bikeModel = uiState.pendingBikeModel,
+                                    signalColor = uiState.settings.turnSignalColor,
+                                    onSelectCarModel = viewModel::selectPendingCarModel,
+                                    onSelectBikeModel = viewModel::selectPendingBikeModel,
+                                    onSelectSignalColor = viewModel::selectTurnSignalColor,
+                                    onContinue = viewModel::proceedToCalibration,
+                                    onBack = viewModel::backToVehiclePick
                                 )
 
                                 AppDestination.CHANNEL_NAME -> {
@@ -264,18 +332,20 @@ private fun MahzRootApp(
                                     ChannelNamingScreen(
                                         vehicleType = uiState.pendingVehicle,
                                         carModel = uiState.pendingCarModel,
+                                        bikeModel = uiState.pendingBikeModel,
                                         lamp0On = lamps.lamp0On,
                                         lamp1On = lamps.lamp1On,
                                         ch0Name = uiState.pendingCh0Name,
                                         ch1Name = uiState.pendingCh1Name,
+                                        signalColor = uiState.settings.turnSignalColor,
                                         swapChannels = uiState.pendingSwapChannels,
                                         commandStatus = uiState.lastCommandLog,
                                         onTestChannel = viewModel::testChannelExclusive,
-                                        onSelectCarModel = viewModel::selectPendingCarModel,
                                         onNameChange = viewModel::updatePendingChannelName,
+                                        onSelectSignalColor = viewModel::selectTurnSignalColor,
                                         onToggleSwapChannels = viewModel::togglePendingSwapChannels,
                                         onSave = viewModel::saveOnboardingAndEnterMain,
-                                        onBack = viewModel::backToVehiclePick
+                                        onBack = viewModel::backToVehicleModel
                                     )
                                 }
 
@@ -313,6 +383,7 @@ private fun CockpitBottomDock(
                 .widthIn(max = 560.dp),
             shape = RoundedCornerShape(24.dp),
             color = tokens.dockSurface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
             border = BorderStroke(
                 width = 1.dp,
                 brush = Brush.verticalGradient(
@@ -359,6 +430,7 @@ private fun CockpitBottomDock(
                             .testTag("nav_tab_${spec.tab.name.lowercase()}"),
                         shape = RoundedCornerShape(18.dp),
                         color = pillColor,
+                        contentColor = contentColor,
                         border = if (selected) BorderStroke(1.dp, accent.copy(alpha = 0.35f)) else null
                     ) {
                         Column(
@@ -408,13 +480,17 @@ private fun LiveVehicleStageBanner(
         VehicleStage(
             vehicleType = uiState.settings.vehicleType,
             carModel = uiState.settings.carModel,
+            bikeModel = uiState.settings.bikeModel,
             lamp0On = lamps.lamp0On,
             lamp1On = lamps.lamp1On,
             ch0Name = uiState.settings.channel0Name,
             ch1Name = uiState.settings.channel1Name,
+            signalColor = uiState.settings.turnSignalColor,
             activeEffectLabel = stageLabel,
             onToggleChannel = viewModel::toggleManualChannel,
-            onSelectCarModel = viewModel::selectCarModel
+            onSelectCarModel = viewModel::selectCarModel,
+            onSelectBikeModel = viewModel::selectBikeModel,
+            onSelectSignalColor = viewModel::selectTurnSignalColor
         )
     }
 }
@@ -442,6 +518,7 @@ private fun MainDashboardContent(
                         ch1Name = uiState.settings.channel1Name,
                         lampStateFlow = viewModel.lampState,
                         activeEffectName = uiState.activeEffectName,
+                        speedMultiplier = uiState.settings.speedMultiplier,
                         customEffects = uiState.customEffects,
                         composerItems = uiState.composerItems,
                         onToggleEffect = viewModel::toggleOrRunEffect,
@@ -450,6 +527,7 @@ private fun MainDashboardContent(
                         onManualChannel = viewModel::toggleManualChannel,
                         onToggleBoth = viewModel::toggleBothManual,
                         onStopAll = { viewModel.stopAllOutputs(sendToDevice = true) },
+                        onSpeedChange = viewModel::setSpeedMultiplier,
                         onAddComposerItem = viewModel::addComposerItem,
                         onUpdateComposerItemRepeat = viewModel::updateComposerItemRepeat,
                         onMoveComposerItem = viewModel::moveComposerItem,
@@ -518,6 +596,7 @@ private fun MainDashboardContent(
                         onPingNow = viewModel::retryConnection,
                         onToggleDemo = viewModel::toggleDemoModeFromMain,
                         onThemeChange = viewModel::setThemeMode,
+                        onSignalColorChange = viewModel::selectTurnSignalColor,
                         onUpdateVehicleAndChannels = viewModel::updateVehicleAndChannels,
                         onResetOnboarding = viewModel::resetSetup
                     )

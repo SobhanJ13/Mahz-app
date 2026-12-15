@@ -1,9 +1,11 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BrightnessAuto
@@ -57,9 +60,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.StoredAppSettings
+import com.example.model.BikeModel
 import com.example.model.CarModel
 import com.example.model.ConnectionMode
 import com.example.model.ThemeMode
+import com.example.model.TurnSignalColor
 import com.example.model.VehicleType
 import com.example.ui.components.CockpitCard
 import com.example.ui.components.CockpitSectionTitle
@@ -81,7 +86,8 @@ fun SettingsTab(
     onPingNow: () -> Unit,
     onToggleDemo: () -> Unit,
     onThemeChange: (ThemeMode) -> Unit,
-    onUpdateVehicleAndChannels: (VehicleType, String, String, Boolean, CarModel) -> Unit,
+    onSignalColorChange: (TurnSignalColor) -> Unit = {},
+    onUpdateVehicleAndChannels: (VehicleType, String, String, Boolean, CarModel, BikeModel) -> Unit,
     onResetOnboarding: () -> Unit
 ) {
     var ipField by remember(settings.deviceIp) { mutableStateOf(settings.deviceIp) }
@@ -89,6 +95,7 @@ fun SettingsTab(
     var ch1Field by remember(settings.channel1Name) { mutableStateOf(settings.channel1Name) }
     var vehicleChoice by remember(settings.vehicleType) { mutableStateOf(settings.vehicleType) }
     var carChoice by remember(settings.carModel) { mutableStateOf(settings.carModel) }
+    var bikeChoice by remember(settings.bikeModel) { mutableStateOf(settings.bikeModel) }
     var swapChoice by remember(settings.swapChannels) { mutableStateOf(settings.swapChannels) }
     var showResetDialog by remember { mutableStateOf(false) }
 
@@ -284,6 +291,87 @@ fun SettingsTab(
                             )
                         }
                     }
+                } else {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "نوع موتور",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        BikeModel.entries.forEach { model ->
+                            FilterChip(
+                                selected = bikeChoice == model,
+                                onClick = { bikeChoice = model },
+                                label = { Text(model.shortLabelFa) },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.testTag("settings_bike_${model.id}")
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = "رنگ نور چراغ‌های راهنما",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TurnSignalColor.entries.forEach { colorOption ->
+                        val selected = settings.turnSignalColor == colorOption
+                        val swatchColor = when (colorOption) {
+                            TurnSignalColor.YELLOW -> Color(0xFFFFC400)
+                            TurnSignalColor.WHITE -> Color(0xFFFFFFFF)
+                        }
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { onSignalColorChange(colorOption) }
+                                .testTag("settings_signal_color_${colorOption.id}"),
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (selected) swatchColor.copy(alpha = 0.16f)
+                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            border = BorderStroke(
+                                if (selected) 1.3.dp else 1.dp,
+                                if (selected) swatchColor.copy(alpha = 0.85f)
+                                else MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(vertical = 10.dp, horizontal = 10.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(12.dp)
+                                        .clip(CircleShape)
+                                        .background(swatchColor)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = colorOption.labelFa,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) MaterialTheme.colorScheme.onSurface
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(8.dp))
@@ -338,7 +426,7 @@ fun SettingsTab(
                 }
                 Spacer(modifier = Modifier.height(12.dp))
                 Button(
-                    onClick = { onUpdateVehicleAndChannels(vehicleChoice, ch0Field, ch1Field, swapChoice, carChoice) },
+                    onClick = { onUpdateVehicleAndChannels(vehicleChoice, ch0Field, ch1Field, swapChoice, carChoice, bikeChoice) },
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
