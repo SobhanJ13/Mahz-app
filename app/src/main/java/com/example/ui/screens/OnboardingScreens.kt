@@ -376,7 +376,7 @@ fun VehiclePickerScreen(
         ) {
             VehicleChoiceCard(
                 title = "ماشین",
-                subtitle = "پژو ۴۰۵، پارس، ۲۰۶، سمند، پراید و دنا",
+                subtitle = "پژو ۴۰۵، پارس، ۱۱۱، سمند، ۱۳۱ و دنا",
                 badge = "CAR",
                 icon = Icons.Default.DirectionsCar,
                 accent = LedCyan,

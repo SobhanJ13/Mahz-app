@@ -21,7 +21,7 @@ enum class CarModel(
 ) {
     PEUGEOT_405("peugeot_405", "پژو ۴۰۵", "پژو ۴۰۵", "سدان کلاسیک ایران‌خودرو", "p405", false),
     PEUGEOT_PARS("peugeot_pars", "پژو پارس", "پارس", "سدان محبوب با چراغ دوتکه", "pars", true),
-    PEUGEOT_206("peugeot_206", "پژو ۲۰۶", "۲۰۶", "هاچ‌بک اسپرت با چراغ قطره‌ای", "p206", true),
+    PRIDE_111("pride_111", "پراید ۱۱۱", "پراید ۱۱۱", "هاچ‌بک اسپرت سایپا با مه‌شکن", "saipa111", true),
     SAMAND_LX("samand_lx", "سمند LX", "سمند LX", "سدان ملی ایران‌خودرو", "samand", true),
     PRIDE_131("pride_131", "پراید ۱۳۱", "پراید ۱۳۱", "سدان شهری سایپا", "saipa", false),
     DENA_PLUS("dena_plus", "دنا پلاس", "دنا پلاس", "سدان مدرن با چراغ نئون LED", "dena", true);
