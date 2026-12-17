@@ -59,8 +59,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.border
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import com.example.data.StoredAppSettings
 import com.example.model.BikeModel
+import com.example.model.CarBodyColor
 import com.example.model.CarModel
 import com.example.model.ConnectionMode
 import com.example.model.ThemeMode
@@ -86,6 +91,7 @@ fun SettingsTab(
     onPingNow: () -> Unit,
     onToggleDemo: () -> Unit,
     onThemeChange: (ThemeMode) -> Unit,
+    onBodyColorChange: (CarBodyColor) -> Unit = {},
     onSignalColorChange: (TurnSignalColor) -> Unit = {},
     onUpdateVehicleAndChannels: (VehicleType, String, String, Boolean, CarModel, BikeModel) -> Unit,
     onResetOnboarding: () -> Unit
@@ -289,6 +295,60 @@ fun SettingsTab(
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.testTag("settings_car_${model.id}")
                             )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "رنگ بدنه خودرو (${settings.carBodyColor.labelFa})",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CarBodyColor.entries.forEach { paint ->
+                            val selected = settings.carBodyColor == paint
+                            val swatchColor = Color(paint.swatchArgb)
+                            val isLightSwatch = paint == CarBodyColor.WHITE || paint == CarBodyColor.SILVER || paint == CarBodyColor.CHAMPAGNE
+                            Box(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(CircleShape)
+                                    .clickable { onBodyColorChange(paint) }
+                                    .testTag("settings_body_color_${paint.id}")
+                                    .semantics {
+                                        contentDescription = "رنگ بدنه ${paint.labelFa}"
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(swatchColor)
+                                        .border(
+                                            width = if (selected) 2.2.dp else 1.dp,
+                                            color = if (selected) LedCyan else MaterialTheme.colorScheme.outline,
+                                            shape = CircleShape
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (selected) {
+                                        Icon(
+                                            imageVector = Icons.Default.Check,
+                                            contentDescription = null,
+                                            tint = if (isLightSwatch) Color(0xFF0A1220) else Color.White,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 } else {

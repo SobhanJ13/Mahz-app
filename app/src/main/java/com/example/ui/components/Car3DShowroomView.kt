@@ -1,0 +1,384 @@
+package com.example.ui.components
+
+import android.annotation.SuppressLint
+import android.graphics.Color as AndroidColor
+import android.os.Handler
+import android.os.Looper
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.model.CarBodyColor
+import com.example.model.CarModel
+import com.example.model.ShowroomLightState
+import com.example.model.TurnSignalColor
+import com.example.ui.theme.LedCyan
+import com.example.ui.theme.StatusOffline
+import org.json.JSONObject
+import java.io.ByteArrayInputStream
+
+private const val SHOWROOM_HOST = "appassets.androidplatform.net"
+private const val SHOWROOM_ENTRY_URL = "https://$SHOWROOM_HOST/assets/showroom/index.html"
+
+private class ShowroomJsBridge(
+    private val mainHandler: Handler,
+    private val onReady: () -> Unit,
+    private val onLoading: (String) -> Unit,
+    private val onLoaded: (String) -> Unit,
+    private val onError: (String, String) -> Unit
+) {
+    @JavascriptInterface
+    fun onEngineReady() {
+        mainHandler.post { onReady() }
+    }
+
+    @JavascriptInterface
+    fun onModelLoading(key: String) {
+        mainHandler.post { onLoading(key) }
+    }
+
+    @JavascriptInterface
+    fun onModelLoaded(key: String) {
+        mainHandler.post { onLoaded(key) }
+    }
+
+    @JavascriptInterface
+    fun onModelError(key: String, message: String) {
+        mainHandler.post { onError(key, message) }
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
+@Composable
+fun Car3DShowroomView(
+    carModel: CarModel,
+    bodyColor: CarBodyColor,
+    signalColor: TurnSignalColor,
+    lamp0On: Boolean,
+    lamp1On: Boolean,
+    showroomLight: ShowroomLightState,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var engineReady by remember { mutableStateOf(false) }
+    var isModelLoading by remember { mutableStateOf(true) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    var lastHandledFlashNonce by remember { mutableIntStateOf(showroomLight.flashNonce) }
+    var lastHandledShowNonce by remember { mutableIntStateOf(showroomLight.welcomeShowNonce) }
+
+    val latestLamp0 by rememberUpdatedState(lamp0On)
+    val latestLamp1 by rememberUpdatedState(lamp1On)
+
+    Box(
+        modifier = modifier.background(Color(0xFF050810)),
+        contentAlignment = Alignment.Center
+    ) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx ->
+                val appCtx = ctx.applicationContext
+                WebView(ctx).apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    setBackgroundColor(AndroidColor.parseColor("#050810"))
+                    setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                    isVerticalScrollBarEnabled = false
+                    isHorizontalScrollBarEnabled = false
+                    overScrollMode = View.OVER_SCROLL_NEVER
+
+                    settings.apply {
+                        javaScriptEnabled = true
+                        domStorageEnabled = true
+                        mediaPlaybackRequiresUserGesture = false
+                        allowFileAccess = false
+                        allowContentAccess = false
+                        useWideViewPort = true
+                        loadWithOverviewMode = true
+                        cacheMode = WebSettings.LOAD_NO_CACHE
+                    }
+
+                    setOnTouchListener { v, event ->
+                        when (event.actionMasked) {
+                            MotionEvent.ACTION_DOWN,
+                            MotionEvent.ACTION_POINTER_DOWN,
+                            MotionEvent.ACTION_MOVE -> {
+                                v.parent?.requestDisallowInterceptTouchEvent(true)
+                            }
+                            MotionEvent.ACTION_UP,
+                            MotionEvent.ACTION_CANCEL -> {
+                                v.parent?.requestDisallowInterceptTouchEvent(false)
+                            }
+                        }
+                        false
+                    }
+
+                    val bridge = ShowroomJsBridge(
+                        mainHandler = mainHandler,
+                        onReady = {
+                            engineReady = true
+                            errorMessage = null
+                        },
+                        onLoading = {
+                            isModelLoading = true
+                            errorMessage = null
+                        },
+                        onLoaded = {
+                            isModelLoading = false
+                            errorMessage = null
+                        },
+                        onError = { _, msg ->
+                            isModelLoading = false
+                            errorMessage = msg
+                        }
+                    )
+                    addJavascriptInterface(bridge, "MahzBridge")
+
+                    webChromeClient = WebChromeClient()
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldInterceptRequest(
+                            view: WebView?,
+                            request: WebResourceRequest?
+                        ): WebResourceResponse? {
+                            val url = request?.url ?: return null
+                            if (url.host != SHOWROOM_HOST) return null
+                            val rawPath = url.path ?: return null
+                            if (!rawPath.startsWith("/assets/")) return null
+                            val assetPath = rawPath.removePrefix("/assets/")
+                            if (assetPath.contains("..")) return null
+
+                            return runCatching {
+                                val stream = appCtx.assets.open(assetPath)
+                                val headers = mapOf(
+                                    "Access-Control-Allow-Origin" to "*",
+                                    "Cache-Control" to "no-store"
+                                )
+                                WebResourceResponse(
+                                    guessAssetMimeType(assetPath),
+                                    "UTF-8",
+                                    200,
+                                    "OK",
+                                    headers,
+                                    stream
+                                )
+                            }.getOrElse {
+                                WebResourceResponse(
+                                    "text/plain",
+                                    "UTF-8",
+                                    404,
+                                    "Not Found",
+                                    emptyMap(),
+                                    ByteArrayInputStream(ByteArray(0))
+                                )
+                            }
+                        }
+                    }
+
+                    loadUrl(SHOWROOM_ENTRY_URL)
+                    webViewRef = this
+                }
+            }
+        )
+
+        AnimatedVisibility(
+            visible = isModelLoading && errorMessage == null,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(99.dp),
+                color = Color(0xD60C121E),
+                border = BorderStroke(1.dp, LedCyan.copy(alpha = 0.45f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        strokeWidth = 2.dp,
+                        color = LedCyan
+                    )
+                    Text(
+                        text = "در حال بارگذاری مدل سه‌بعدی…",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFFE2E8F0),
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = !errorMessage.isNullOrBlank(),
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(99.dp),
+                color = Color(0xDC1B0D12),
+                border = BorderStroke(1.dp, StatusOffline.copy(alpha = 0.65f))
+            ) {
+                Text(
+                    text = "خطا در بارگذاری مدل سه‌بعدی",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = StatusOffline,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
+        }
+    }
+
+    LaunchedEffect(
+        engineReady,
+        carModel,
+        bodyColor,
+        signalColor,
+        showroomLight.headMode,
+        showroomLight.fogOn,
+        showroomLight.brakeOn,
+        showroomLight.reverseOn,
+        showroomLight.driveOn,
+        showroomLight.autoRotate,
+        showroomLight.env,
+        showroomLight.camera
+    ) {
+        val webView = webViewRef ?: return@LaunchedEffect
+        if (!engineReady) return@LaunchedEffect
+        val payload = JSONObject().apply {
+            put("model", carModel.glbKey)
+            put("paint", bodyColor.id)
+            put("signalColor", signalColor.id)
+            put("headMode", showroomLight.headMode)
+            put("fogOn", showroomLight.fogOn && carModel.hasFog)
+            put("brakeOn", showroomLight.brakeOn)
+            put("revOn", showroomLight.reverseOn)
+            put("driveOn", showroomLight.driveOn)
+            put("autoRotate", showroomLight.autoRotate)
+            put("env", showroomLight.env.id)
+            put("camera", showroomLight.camera.id)
+            put("kitL", latestLamp0)
+            put("kitR", latestLamp1)
+        }.toString()
+        webView.evaluateJavascript("window.mahzApplyState($payload);", null)
+    }
+
+    LaunchedEffect(engineReady, lamp0On, lamp1On) {
+        val webView = webViewRef ?: return@LaunchedEffect
+        if (!engineReady) return@LaunchedEffect
+        webView.evaluateJavascript("window.mahzSetKitLamps($lamp0On, $lamp1On);", null)
+    }
+
+    LaunchedEffect(engineReady, showroomLight.flashNonce) {
+        val webView = webViewRef ?: return@LaunchedEffect
+        if (!engineReady) return@LaunchedEffect
+        if (showroomLight.flashNonce > lastHandledFlashNonce) {
+            lastHandledFlashNonce = showroomLight.flashNonce
+            webView.evaluateJavascript("window.mahzTriggerFlash();", null)
+        }
+    }
+
+    LaunchedEffect(engineReady, showroomLight.welcomeShowNonce) {
+        val webView = webViewRef ?: return@LaunchedEffect
+        if (!engineReady) return@LaunchedEffect
+        if (showroomLight.welcomeShowNonce > lastHandledShowNonce) {
+            lastHandledShowNonce = showroomLight.welcomeShowNonce
+            webView.evaluateJavascript("window.mahzTriggerShow();", null)
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, webViewRef) {
+        val observer = LifecycleEventObserver { _, event ->
+            val wv = webViewRef ?: return@LifecycleEventObserver
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> {
+                    if (engineReady) {
+                        wv.evaluateJavascript("window.mahzSetPaused(true);", null)
+                    }
+                    wv.onPause()
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    wv.onResume()
+                    if (engineReady) {
+                        wv.evaluateJavascript("window.mahzSetPaused(false);", null)
+                    }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            webViewRef?.apply {
+                stopLoading()
+                removeJavascriptInterface("MahzBridge")
+                destroy()
+            }
+            webViewRef = null
+        }
+    }
+}
+
+private fun guessAssetMimeType(path: String): String = when {
+    path.endsWith(".html", ignoreCase = true) -> "text/html"
+    path.endsWith(".js", ignoreCase = true) -> "application/javascript"
+    path.endsWith(".mjs", ignoreCase = true) -> "application/javascript"
+    path.endsWith(".glb", ignoreCase = true) -> "model/gltf-binary"
+    path.endsWith(".css", ignoreCase = true) -> "text/css"
+    path.endsWith(".json", ignoreCase = true) -> "application/json"
+    path.endsWith(".png", ignoreCase = true) -> "image/png"
+    else -> "application/octet-stream"
+}

@@ -1,9 +1,14 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -15,7 +20,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,10 +30,20 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.Highlight
 import androidx.compose.material.icons.filled.TwoWheeler
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -37,8 +51,12 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -58,7 +76,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.model.BikeModel
+import com.example.model.CarBodyColor
 import com.example.model.CarModel
+import com.example.model.ShowroomCamera
+import com.example.model.ShowroomEnv
+import com.example.model.ShowroomLightState
 import com.example.model.TurnSignalColor
 import com.example.model.VehicleType
 import com.example.ui.theme.LedAmber
@@ -70,19 +92,34 @@ fun VehicleStage(
     vehicleType: VehicleType,
     carModel: CarModel = CarModel.PEUGEOT_405,
     bikeModel: BikeModel = BikeModel.HONDA_125,
+    bodyColor: CarBodyColor = CarBodyColor.WHITE,
     lamp0On: Boolean,
     lamp1On: Boolean,
     ch0Name: String,
     ch1Name: String,
     signalColor: TurnSignalColor = TurnSignalColor.YELLOW,
+    showroomLight: ShowroomLightState = ShowroomLightState(),
     activeEffectLabel: String? = null,
+    isFullscreen: Boolean = false,
+    onToggleFullscreen: (() -> Unit)? = null,
     onToggleChannel: ((Int) -> Unit)? = null,
     onSelectCarModel: ((CarModel) -> Unit)? = null,
     onSelectBikeModel: ((BikeModel) -> Unit)? = null,
+    onSelectBodyColor: ((CarBodyColor) -> Unit)? = null,
     onSelectSignalColor: ((TurnSignalColor) -> Unit)? = null,
+    onHeadModeChange: ((Int) -> Unit)? = null,
+    onToggleFog: (() -> Unit)? = null,
+    onToggleBrake: (() -> Unit)? = null,
+    onToggleReverse: (() -> Unit)? = null,
+    onToggleDrive: (() -> Unit)? = null,
+    onToggleAutoRotate: (() -> Unit)? = null,
+    onEnvChange: ((ShowroomEnv) -> Unit)? = null,
+    onCameraChange: ((ShowroomCamera) -> Unit)? = null,
+    onFlash: (() -> Unit)? = null,
+    onWelcomeShow: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    // Organic automotive bulb/LED rise (38ms) & smooth optical afterglow decay (95ms)
+    // Organic automotive bulb/LED rise (38ms) & smooth optical afterglow decay (95ms) for bike Canvas
     val ch0Glow by animateFloatAsState(
         targetValue = if (lamp0On) 1f else 0f,
         animationSpec = tween(
@@ -102,10 +139,24 @@ fun VehicleStage(
 
     val tokens = LocalCockpitTokens.current
     val vehicleStageTag = if (vehicleType == VehicleType.CAR) {
-        "نمای عقب ${carModel.labelFa}"
+        "${carModel.labelFa} · ${bodyColor.labelFa}"
     } else {
         "نمای عقب ${bikeModel.labelFa}"
     }
+
+    var controlsExpanded by rememberSaveable { mutableStateOf(false) }
+    val hasShowroomLightControls = vehicleType == VehicleType.CAR && (
+        onHeadModeChange != null ||
+            onToggleFog != null ||
+            onToggleBrake != null ||
+            onToggleReverse != null ||
+            onToggleDrive != null ||
+            onToggleAutoRotate != null ||
+            onEnvChange != null ||
+            onCameraChange != null ||
+            onFlash != null ||
+            onWelcomeShow != null
+        )
 
     Surface(
         modifier = modifier
@@ -113,7 +164,7 @@ fun VehicleStage(
             .semantics {
                 contentDescription = "پیش‌نمایش زنده چراغ‌های $vehicleStageTag"
             },
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(if (isFullscreen) 18.dp else 24.dp),
         color = Color(0xFF070B12),
         contentColor = Color.White,
         border = BorderStroke(
@@ -130,18 +181,17 @@ fun VehicleStage(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .then(if (isFullscreen) Modifier.fillMaxSize() else Modifier)
                 .padding(horizontal = 10.dp, vertical = 10.dp)
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .then(
-                        if (vehicleType == VehicleType.CAR) {
-                            Modifier
-                                .aspectRatio(3f / 2f)
-                                .heightIn(min = 176.dp, max = 256.dp)
-                        } else {
-                            Modifier.height(166.dp)
+                        when {
+                            isFullscreen && vehicleType == VehicleType.CAR -> Modifier.weight(1f)
+                            vehicleType == VehicleType.CAR -> Modifier.height(228.dp)
+                            else -> Modifier.height(166.dp)
                         }
                     )
                     .clip(RoundedCornerShape(18.dp))
@@ -149,9 +199,8 @@ fun VehicleStage(
                         if (vehicleType == VehicleType.CAR) {
                             Brush.verticalGradient(
                                 colors = listOf(
-                                    Color(0xFF282828),
-                                    Color(0xFFECECEC),
-                                    Color(0xFFFAFAFA)
+                                    Color(0xFF050810),
+                                    Color(0xFF0B111C)
                                 )
                             )
                         } else {
@@ -165,11 +214,13 @@ fun VehicleStage(
                     )
             ) {
                 if (vehicleType == VehicleType.CAR) {
-                    RealisticCarRearCanvas(
+                    Car3DShowroomView(
                         carModel = carModel,
-                        ch0Glow = ch0Glow,
-                        ch1Glow = ch1Glow,
+                        bodyColor = bodyColor,
                         signalColor = signalColor,
+                        lamp0On = lamp0On,
+                        lamp1On = lamp1On,
+                        showroomLight = showroomLight,
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
@@ -179,7 +230,7 @@ fun VehicleStage(
                     }
                 }
 
-                // Subtle vehicle model tag in top-start corner
+                // Subtle vehicle model + color tag in top-start corner
                 Surface(
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -192,33 +243,71 @@ fun VehicleStage(
                         text = vehicleStageTag,
                         style = MaterialTheme.typography.labelSmall,
                         color = Color(0xFFD5DFEF),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )
                 }
 
-                if (!activeEffectLabel.isNullOrBlank()) {
-                    Surface(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(end = 10.dp, top = 8.dp),
-                        shape = RoundedCornerShape(99.dp),
-                        color = Color(0xC4131926),
-                        border = BorderStroke(1.dp, LedAmber.copy(alpha = 0.55f))
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                // Top-end overlay: active effect badge + 3D fullscreen expand button
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(end = 6.dp, top = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    if (!activeEffectLabel.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(99.dp),
+                            color = Color(0xC4131926),
+                            border = BorderStroke(1.dp, LedAmber.copy(alpha = 0.55f))
                         ) {
-                            PulsingDot(color = LedAmber, animate = true, size = 6.dp)
-                            Text(
-                                text = activeEffectLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = LedAmber,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                PulsingDot(color = LedAmber, animate = true, size = 6.dp)
+                                Text(
+                                    text = activeEffectLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = LedAmber,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    if (vehicleType == VehicleType.CAR && onToggleFullscreen != null) {
+                        IconButton(
+                            onClick = onToggleFullscreen,
+                            modifier = Modifier.testTag("toggle_fullscreen_showroom")
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = Color(0xBA0E1420),
+                                border = BorderStroke(1.dp, Color(0xFF2B3952))
+                            ) {
+                                Icon(
+                                    imageVector = if (isFullscreen) {
+                                        Icons.Default.FullscreenExit
+                                    } else {
+                                        Icons.Default.Fullscreen
+                                    },
+                                    contentDescription = if (isFullscreen) {
+                                        "خروج از نمای تمام‌صفحه سه‌بعدی"
+                                    } else {
+                                        "بزرگ‌نمایی نمای سه‌بعدی"
+                                    },
+                                    tint = LedCyan,
+                                    modifier = Modifier
+                                        .padding(6.dp)
+                                        .size(18.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -237,7 +326,48 @@ fun VehicleStage(
                     onSelectBike = onSelectBikeModel
                 )
             } else {
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(6.dp))
+            }
+
+            if (vehicleType == VehicleType.CAR && onSelectBodyColor != null) {
+                CarBodyColorStrip(
+                    selectedColor = bodyColor,
+                    onSelectColor = onSelectBodyColor
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+            }
+
+            if (hasShowroomLightControls) {
+                if (!isFullscreen) {
+                    ShowroomControlsHeaderBar(
+                        headMode = showroomLight.headMode,
+                        expanded = controlsExpanded,
+                        onToggleExpanded = { controlsExpanded = !controlsExpanded },
+                        onFlash = onFlash
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = isFullscreen || controlsExpanded,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) {
+                    ShowroomLightAndCameraPanel(
+                        carModel = carModel,
+                        showroomLight = showroomLight,
+                        isFullscreen = isFullscreen,
+                        onHeadModeChange = onHeadModeChange,
+                        onToggleFog = onToggleFog,
+                        onToggleBrake = onToggleBrake,
+                        onToggleReverse = onToggleReverse,
+                        onToggleDrive = onToggleDrive,
+                        onToggleAutoRotate = onToggleAutoRotate,
+                        onEnvChange = onEnvChange,
+                        onCameraChange = onCameraChange,
+                        onFlash = onFlash,
+                        onWelcomeShow = onWelcomeShow
+                    )
+                }
             }
 
             if (onSelectSignalColor != null) {
@@ -278,6 +408,388 @@ fun VehicleStage(
                         onClick = onToggleChannel?.let { { it(1) } }
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CarBodyColorStrip(
+    selectedColor: CarBodyColor,
+    onSelectColor: (CarBodyColor) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = "رنگ بدنه:",
+            style = MaterialTheme.typography.labelSmall,
+            color = Color(0xFF9BA8BE)
+        )
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            CarBodyColor.entries.forEach { paint ->
+                val selected = paint == selectedColor
+                val swatchColor = Color(paint.swatchArgb)
+                val isLightSwatch = paint == CarBodyColor.WHITE || paint == CarBodyColor.SILVER || paint == CarBodyColor.CHAMPAGNE
+                Box(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(CircleShape)
+                        .clickable { onSelectColor(paint) }
+                        .testTag("body_color_${paint.id}")
+                        .semantics {
+                            contentDescription = "رنگ بدنه ${paint.labelFa}"
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(swatchColor)
+                            .border(
+                                width = if (selected) 2.2.dp else 1.dp,
+                                color = if (selected) LedCyan else Color(0xFF3E4E68),
+                                shape = CircleShape
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (selected) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = null,
+                                tint = if (isLightSwatch) Color(0xFF0A1220) else Color.White,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShowroomControlsHeaderBar(
+    headMode: Int,
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
+    onFlash: (() -> Unit)?
+) {
+    val headLabel = when (headMode) {
+        0 -> "خاموش"
+        1 -> "دی‌لایت"
+        2 -> "نور پایین"
+        else -> "نور بالا"
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .minimumInteractiveComponentSize()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(onClick = onToggleExpanded)
+                .testTag("toggle_showroom_controls"),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = if (expanded) Color(0xFF132236) else Color(0xFF0E1420),
+                border = BorderStroke(
+                    1.dp,
+                    if (expanded) LedCyan.copy(alpha = 0.65f) else Color(0xFF233047)
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Highlight,
+                            contentDescription = null,
+                            tint = LedCyan,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "چراغ‌ها و دوربین ($headLabel)",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFD5DFEF),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Icon(
+                        imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = if (expanded) "بستن تنظیمات چراغ و دوربین" else "باز کردن تنظیمات چراغ و دوربین",
+                        tint = Color(0xFF9BA8BE),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+
+        if (onFlash != null) {
+            Spacer(modifier = Modifier.width(6.dp))
+            ShowroomActionChip(
+                label = "چراغ زدن",
+                selected = false,
+                accent = LedAmber,
+                icon = Icons.Default.Bolt,
+                testTag = "showroom_flash_quick_button",
+                onClick = onFlash
+            )
+        }
+    }
+}
+
+@Composable
+private fun ShowroomLightAndCameraPanel(
+    carModel: CarModel,
+    showroomLight: ShowroomLightState,
+    isFullscreen: Boolean,
+    onHeadModeChange: ((Int) -> Unit)?,
+    onToggleFog: (() -> Unit)?,
+    onToggleBrake: (() -> Unit)?,
+    onToggleReverse: (() -> Unit)?,
+    onToggleDrive: (() -> Unit)?,
+    onToggleAutoRotate: (() -> Unit)?,
+    onEnvChange: ((ShowroomEnv) -> Unit)?,
+    onCameraChange: ((ShowroomCamera) -> Unit)?,
+    onFlash: (() -> Unit)?,
+    onWelcomeShow: (() -> Unit)?
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (isFullscreen) {
+                    Modifier
+                        .heightIn(max = 220.dp)
+                        .verticalScroll(rememberScrollState())
+                } else {
+                    Modifier
+                }
+            )
+            .padding(vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        if (onHeadModeChange != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val headModes = listOf(
+                    0 to "خاموش",
+                    1 to "دی‌لایت",
+                    2 to "نور پایین",
+                    3 to "نور بالا"
+                )
+                headModes.forEach { (mode, label) ->
+                    ShowroomActionChip(
+                        label = label,
+                        selected = showroomLight.headMode == mode,
+                        accent = if (mode == 3) Color(0xFFE0F2FE) else LedCyan,
+                        testTag = "showroom_head_$mode",
+                        onClick = { onHeadModeChange(mode) }
+                    )
+                }
+                if (onFlash != null && isFullscreen) {
+                    ShowroomActionChip(
+                        label = "چراغ زدن",
+                        selected = false,
+                        accent = LedAmber,
+                        icon = Icons.Default.Bolt,
+                        testTag = "showroom_flash_button",
+                        onClick = onFlash
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (onToggleFog != null) {
+                ShowroomActionChip(
+                    label = if (carModel.hasFog) "مه‌شکن" else "مه‌شکن (ندارد)",
+                    selected = showroomLight.fogOn && carModel.hasFog,
+                    enabled = carModel.hasFog,
+                    accent = LedAmber,
+                    testTag = "showroom_fog_button",
+                    onClick = onToggleFog
+                )
+            }
+            if (onToggleBrake != null) {
+                ShowroomActionChip(
+                    label = "ترمز",
+                    selected = showroomLight.brakeOn,
+                    accent = Color(0xFFFF4D5A),
+                    testTag = "showroom_brake_button",
+                    onClick = onToggleBrake
+                )
+            }
+            if (onToggleReverse != null) {
+                ShowroomActionChip(
+                    label = "دنده عقب",
+                    selected = showroomLight.reverseOn,
+                    accent = Color(0xFFF1F5F9),
+                    testTag = "showroom_reverse_button",
+                    onClick = onToggleReverse
+                )
+            }
+            if (onToggleDrive != null) {
+                ShowroomActionChip(
+                    label = "چرخ‌ها",
+                    selected = showroomLight.driveOn,
+                    accent = LedCyan,
+                    testTag = "showroom_drive_button",
+                    onClick = onToggleDrive
+                )
+            }
+            if (onToggleAutoRotate != null) {
+                ShowroomActionChip(
+                    label = "چرخش خودکار",
+                    selected = showroomLight.autoRotate,
+                    accent = LedCyan,
+                    testTag = "showroom_rotate_button",
+                    onClick = onToggleAutoRotate
+                )
+            }
+            if (onWelcomeShow != null) {
+                ShowroomActionChip(
+                    label = "نمایشی",
+                    selected = false,
+                    accent = LedAmber,
+                    icon = Icons.Default.AutoAwesome,
+                    testTag = "showroom_welcome_button",
+                    onClick = onWelcomeShow
+                )
+            }
+        }
+
+        if (onEnvChange != null || onCameraChange != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                onEnvChange?.let { changeEnv ->
+                    ShowroomEnv.entries.forEach { env ->
+                        ShowroomActionChip(
+                            label = env.labelFa,
+                            selected = showroomLight.env == env,
+                            accent = LedAmber,
+                            testTag = "showroom_env_${env.id}",
+                            onClick = { changeEnv(env) }
+                        )
+                    }
+                }
+                if (onEnvChange != null && onCameraChange != null) {
+                    Box(
+                        modifier = Modifier
+                            .width(1.dp)
+                            .height(16.dp)
+                            .background(Color(0xFF2B3952))
+                    )
+                }
+                onCameraChange?.let { changeCam ->
+                    ShowroomCamera.entries.forEach { cam ->
+                        ShowroomActionChip(
+                            label = cam.labelFa,
+                            selected = showroomLight.camera == cam,
+                            accent = LedCyan,
+                            testTag = "showroom_cam_${cam.id}",
+                            onClick = { changeCam(cam) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShowroomActionChip(
+    label: String,
+    selected: Boolean,
+    accent: Color,
+    enabled: Boolean = true,
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    val bgColor by animateColorAsState(
+        targetValue = if (selected && enabled) accent.copy(alpha = 0.20f) else Color(0xFF0E1420),
+        animationSpec = tween(140),
+        label = "showroomChipBg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected && enabled) accent.copy(alpha = 0.9f) else Color(0xFF233047),
+        animationSpec = tween(140),
+        label = "showroomChipBorder"
+    )
+    Box(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .alpha(if (enabled) 1f else 0.45f)
+            .clip(RoundedCornerShape(99.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .testTag(testTag),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = RoundedCornerShape(99.dp),
+            color = bgColor,
+            border = BorderStroke(1.dp, borderColor)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                if (icon != null) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = if (selected || !enabled) accent else accent.copy(alpha = 0.9f),
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    color = if (selected && enabled) accent else Color(0xFFABB8CE),
+                    maxLines = 1
+                )
             }
         }
     }
@@ -634,7 +1146,6 @@ private fun DrawScope.drawMotorcycleRear(
         strokeWidth = 2f
     )
 
-    // Exhausts (single right on Honda/Scooter, dual on Pulsar/Sport)
     if (bikeModel == BikeModel.PULSAR_NS || bikeModel == BikeModel.SPORT_RACING) {
         drawOval(
             color = Color(0xFF334155),
@@ -658,7 +1169,6 @@ private fun DrawScope.drawMotorcycleRear(
         size = Size(w * 0.024f, h * 0.055f)
     )
 
-    // Handlebar & mirrors
     val barWidth = if (bikeModel == BikeModel.SPORT_RACING) 0.42f else 0.50f
     drawRoundRect(
         color = Color(0xFF2B374C),
@@ -669,7 +1179,6 @@ private fun DrawScope.drawMotorcycleRear(
     drawOval(Color(0xFF1F2937), Offset(cx - w * 0.27f, h * 0.16f), Size(w * 0.07f, h * 0.05f))
     drawOval(Color(0xFF1F2937), Offset(cx + w * 0.20f, h * 0.16f), Size(w * 0.07f, h * 0.05f))
 
-    // Rear fender / plate bracket
     drawRoundRect(
         color = Color(0xFF111827),
         topLeft = Offset(cx - w * 0.048f, h * 0.47f),
@@ -677,7 +1186,6 @@ private fun DrawScope.drawMotorcycleRear(
         cornerRadius = CornerRadius(6f, 6f)
     )
 
-    // Tail cowl silhouette customized per BikeModel
     val tailPath = when (bikeModel) {
         BikeModel.HONDA_125 -> Path().apply {
             moveTo(cx - w * 0.115f, h * 0.35f)
@@ -726,7 +1234,6 @@ private fun DrawScope.drawMotorcycleRear(
         style = Stroke(width = 1.4f)
     )
 
-    // Center brake/tail housing stays unlit so ONLY the turn signal pods illuminate
     val brakeOffColor = Color(0xFF4A1822)
     when (bikeModel) {
         BikeModel.PULSAR_NS -> {

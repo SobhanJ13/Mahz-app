@@ -77,8 +77,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.BikeModel
+import com.example.model.CarBodyColor
 import com.example.model.CarModel
 import com.example.model.ConnectionMode
+import com.example.model.ShowroomCamera
+import com.example.model.ShowroomEnv
+import com.example.model.ShowroomLightState
 import com.example.model.TurnSignalColor
 import com.example.model.VehicleType
 import com.example.ui.components.CockpitCard
@@ -372,7 +376,7 @@ fun VehiclePickerScreen(
         ) {
             VehicleChoiceCard(
                 title = "ماشین",
-                subtitle = "پژو ۴۰۵، پارس، ۲۰۶، پراید و دنا",
+                subtitle = "پژو ۴۰۵، پارس، ۲۰۶، سمند، پراید و دنا",
                 badge = "CAR",
                 icon = Icons.Default.DirectionsCar,
                 accent = LedCyan,
@@ -496,10 +500,23 @@ fun VehicleModelPickerScreen(
     vehicleType: VehicleType,
     carModel: CarModel,
     bikeModel: BikeModel,
+    bodyColor: CarBodyColor = CarBodyColor.WHITE,
     signalColor: TurnSignalColor = TurnSignalColor.YELLOW,
+    showroomLight: ShowroomLightState = ShowroomLightState(),
     onSelectCarModel: (CarModel) -> Unit,
     onSelectBikeModel: (BikeModel) -> Unit,
+    onSelectBodyColor: (CarBodyColor) -> Unit = {},
     onSelectSignalColor: (TurnSignalColor) -> Unit = {},
+    onHeadModeChange: ((Int) -> Unit)? = null,
+    onToggleFog: (() -> Unit)? = null,
+    onToggleBrake: (() -> Unit)? = null,
+    onToggleReverse: (() -> Unit)? = null,
+    onToggleDrive: (() -> Unit)? = null,
+    onToggleAutoRotate: (() -> Unit)? = null,
+    onEnvChange: ((ShowroomEnv) -> Unit)? = null,
+    onCameraChange: ((ShowroomCamera) -> Unit)? = null,
+    onFlash: (() -> Unit)? = null,
+    onWelcomeShow: (() -> Unit)? = null,
     onContinue: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -544,12 +561,25 @@ fun VehicleModelPickerScreen(
             vehicleType = vehicleType,
             carModel = carModel,
             bikeModel = bikeModel,
+            bodyColor = bodyColor,
             lamp0On = true,
             lamp1On = true,
             ch0Name = "چراغ چپ",
             ch1Name = "چراغ راست",
             signalColor = signalColor,
-            onSelectSignalColor = onSelectSignalColor
+            showroomLight = showroomLight,
+            onSelectBodyColor = onSelectBodyColor,
+            onSelectSignalColor = onSelectSignalColor,
+            onHeadModeChange = onHeadModeChange,
+            onToggleFog = onToggleFog,
+            onToggleBrake = onToggleBrake,
+            onToggleReverse = onToggleReverse,
+            onToggleDrive = onToggleDrive,
+            onToggleAutoRotate = onToggleAutoRotate,
+            onEnvChange = onEnvChange,
+            onCameraChange = onCameraChange,
+            onFlash = onFlash,
+            onWelcomeShow = onWelcomeShow
         )
 
         Spacer(modifier = Modifier.height(14.dp))
@@ -694,16 +724,29 @@ fun ChannelNamingScreen(
     vehicleType: VehicleType,
     carModel: CarModel = CarModel.PEUGEOT_405,
     bikeModel: BikeModel = BikeModel.HONDA_125,
+    bodyColor: CarBodyColor = CarBodyColor.WHITE,
     lamp0On: Boolean,
     lamp1On: Boolean,
     ch0Name: String,
     ch1Name: String,
     signalColor: TurnSignalColor = TurnSignalColor.YELLOW,
+    showroomLight: ShowroomLightState = ShowroomLightState(),
     swapChannels: Boolean = false,
     commandStatus: String = "",
     onTestChannel: (Int) -> Unit,
     onNameChange: (Int, String) -> Unit,
+    onSelectBodyColor: (CarBodyColor) -> Unit = {},
     onSelectSignalColor: (TurnSignalColor) -> Unit = {},
+    onHeadModeChange: ((Int) -> Unit)? = null,
+    onToggleFog: (() -> Unit)? = null,
+    onToggleBrake: (() -> Unit)? = null,
+    onToggleReverse: (() -> Unit)? = null,
+    onToggleDrive: (() -> Unit)? = null,
+    onToggleAutoRotate: (() -> Unit)? = null,
+    onEnvChange: ((ShowroomEnv) -> Unit)? = null,
+    onCameraChange: ((ShowroomCamera) -> Unit)? = null,
+    onFlash: (() -> Unit)? = null,
+    onWelcomeShow: (() -> Unit)? = null,
     onToggleSwapChannels: () -> Unit = {},
     onSave: () -> Unit,
     onBack: () -> Unit
@@ -748,14 +791,27 @@ fun ChannelNamingScreen(
             vehicleType = vehicleType,
             carModel = carModel,
             bikeModel = bikeModel,
+            bodyColor = bodyColor,
             lamp0On = lamp0On,
             lamp1On = lamp1On,
             ch0Name = ch0Name.ifBlank { "کانال ۱" },
             ch1Name = ch1Name.ifBlank { "کانال ۲" },
             signalColor = signalColor,
+            showroomLight = showroomLight,
             activeEffectLabel = commandStatus.ifBlank { null },
             onToggleChannel = onTestChannel,
-            onSelectSignalColor = onSelectSignalColor
+            onSelectBodyColor = onSelectBodyColor,
+            onSelectSignalColor = onSelectSignalColor,
+            onHeadModeChange = onHeadModeChange,
+            onToggleFog = onToggleFog,
+            onToggleBrake = onToggleBrake,
+            onToggleReverse = onToggleReverse,
+            onToggleDrive = onToggleDrive,
+            onToggleAutoRotate = onToggleAutoRotate,
+            onEnvChange = onEnvChange,
+            onCameraChange = onCameraChange,
+            onFlash = onFlash,
+            onWelcomeShow = onWelcomeShow
         )
 
         Spacer(modifier = Modifier.height(14.dp))

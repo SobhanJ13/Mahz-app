@@ -20,6 +20,7 @@ import com.example.data.StoredAppSettings
 import com.example.model.AppDestination
 import com.example.model.AudioTrackItem
 import com.example.model.BikeModel
+import com.example.model.CarBodyColor
 import com.example.model.CarModel
 import com.example.model.ConnectionMode
 import com.example.model.EffectSequenceItem
@@ -29,6 +30,9 @@ import com.example.model.MainTab
 import com.example.model.MusicPlaylist
 import com.example.model.MusicSettings
 import com.example.model.PresetEffects
+import com.example.model.ShowroomCamera
+import com.example.model.ShowroomEnv
+import com.example.model.ShowroomLightState
 import com.example.model.ThemeMode
 import com.example.model.TurnSignalColor
 import com.example.model.VehicleType
@@ -87,6 +91,7 @@ data class MainUiState(
     val pendingCh1Name: String = "",
     val pendingSwapChannels: Boolean = false,
     val composerItems: List<EffectSequenceItem> = emptyList(),
+    val showroomLight: ShowroomLightState = ShowroomLightState(),
     val snackbarMessage: String? = null
 )
 
@@ -210,7 +215,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val stored = settingsRepo.settingsFlow.first()
             val pingJob = launch { probeDevice(stored.deviceIp, stored.bindWifi) }
-            delay(2100L)
+            delay(2700L)
             pingJob.join()
             finishSplash()
         }
@@ -1694,6 +1699,75 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             settingsRepo.setTurnSignalColor(color)
+        }
+    }
+
+    fun selectCarBodyColor(color: CarBodyColor) {
+        _uiState.update {
+            it.copy(settings = it.settings.copy(carBodyColor = color))
+        }
+        viewModelScope.launch {
+            settingsRepo.setCarBodyColor(color)
+        }
+    }
+
+    fun setShowroomHeadlightMode(mode: Int) {
+        _uiState.update {
+            it.copy(showroomLight = it.showroomLight.copy(headMode = mode.coerceIn(0, 3)))
+        }
+    }
+
+    fun toggleShowroomFogLight() {
+        _uiState.update {
+            it.copy(showroomLight = it.showroomLight.copy(fogOn = !it.showroomLight.fogOn))
+        }
+    }
+
+    fun toggleShowroomBrakeLight() {
+        _uiState.update {
+            it.copy(showroomLight = it.showroomLight.copy(brakeOn = !it.showroomLight.brakeOn))
+        }
+    }
+
+    fun toggleShowroomReverseLight() {
+        _uiState.update {
+            it.copy(showroomLight = it.showroomLight.copy(reverseOn = !it.showroomLight.reverseOn))
+        }
+    }
+
+    fun toggleShowroomWheelsSpin() {
+        _uiState.update {
+            it.copy(showroomLight = it.showroomLight.copy(driveOn = !it.showroomLight.driveOn))
+        }
+    }
+
+    fun toggleShowroomAutoRotate() {
+        _uiState.update {
+            it.copy(showroomLight = it.showroomLight.copy(autoRotate = !it.showroomLight.autoRotate))
+        }
+    }
+
+    fun setShowroomEnv(env: ShowroomEnv) {
+        _uiState.update {
+            it.copy(showroomLight = it.showroomLight.copy(env = env))
+        }
+    }
+
+    fun setShowroomCamera(camera: ShowroomCamera) {
+        _uiState.update {
+            it.copy(showroomLight = it.showroomLight.copy(camera = camera))
+        }
+    }
+
+    fun triggerShowroomFlash() {
+        _uiState.update {
+            it.copy(showroomLight = it.showroomLight.copy(flashNonce = it.showroomLight.flashNonce + 1))
+        }
+    }
+
+    fun triggerShowroomWelcomeShow() {
+        _uiState.update {
+            it.copy(showroomLight = it.showroomLight.copy(welcomeShowNonce = it.showroomLight.welcomeShowNonce + 1))
         }
     }
 

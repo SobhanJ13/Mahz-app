@@ -3,6 +3,7 @@ package com.example
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -60,7 +61,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -80,6 +84,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.model.AppDestination
 import com.example.model.ConnectionMode
 import com.example.model.MainTab
+import com.example.model.VehicleType
 import com.example.ui.MainUiState
 import com.example.ui.MainViewModel
 import com.example.ui.components.PulsingDot
@@ -193,6 +198,21 @@ private fun MahzRootApp(
         return
     }
 
+    var isShowroomFullscreen by rememberSaveable { mutableStateOf(false) }
+    val isCarMainFullscreen = isShowroomFullscreen &&
+        uiState.destination == AppDestination.MAIN &&
+        uiState.settings.vehicleType == VehicleType.CAR
+
+    LaunchedEffect(uiState.destination, uiState.settings.vehicleType) {
+        if (uiState.destination != AppDestination.MAIN || uiState.settings.vehicleType != VehicleType.CAR) {
+            isShowroomFullscreen = false
+        }
+    }
+
+    BackHandler(enabled = isCarMainFullscreen) {
+        isShowroomFullscreen = false
+    }
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -202,7 +222,9 @@ private fun MahzRootApp(
                 )
             )
     ) {
-        val useSideRail = maxWidth >= 700.dp && uiState.destination == AppDestination.MAIN
+        val useSideRail = maxWidth >= 700.dp &&
+            uiState.destination == AppDestination.MAIN &&
+            !isCarMainFullscreen
 
         Scaffold(
             modifier = Modifier.fillMaxSize(),
@@ -211,46 +233,50 @@ private fun MahzRootApp(
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
-                CockpitHeader(
-                    connectionMode = uiState.connectionMode,
-                    demoMode = uiState.demoMode,
-                    latencyMs = uiState.lastLatencyMs,
-                    onBadgeClick = {
-                        if (uiState.destination == AppDestination.MAIN) {
-                            viewModel.selectTab(MainTab.SETTINGS)
-                        } else {
-                            viewModel.toggleDemoModeFromMain()
+                if (!isCarMainFullscreen) {
+                    CockpitHeader(
+                        connectionMode = uiState.connectionMode,
+                        demoMode = uiState.demoMode,
+                        latencyMs = uiState.lastLatencyMs,
+                        onBadgeClick = {
+                            if (uiState.destination == AppDestination.MAIN) {
+                                viewModel.selectTab(MainTab.SETTINGS)
+                            } else {
+                                viewModel.toggleDemoModeFromMain()
+                            }
                         }
-                    }
-                )
+                    )
+                }
             },
             bottomBar = {
-                when (uiState.destination) {
-                    AppDestination.MAIN -> {
-                        if (!useSideRail) {
-                            CockpitBottomDock(
-                                activeTab = uiState.activeTab,
-                                onSelectTab = viewModel::selectTab
-                            )
+                if (!isCarMainFullscreen) {
+                    when (uiState.destination) {
+                        AppDestination.MAIN -> {
+                            if (!useSideRail) {
+                                CockpitBottomDock(
+                                    activeTab = uiState.activeTab,
+                                    onSelectTab = viewModel::selectTab
+                                )
+                            }
                         }
+
+                        AppDestination.VEHICLE_PICK -> OnboardingBottomStepper(
+                            currentStep = 0,
+                            onStepClick = viewModel::navigateOnboardingStep
+                        )
+
+                        AppDestination.VEHICLE_MODEL -> OnboardingBottomStepper(
+                            currentStep = 1,
+                            onStepClick = viewModel::navigateOnboardingStep
+                        )
+
+                        AppDestination.CHANNEL_NAME -> OnboardingBottomStepper(
+                            currentStep = 2,
+                            onStepClick = viewModel::navigateOnboardingStep
+                        )
+
+                        else -> Unit
                     }
-
-                    AppDestination.VEHICLE_PICK -> OnboardingBottomStepper(
-                        currentStep = 0,
-                        onStepClick = viewModel::navigateOnboardingStep
-                    )
-
-                    AppDestination.VEHICLE_MODEL -> OnboardingBottomStepper(
-                        currentStep = 1,
-                        onStepClick = viewModel::navigateOnboardingStep
-                    )
-
-                    AppDestination.CHANNEL_NAME -> OnboardingBottomStepper(
-                        currentStep = 2,
-                        onStepClick = viewModel::navigateOnboardingStep
-                    )
-
-                    else -> Unit
                 }
             }
         ) { innerPadding ->
@@ -291,7 +317,13 @@ private fun MahzRootApp(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .widthIn(max = if (useSideRail) 780.dp else 600.dp)
+                            .then(
+                                if (isCarMainFullscreen) {
+                                    Modifier
+                                } else {
+                                    Modifier.widthIn(max = if (useSideRail) 780.dp else 600.dp)
+                                }
+                            )
                     ) {
                         AnimatedContent(
                             targetState = uiState.destination,
@@ -319,10 +351,23 @@ private fun MahzRootApp(
                                     vehicleType = uiState.pendingVehicle,
                                     carModel = uiState.pendingCarModel,
                                     bikeModel = uiState.pendingBikeModel,
+                                    bodyColor = uiState.settings.carBodyColor,
                                     signalColor = uiState.settings.turnSignalColor,
+                                    showroomLight = uiState.showroomLight,
                                     onSelectCarModel = viewModel::selectPendingCarModel,
                                     onSelectBikeModel = viewModel::selectPendingBikeModel,
+                                    onSelectBodyColor = viewModel::selectCarBodyColor,
                                     onSelectSignalColor = viewModel::selectTurnSignalColor,
+                                    onHeadModeChange = viewModel::setShowroomHeadlightMode,
+                                    onToggleFog = viewModel::toggleShowroomFogLight,
+                                    onToggleBrake = viewModel::toggleShowroomBrakeLight,
+                                    onToggleReverse = viewModel::toggleShowroomReverseLight,
+                                    onToggleDrive = viewModel::toggleShowroomWheelsSpin,
+                                    onToggleAutoRotate = viewModel::toggleShowroomAutoRotate,
+                                    onEnvChange = viewModel::setShowroomEnv,
+                                    onCameraChange = viewModel::setShowroomCamera,
+                                    onFlash = viewModel::triggerShowroomFlash,
+                                    onWelcomeShow = viewModel::triggerShowroomWelcomeShow,
                                     onContinue = viewModel::proceedToCalibration,
                                     onBack = viewModel::backToVehiclePick
                                 )
@@ -333,16 +378,29 @@ private fun MahzRootApp(
                                         vehicleType = uiState.pendingVehicle,
                                         carModel = uiState.pendingCarModel,
                                         bikeModel = uiState.pendingBikeModel,
+                                        bodyColor = uiState.settings.carBodyColor,
                                         lamp0On = lamps.lamp0On,
                                         lamp1On = lamps.lamp1On,
                                         ch0Name = uiState.pendingCh0Name,
                                         ch1Name = uiState.pendingCh1Name,
                                         signalColor = uiState.settings.turnSignalColor,
+                                        showroomLight = uiState.showroomLight,
                                         swapChannels = uiState.pendingSwapChannels,
                                         commandStatus = uiState.lastCommandLog,
                                         onTestChannel = viewModel::testChannelExclusive,
                                         onNameChange = viewModel::updatePendingChannelName,
+                                        onSelectBodyColor = viewModel::selectCarBodyColor,
                                         onSelectSignalColor = viewModel::selectTurnSignalColor,
+                                        onHeadModeChange = viewModel::setShowroomHeadlightMode,
+                                        onToggleFog = viewModel::toggleShowroomFogLight,
+                                        onToggleBrake = viewModel::toggleShowroomBrakeLight,
+                                        onToggleReverse = viewModel::toggleShowroomReverseLight,
+                                        onToggleDrive = viewModel::toggleShowroomWheelsSpin,
+                                        onToggleAutoRotate = viewModel::toggleShowroomAutoRotate,
+                                        onEnvChange = viewModel::setShowroomEnv,
+                                        onCameraChange = viewModel::setShowroomCamera,
+                                        onFlash = viewModel::triggerShowroomFlash,
+                                        onWelcomeShow = viewModel::triggerShowroomWelcomeShow,
                                         onToggleSwapChannels = viewModel::togglePendingSwapChannels,
                                         onSave = viewModel::saveOnboardingAndEnterMain,
                                         onBack = viewModel::backToVehicleModel
@@ -351,7 +409,9 @@ private fun MahzRootApp(
 
                                 AppDestination.MAIN -> MainDashboardContent(
                                     uiState = uiState,
-                                    viewModel = viewModel
+                                    viewModel = viewModel,
+                                    isShowroomFullscreen = isCarMainFullscreen,
+                                    onToggleShowroomFullscreen = { isShowroomFullscreen = !isShowroomFullscreen }
                                 )
 
                                 AppDestination.SPLASH -> Unit
@@ -464,7 +524,10 @@ private fun CockpitBottomDock(
 @Composable
 private fun LiveVehicleStageBanner(
     uiState: MainUiState,
-    viewModel: MainViewModel
+    viewModel: MainViewModel,
+    isFullscreen: Boolean,
+    onToggleFullscreen: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val lamps by viewModel.lampState.collectAsStateWithLifecycle()
     val playbackState by viewModel.musicEngine.state.collectAsStateWithLifecycle()
@@ -476,21 +539,42 @@ private fun LiveVehicleStageBanner(
         uiState.activeEffectName != null -> uiState.activeEffectName
         else -> null
     }
-    Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+    Box(
+        modifier = modifier.padding(
+            horizontal = if (isFullscreen) 10.dp else 16.dp,
+            vertical = 6.dp
+        )
+    ) {
         VehicleStage(
             vehicleType = uiState.settings.vehicleType,
             carModel = uiState.settings.carModel,
             bikeModel = uiState.settings.bikeModel,
+            bodyColor = uiState.settings.carBodyColor,
             lamp0On = lamps.lamp0On,
             lamp1On = lamps.lamp1On,
             ch0Name = uiState.settings.channel0Name,
             ch1Name = uiState.settings.channel1Name,
             signalColor = uiState.settings.turnSignalColor,
+            showroomLight = uiState.showroomLight,
             activeEffectLabel = stageLabel,
+            isFullscreen = isFullscreen,
+            onToggleFullscreen = onToggleFullscreen,
             onToggleChannel = viewModel::toggleManualChannel,
             onSelectCarModel = viewModel::selectCarModel,
             onSelectBikeModel = viewModel::selectBikeModel,
-            onSelectSignalColor = viewModel::selectTurnSignalColor
+            onSelectBodyColor = viewModel::selectCarBodyColor,
+            onSelectSignalColor = viewModel::selectTurnSignalColor,
+            onHeadModeChange = viewModel::setShowroomHeadlightMode,
+            onToggleFog = viewModel::toggleShowroomFogLight,
+            onToggleBrake = viewModel::toggleShowroomBrakeLight,
+            onToggleReverse = viewModel::toggleShowroomReverseLight,
+            onToggleDrive = viewModel::toggleShowroomWheelsSpin,
+            onToggleAutoRotate = viewModel::toggleShowroomAutoRotate,
+            onEnvChange = viewModel::setShowroomEnv,
+            onCameraChange = viewModel::setShowroomCamera,
+            onFlash = viewModel::triggerShowroomFlash,
+            onWelcomeShow = viewModel::triggerShowroomWelcomeShow,
+            modifier = if (isFullscreen) Modifier.fillMaxSize() else Modifier
         )
     }
 }
@@ -498,20 +582,29 @@ private fun LiveVehicleStageBanner(
 @Composable
 private fun MainDashboardContent(
     uiState: MainUiState,
-    viewModel: MainViewModel
+    viewModel: MainViewModel,
+    isShowroomFullscreen: Boolean,
+    onToggleShowroomFullscreen: () -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
-        // Persistent Live Vehicle LED Stage (isolated from tab LazyColumn recompositions)
-        LiveVehicleStageBanner(uiState = uiState, viewModel = viewModel)
+        // Persistent Live Vehicle LED Stage (kept in same tree slot so 3D WebGL never reloads)
+        LiveVehicleStageBanner(
+            uiState = uiState,
+            viewModel = viewModel,
+            isFullscreen = isShowroomFullscreen,
+            onToggleFullscreen = onToggleShowroomFullscreen,
+            modifier = if (isShowroomFullscreen) Modifier.weight(1f).fillMaxWidth() else Modifier.fillMaxWidth()
+        )
 
-        Box(modifier = Modifier.weight(1f)) {
-            AnimatedContent(
-                targetState = uiState.activeTab,
-                transitionSpec = {
-                    fadeIn(tween(200)) togetherWith fadeOut(tween(150))
-                },
-                label = "mainTab"
-            ) { activeTab ->
+        if (!isShowroomFullscreen) {
+            Box(modifier = Modifier.weight(1f)) {
+                AnimatedContent(
+                    targetState = uiState.activeTab,
+                    transitionSpec = {
+                        fadeIn(tween(200)) togetherWith fadeOut(tween(150))
+                    },
+                    label = "mainTab"
+                ) { activeTab ->
                 when (activeTab) {
                     MainTab.EFFECTS -> EffectsTab(
                         ch0Name = uiState.settings.channel0Name,
@@ -596,11 +689,13 @@ private fun MainDashboardContent(
                         onPingNow = viewModel::retryConnection,
                         onToggleDemo = viewModel::toggleDemoModeFromMain,
                         onThemeChange = viewModel::setThemeMode,
+                        onBodyColorChange = viewModel::selectCarBodyColor,
                         onSignalColorChange = viewModel::selectTurnSignalColor,
                         onUpdateVehicleAndChannels = viewModel::updateVehicleAndChannels,
                         onResetOnboarding = viewModel::resetSetup
                     )
                 }
+            }
             }
         }
     }

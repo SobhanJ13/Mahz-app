@@ -1,0 +1,610 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>بوم مدل کسب‌وکار ناب | برند MAHZ</title>
+  <!-- فونت وزیرمتن -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css">
+  
+  <style>
+    :root {
+      --bg-dark: #0f1015;
+      --card-radius: 14px;
+      --transition-smooth: all 0.45s cubic-bezier(0.25, 1, 0.5, 1);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: 'Vazirmatn', sans-serif;
+      user-select: none;
+    }
+
+    body {
+      background-color: var(--bg-dark);
+      color: #ffffff;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      padding: 15px 20px 85px 20px;
+      overflow-x: hidden;
+      perspective: 1200px;
+    }
+
+    /* هدر */
+    header {
+      text-align: center;
+      margin-bottom: 12px;
+      transition: var(--transition-smooth);
+    }
+    header h1 {
+      font-size: 1.55rem;
+      font-weight: 800;
+      letter-spacing: -0.5px;
+    }
+    header h1 span {
+      color: #ffffff;
+      border-right: 2px solid #555;
+      padding-right: 8px;
+      margin-right: 8px;
+    }
+    header p {
+      font-size: 0.85rem;
+      color: #b0b0b0;
+      margin-top: 4px;
+    }
+
+    /* کانتینر اصلی بوم */
+    .canvas-container {
+      width: 100%;
+      max-width: 1400px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      position: relative;
+      transition: var(--transition-smooth);
+    }
+
+    /* گرید بخش بالا (ستون‌های ۱ تا ۷) */
+    .top-grid {
+      display: grid;
+      grid-template-columns: 1.1fr 1.1fr 1.2fr 1.1fr 1.1fr;
+      grid-template-rows: 1fr 1fr;
+      gap: 10px;
+      min-height: 520px;
+    }
+
+    /* گرید بخش پایین (۸ و ۹) */
+    .bottom-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      min-height: 140px;
+    }
+
+    /* ساختار کلی کارت‌ها */
+    .card {
+      border: 1.5px solid rgba(255, 255, 255, 0.85);
+      border-radius: var(--card-radius);
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      cursor: pointer;
+      transition: var(--transition-smooth);
+      box-shadow: 0 4px 15px rgba(0,0,0,0.4);
+      transform-origin: center center;
+    }
+
+    .card h2 {
+      font-size: 0.95rem;
+      font-weight: 700;
+      text-align: center;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.3);
+      padding-bottom: 6px;
+      margin-bottom: 8px;
+    }
+
+    .card ul {
+      list-style: none;
+      font-size: 0.75rem;
+      line-height: 1.6;
+    }
+
+    .card ul li {
+      position: relative;
+      padding-right: 12px;
+      margin-bottom: 4px;
+    }
+
+    .card ul li::before {
+      content: "•";
+      position: absolute;
+      right: 0;
+      top: -1px;
+      font-size: 0.9rem;
+    }
+
+    .sub-section {
+      margin-top: auto;
+      padding-top: 8px;
+      border-top: 1px dashed rgba(255, 255, 255, 0.3);
+      font-size: 0.72rem;
+    }
+
+    /* رنگ‌بندی دقیق کارت‌ها */
+    .card-1 { background-color: #d80036; grid-row: span 2; }
+    .card-2 { background-color: #e65c00; }
+    .card-3 { background-color: #e65c00; }
+    .card-4 { background-color: #008751; grid-row: span 2; }
+    .card-5 { background-color: #6c9a2a; }
+    .card-6 { background-color: #008375; }
+    .card-7 { background-color: #00a4b7; grid-row: span 2; }
+    .card-8 { background-color: #1a237e; }
+    .card-9 { background-color: #6a1b9a; }
+
+    footer {
+      font-size: 0.7rem;
+      color: #777;
+      margin-top: 10px;
+      text-align: center;
+      transition: var(--transition-smooth);
+    }
+
+    /* انیمیشن زوم کارت فعال */
+    .card.active {
+      z-index: 100;
+      transform: scale(1.18) translateZ(60px);
+      box-shadow: 0 25px 60px rgba(0, 0, 0, 0.95), 0 0 30px rgba(255, 255, 255, 0.4);
+      border-color: #ffffff;
+      border-width: 2.5px;
+    }
+
+    /* کم‌رنگ شدن بقیه کارت‌ها */
+    .has-active .card:not(.active) {
+      opacity: 0.18;
+      filter: blur(2.5px) grayscale(50%);
+      transform: scale(0.96);
+    }
+
+    /* =========================================
+       انیمیشن پرده نهایی برند (Grand Finale)
+    ========================================= */
+    .finale-screen {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100vw;
+      height: 100vh;
+      background: radial-gradient(circle at center, rgba(28, 30, 45, 0.95) 0%, rgba(9, 10, 15, 0.98) 100%);
+      backdrop-filter: blur(20px);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      z-index: 500;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.8s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+
+    .finale-screen.show {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    /* هاله نوری پشت لوگو */
+    .glow-orb {
+      position: absolute;
+      width: 320px;
+      height: 320px;
+      background: radial-gradient(circle, rgba(0, 229, 255, 0.25) 0%, rgba(216, 0, 54, 0.18) 50%, transparent 70%);
+      border-radius: 50%;
+      filter: blur(40px);
+      animation: pulseGlow 4s infinite alternate ease-in-out;
+    }
+
+    @keyframes pulseGlow {
+      0% { transform: scale(0.85); opacity: 0.6; }
+      100% { transform: scale(1.25); opacity: 1; }
+    }
+
+    .brand-content {
+      position: relative;
+      z-index: 2;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    /* لوگو MAHZ متالیک و درخشان */
+    .brand-logo-text {
+      font-size: 6.5rem;
+      font-weight: 900;
+      letter-spacing: 12px;
+      text-transform: uppercase;
+      background: linear-gradient(135deg, #ffffff 0%, #b8c6db 40%, #f5f7fa 60%, #899dc4 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      text-shadow: 0 10px 40px rgba(0, 195, 255, 0.35);
+      transform: translateY(30px) scale(0.85);
+      opacity: 0;
+      transition: all 1s cubic-bezier(0.16, 1, 0.3, 1);
+      margin-left: 12px; /* خنثی کردن فاصله حرف آخر */
+    }
+
+    .finale-screen.show .brand-logo-text {
+      transform: translateY(0) scale(1);
+      opacity: 1;
+      animation: metallicShine 5s infinite linear;
+    }
+
+    /* خط جداکننده نئونی متحرک */
+    .neon-divider {
+      width: 0px;
+      height: 3px;
+      background: linear-gradient(90deg, transparent, #00f2fe, #4facfe, transparent);
+      box-shadow: 0 0 15px #00f2fe;
+      margin: 15px 0 25px 0;
+      border-radius: 50%;
+      transition: width 1s cubic-bezier(0.2, 0.8, 0.2, 1) 0.5s;
+    }
+
+    .finale-screen.show .neon-divider {
+      width: 280px;
+    }
+
+    /* شعار برند: برای خاص بودن */
+    .slogan-text {
+      font-size: 1.85rem;
+      font-weight: 300;
+      color: #e0e6ed;
+      letter-spacing: 4px;
+      opacity: 0;
+      transform: translateY(20px);
+      transition: all 1s cubic-bezier(0.16, 1, 0.3, 1) 0.8s;
+      text-shadow: 0 0 20px rgba(255, 255, 255, 0.3);
+    }
+
+    .finale-screen.show .slogan-text {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    /* نوار کنترل شناور */
+    .controls-panel {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(22, 23, 30, 0.9);
+      backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      border-radius: 50px;
+      padding: 6px 16px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.7);
+      z-index: 999;
+    }
+
+    .btn {
+      background: rgba(255, 255, 255, 0.1);
+      color: #fff;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      padding: 7px 18px;
+      border-radius: 30px;
+      font-size: 0.82rem;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.25s ease;
+    }
+
+    .btn:hover {
+      background: #ffffff;
+      color: #000;
+      box-shadow: 0 0 15px rgba(255,255,255,0.5);
+    }
+
+    .btn:active {
+      transform: scale(0.95);
+    }
+
+    .btn:disabled {
+      opacity: 0.3;
+      cursor: not-allowed;
+      pointer-events: none;
+    }
+
+    .counter-badge {
+      font-size: 0.8rem;
+      color: #e0e0e0;
+      min-width: 100px;
+      text-align: center;
+      font-weight: 500;
+    }
+
+    @media (max-width: 1024px) {
+      .top-grid {
+        grid-template-columns: repeat(3, 1fr);
+        grid-template-rows: auto;
+      }
+      .card-1, .card-4, .card-7 { grid-row: auto; }
+      .bottom-grid { grid-template-columns: 1fr; }
+      .brand-logo-text { font-size: 4rem; letter-spacing: 6px; }
+      .slogan-text { font-size: 1.3rem; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- هدر -->
+  <header id="mainHeader">
+    <h1>بوم مدل کسب‌وکار ناب <span>برند MAHZ</span></h1>
+    <p>کیت فلاشر افکت‌دار با کنترل Wi-Fi و اپلیکیشن اختصاصی</p>
+  </header>
+
+  <!-- بوم اصلی -->
+  <main class="canvas-container" id="canvasContainer">
+    
+    <div class="top-grid">
+      <!-- ۱: مشکل -->
+      <section class="card card-1" data-step="1">
+        <h2>۱. مشکل / مسئله</h2>
+        <ul>
+          <li>محدودیت کنترل در بسیاری از کیت‌های ریموتی</li>
+          <li>وابستگی به افکت‌های از پیش تعیین‌شده</li>
+          <li>دشواری شخصی‌سازی افکت</li>
+        </ul>
+        <div class="sub-section">
+          <strong>جایگزین‌های فعلی:</strong>
+          <p>کیت‌های فلاشر ریموتی بازار</p>
+        </div>
+      </section>
+
+      <!-- ۲: راه‌حل -->
+      <section class="card card-2" data-step="2">
+        <h2>۲. راه‌حل</h2>
+        <ul>
+          <li>با اپلیکیشن اختصاصی اندروید Wi-Fi کنترل</li>
+          <li>افکت‌های آماده</li>
+          <li>ساخت افکت دلخواه و تنظیم سرعت، ترتیب و زمان‌بندی</li>
+        </ul>
+      </section>
+
+      <!-- ۴: ارزش پیشنهادی -->
+      <section class="card card-4" data-step="4">
+        <h2>۴. ارزش پیشنهادی منحصربه‌فرد</h2>
+        <ul style="text-align: center; margin-bottom: 8px;">
+          <li style="list-style: none; font-weight: bold;">« فقط افکت را انتخاب نکن؛ افکت دلخواهت را بساز »</li>
+        </ul>
+        <ul>
+          <li>کنترل هوشمند از طریق موبایل، شخصی‌سازی افکت‌ها</li>
+          <li>سه مدل دو، چهار و شش کاناله</li>
+          <li>ضمانت دوساله و راهنمای نصب QR</li>
+        </ul>
+        <div class="sub-section">
+          <strong>مفهوم سطح‌بالا:</strong>
+          <p>کیت افکت نورپردازی خودرو با کنترل هوشمند و قابلیت شخصی‌سازی</p>
+        </div>
+      </section>
+
+      <!-- ۵: مزیت رقابتی -->
+      <section class="card card-5" data-step="5">
+        <h2>۵. برتری / مزیت رقابتی</h2>
+        <ul>
+          <li>طراحی برد و توسعه محصول توسط خود مجموعه</li>
+          <li>اپلیکیشن اختصاصی MAHZ</li>
+          <li>امکان ساخت افکت توسط کاربر</li>
+          <li>ضمانت دوساله و راهنمای نصب</li>
+        </ul>
+        <div class="sub-section">
+          <p>مزیت پایدار با دانش فنی و شبکه فروش تقویت می‌شود</p>
+        </div>
+      </section>
+
+      <!-- ۷: بخش‌های مشتریان -->
+      <section class="card card-7" data-step="7">
+        <h2>۷. بخش‌های مشتریان</h2>
+        <div style="margin-bottom: 8px;">
+          <strong>مشتریان اصلی:</strong>
+          <ul>
+            <li>فروشگاه‌های لوازم اسپرت و تزئینات خودرو</li>
+            <li>علاقه‌مندان به خودرو، تیونینگ و شخصی‌سازی</li>
+          </ul>
+        </div>
+        <div style="margin-bottom: 8px;">
+          <strong>پذیرندگان اولیه:</strong>
+          <ul>
+            <li>فروشگاه‌های پذیرای محصولات جدید</li>
+            <li>علاقه‌مندان به ساخت افکت و کنترل موبایلی</li>
+          </ul>
+        </div>
+        <div class="sub-section">
+          <strong>بازار جغرافیایی:</strong>
+          <p>ابتدا استان محل فعالیت؛ سپس سایر استان‌ها، از جمله اهواز و شهرهای مرزی</p>
+        </div>
+      </section>
+
+      <!-- ۳: شاخص‌های کلیدی -->
+      <section class="card card-3" data-step="3" style="grid-column: 2; grid-row: 2;">
+        <h2>۳. شاخص‌های کلیدی</h2>
+        <ul>
+          <li>فروش هر مدل</li>
+          <li>تعداد فروشگاه‌های همکار</li>
+          <li>تبدیل نمونه به سفارش</li>
+          <li>نرخ خرابی و مرجوعی</li>
+          <li>رضایت مشتری</li>
+        </ul>
+      </section>
+
+      <!-- ۶: کانال‌های فروش -->
+      <section class="card card-6" data-step="6" style="grid-column: 4; grid-row: 2;">
+        <h2>۶. کانال‌های فروش</h2>
+        <ul>
+          <li>فروش مستقیم</li>
+          <li>فروشگاه‌های لوازم اسپرت</li>
+          <li>همکاران و توزیع‌کنندگان</li>
+          <li>شبکه‌های اجتماعی و ویدیو</li>
+          <li>نصب با هزینه جداگانه</li>
+        </ul>
+      </section>
+    </div>
+
+    <!-- پایین: هزینه و درآمد -->
+    <div class="bottom-grid">
+      <section class="card card-8" data-step="8">
+        <h2>۸. ساختار هزینه</h2>
+        <p style="font-size: 0.8rem; line-height: 1.6; text-align: center;">
+          مبالغ هنوز نهایی قطعات و برد، مونتاژ و تست، توسعه اپلیکیشن، بسته‌بندی، ضمانت و خدمات پس از فروش، بازاریابی، ارسال و نصب نشده‌اند
+        </p>
+      </section>
+
+      <section class="card card-9" data-step="9">
+        <h2>۹. جریان‌های درآمدی</h2>
+        <ul>
+          <li>فروش مستقیم مدل‌های دو، چهار و شش کاناله</li>
+          <li>فروش عمده به فروشگاه‌ها و همکاران</li>
+          <li>خدمات نصب تخصصی با دریافت هزینه جداگانه</li>
+        </ul>
+      </section>
+    </div>
+
+  </main>
+
+  <footer id="mainFooter">
+    نسخه اولیه بر اساس اطلاعات فعلی؛ فرضیه‌های بازار و ارقام مالی نیازمند اعتبار‌سنجی هستند | MAHZ
+  </footer>
+
+  <!-- ================= پرده پایانی و انیمیشن برند ================= -->
+  <div class="finale-screen" id="finaleScreen">
+    <div class="glow-orb"></div>
+    <div class="brand-content">
+      <div class="brand-logo-text">MAHZ</div>
+      <div class="neon-divider"></div>
+      <div class="slogan-text">برای خاص بودن</div>
+    </div>
+  </div>
+
+  <!-- نوار کنترل پایین صفحه -->
+  <div class="controls-panel">
+    <button class="btn" id="prevBtn" title="کارت قبلی">
+      <span>&#10095;</span> قبلی
+    </button>
+    <div class="counter-badge" id="stepCounter">نمای کلی</div>
+    <button class="btn" id="nextBtn" title="کارت بعدی">
+      <span id="nextBtnText">بعدی</span> <span>&#10094;</span>
+    </button>
+  </div>
+
+  <script>
+    let currentStep = 0; // ۰ = نمای کلی، ۱ تا ۹ = کارت‌ها، ۱۰ = صفحه پایانی برند
+    const totalSteps = 10;
+
+    const container = document.getElementById('canvasContainer');
+    const header = document.getElementById('mainHeader');
+    const footer = document.getElementById('mainFooter');
+    const prevBtn = document.getElementById('prevBtn');
+    const nextBtn = document.getElementById('nextBtn');
+    const nextBtnText = document.getElementById('nextBtnText');
+    const stepCounter = document.getElementById('stepCounter');
+    const cards = document.querySelectorAll('.card');
+    const finaleScreen = document.getElementById('finaleScreen');
+
+    function updateView() {
+      // پاک‌سازی حالت زوم کارت‌ها
+      cards.forEach(card => card.classList.remove('active'));
+
+      if (currentStep === 0) {
+        // ۱. حالت بوم کامل
+        container.classList.remove('has-active');
+        finaleScreen.classList.remove('show');
+        header.style.opacity = '1';
+        footer.style.opacity = '1';
+
+        stepCounter.textContent = 'نمای کلی بوم';
+        nextBtnText.textContent = 'شروع (۱)';
+        prevBtn.disabled = true;
+      } 
+      else if (currentStep >= 1 && currentStep <= 9) {
+        // ۲. حالت تمرکز روی یکی از کارت‌های ۱ تا ۹
+        container.classList.add('has-active');
+        finaleScreen.classList.remove('show');
+        header.style.opacity = '0.35';
+        footer.style.opacity = '0.35';
+
+        const activeCard = document.querySelector(`.card[data-step="${currentStep}"]`);
+        if (activeCard) {
+          activeCard.classList.add('active');
+          const title = activeCard.querySelector('h2').innerText;
+          stepCounter.textContent = title;
+        }
+
+        prevBtn.disabled = false;
+        nextBtnText.textContent = (currentStep === 9) ? 'پایان و برند' : 'بعدی';
+      } 
+      else if (currentStep === 10) {
+        // ۳. پرده باشکوه پایانی (لوگوی MAHZ و شعار)
+        container.classList.remove('has-active');
+        finaleScreen.classList.add('show');
+        header.style.opacity = '0';
+        footer.style.opacity = '0';
+
+        stepCounter.textContent = 'برند MAHZ';
+        nextBtnText.textContent = 'شروع مجدد ↺';
+        prevBtn.disabled = false;
+      }
+    }
+
+    // رویداد کلید بعدی
+    nextBtn.addEventListener('click', () => {
+      if (currentStep < totalSteps) {
+        currentStep++;
+      } else {
+        currentStep = 0; // برگشت به اول برای شروع دوباره
+      }
+      updateView();
+    });
+
+    // رویداد کلید قبلی
+    prevBtn.addEventListener('click', () => {
+      if (currentStep > 0) {
+        currentStep--;
+        updateView();
+      }
+    });
+
+    // کلیک مستقیم روی هر کارت
+    cards.forEach(card => {
+      card.addEventListener('click', () => {
+        const step = parseInt(card.getAttribute('data-step'));
+        currentStep = (currentStep === step) ? 0 : step;
+        updateView();
+      });
+    });
+
+    // پشتیبانی از دکمه‌های کیبورد
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowLeft' || e.key === ' ') {
+        if (currentStep < totalSteps) currentStep++;
+        else currentStep = 0;
+        updateView();
+      } else if (e.key === 'ArrowRight') {
+        if (currentStep > 0) {
+          currentStep--;
+          updateView();
+        }
+      }
+    });
+    updateView();
+  </script>
+</body>
+</html>

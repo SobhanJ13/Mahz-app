@@ -9,6 +9,7 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 
 val VazirmatnFontFamily = FontFamily(
+    Font(R.font.vazirmatn, FontWeight.Light),
     Font(R.font.vazirmatn, FontWeight.Normal),
     Font(R.font.vazirmatn, FontWeight.Medium),
     Font(R.font.vazirmatn, FontWeight.Bold),

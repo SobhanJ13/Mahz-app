@@ -15,18 +15,69 @@ enum class CarModel(
     val id: String,
     val labelFa: String,
     val shortLabelFa: String,
-    val subtitleFa: String
+    val subtitleFa: String,
+    val glbKey: String,
+    val hasFog: Boolean
 ) {
-    PEUGEOT_405("peugeot_405", "پژو ۴۰۵", "پژو ۴۰۵", "سدان کلاسیک ایران‌خودرو"),
-    PEUGEOT_PARS("peugeot_pars", "پژو پارس", "پارس", "سدان محبوب با چراغ دوتکه"),
-    PEUGEOT_206("peugeot_206", "پژو ۲۰۶", "۲۰۶", "هاچ‌بک اسپرت با چراغ قطره‌ای"),
-    PRIDE_131("pride_131", "پراید ۱۳۱", "پراید ۱۳۱", "سدان شهری سایپا"),
-    DENA_PLUS("dena_plus", "دنا پلاس", "دنا پلاس", "سدان مدرن با چراغ نئون LED");
+    PEUGEOT_405("peugeot_405", "پژو ۴۰۵", "پژو ۴۰۵", "سدان کلاسیک ایران‌خودرو", "p405", false),
+    PEUGEOT_PARS("peugeot_pars", "پژو پارس", "پارس", "سدان محبوب با چراغ دوتکه", "pars", true),
+    PEUGEOT_206("peugeot_206", "پژو ۲۰۶", "۲۰۶", "هاچ‌بک اسپرت با چراغ قطره‌ای", "p206", true),
+    SAMAND_LX("samand_lx", "سمند LX", "سمند LX", "سدان ملی ایران‌خودرو", "samand", true),
+    PRIDE_131("pride_131", "پراید ۱۳۱", "پراید ۱۳۱", "سدان شهری سایپا", "saipa", false),
+    DENA_PLUS("dena_plus", "دنا پلاس", "دنا پلاس", "سدان مدرن با چراغ نئون LED", "dena", true);
 
     companion object {
         fun fromId(id: String?): CarModel = entries.firstOrNull { it.id == id } ?: PEUGEOT_405
     }
 }
+
+enum class CarBodyColor(
+    val id: String,
+    val labelFa: String,
+    val hex: String,
+    val swatchArgb: Long
+) {
+    WHITE("white", "سفید صدفی", "#f2f3f5", 0xFFF2F3F5),
+    BLACK("black", "مشکی آبنوس", "#101218", 0xFF101218),
+    SILVER("silver", "نقره‌ای متالیک", "#a9b0b8", 0xFFA9B0B8),
+    GRAPHITE("graphite", "خاکستری سربی", "#3f4550", 0xFF3F4550),
+    CRIMSON("crimson", "قرمز آلبالویی", "#9e1120", 0xFF9E1120),
+    NAVY("navy", "آبی کاربنی", "#163b8a", 0xFF163B8A),
+    EMERALD("emerald", "سبز یشمی", "#145a42", 0xFF145A42),
+    CHAMPAGNE("champagne", "بژ طلایی", "#c8b48c", 0xFFC8B48C);
+
+    companion object {
+        fun fromId(id: String?): CarBodyColor = entries.firstOrNull { it.id == id } ?: WHITE
+    }
+}
+
+enum class ShowroomEnv(val id: String, val labelFa: String) {
+    NIGHT("night", "شب"),
+    SUNSET("sunset", "غروب"),
+    DAY("day", "روز")
+}
+
+enum class ShowroomCamera(val id: String, val labelFa: String) {
+    REAR_HERO("rear_hero", "سه‌رخ عقب"),
+    HERO("hero", "نمایشگاهی"),
+    REAR("rear", "عقب"),
+    FRONT("front", "رو‌به‌رو"),
+    SIDE("side", "بغل"),
+    TOP("top", "بالا")
+}
+
+data class ShowroomLightState(
+    val headMode: Int = 1,
+    val fogOn: Boolean = false,
+    val brakeOn: Boolean = false,
+    val reverseOn: Boolean = false,
+    val driveOn: Boolean = false,
+    val autoRotate: Boolean = true,
+    val env: ShowroomEnv = ShowroomEnv.NIGHT,
+    val camera: ShowroomCamera = ShowroomCamera.REAR_HERO,
+    val flashNonce: Int = 0,
+    val welcomeShowNonce: Int = 0
+)
 
 enum class BikeModel(
     val id: String,

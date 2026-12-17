@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.BikeModel
+import com.example.model.CarBodyColor
 import com.example.model.CarModel
 import com.example.model.MusicSettings
 import com.example.model.ThemeMode
@@ -30,6 +31,7 @@ data class StoredAppSettings(
     val bindWifi: Boolean = true,
     val themeMode: ThemeMode = ThemeMode.DARK,
     val turnSignalColor: TurnSignalColor = TurnSignalColor.YELLOW,
+    val carBodyColor: CarBodyColor = CarBodyColor.WHITE,
     val speedMultiplier: Float = 1.0f,
     val musicSettings: MusicSettings = MusicSettings()
 )
@@ -47,6 +49,7 @@ class SettingsRepository(private val context: Context) {
         val BIND_WIFI = booleanPreferencesKey("bind_wifi")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val TURN_SIGNAL_COLOR = stringPreferencesKey("turn_signal_color")
+        val CAR_BODY_COLOR = stringPreferencesKey("car_body_color")
         val SPEED_MULTIPLIER = floatPreferencesKey("speed_multiplier")
         val MUS_SENSITIVITY = intPreferencesKey("mus_sensitivity")
         val MUS_STEREO = booleanPreferencesKey("mus_stereo")
@@ -69,6 +72,7 @@ class SettingsRepository(private val context: Context) {
             bindWifi = prefs[Keys.BIND_WIFI] ?: true,
             themeMode = ThemeMode.fromId(prefs[Keys.THEME_MODE]),
             turnSignalColor = TurnSignalColor.fromId(prefs[Keys.TURN_SIGNAL_COLOR]),
+            carBodyColor = CarBodyColor.fromId(prefs[Keys.CAR_BODY_COLOR]),
             speedMultiplier = (prefs[Keys.SPEED_MULTIPLIER] ?: 1.0f).coerceIn(0.25f, 3.0f),
             musicSettings = MusicSettings(
                 sensitivity = prefs[Keys.MUS_SENSITIVITY] ?: 60,
@@ -143,6 +147,12 @@ class SettingsRepository(private val context: Context) {
     suspend fun setTurnSignalColor(color: TurnSignalColor) {
         context.dataStore.edit { prefs ->
             prefs[Keys.TURN_SIGNAL_COLOR] = color.id
+        }
+    }
+
+    suspend fun setCarBodyColor(color: CarBodyColor) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.CAR_BODY_COLOR] = color.id
         }
     }
 
