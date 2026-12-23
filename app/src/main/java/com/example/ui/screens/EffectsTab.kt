@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -53,6 +54,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -590,16 +594,8 @@ private fun QuickToggleButton(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val bg by animateColorAsState(
-        targetValue = if (active) accent.copy(alpha = 0.20f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-        animationSpec = tween(130),
-        label = "qtBg"
-    )
-    val border by animateColorAsState(
-        targetValue = if (active) accent else MaterialTheme.colorScheme.outline.copy(alpha = 0.8f),
-        animationSpec = tween(130),
-        label = "qtBorder"
-    )
+    val bg = if (active) accent.copy(alpha = 0.20f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+    val border = if (active) accent else MaterialTheme.colorScheme.outline.copy(alpha = 0.8f)
 
     Surface(
         modifier = modifier
@@ -867,33 +863,45 @@ fun MiniTimelineStrip(
             List(maxSegments) { idx -> steps[(idx * stride).toInt().coerceIn(steps.indices)] }
         }
     }
-    val total = displaySteps.sumOf { it.clampedDuration() }.coerceAtLeast(1)
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-        Row(
-            modifier = modifier
-                .fillMaxWidth()
-                .height(9.dp)
-                .clip(RoundedCornerShape(99.dp))
-                .background(Color(0xFF0A0E16))
-                .padding(1.5.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            displaySteps.forEach { step ->
-                val weight = (step.clampedDuration().toFloat() / total.toFloat()).coerceAtLeast(0.04f)
-                val color = when {
-                    step.ch0 && step.ch1 -> Color(0xFF93E5FF)
-                    step.ch0 -> LedCyan
-                    step.ch1 -> LedAmber
-                    else -> Color(0xFF1F2937)
-                }
-                Box(
-                    modifier = Modifier
-                        .weight(weight)
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(99.dp))
-                        .background(color)
-                )
+    val segmentSpecs = remember(displaySteps) {
+        val weights = displaySteps.map { it.clampedDuration().toFloat() }
+        val total = weights.sum().coerceAtLeast(1f)
+        val normalized = weights.map { (it / total).coerceAtLeast(0.04f) }
+        val normSum = normalized.sum().coerceAtLeast(1f)
+        val colors = displaySteps.map { step ->
+            when {
+                step.ch0 && step.ch1 -> Color(0xFF93E5FF)
+                step.ch0 -> LedCyan
+                step.ch1 -> LedAmber
+                else -> Color(0xFF1F2937)
             }
+        }
+        normalized.map { it / normSum } to colors
+    }
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(9.dp)
+            .clip(RoundedCornerShape(99.dp))
+            .background(Color(0xFF0A0E16))
+    ) {
+        val pad = 1.5.dp.toPx()
+        val gap = 2.dp.toPx()
+        val count = segmentSpecs.first.size
+        if (count == 0) return@Canvas
+        val innerW = (size.width - pad * 2f - gap * (count - 1)).coerceAtLeast(1f)
+        val barH = (size.height - pad * 2f).coerceAtLeast(1f)
+        val corner = CornerRadius(barH / 2f, barH / 2f)
+        var x = pad
+        for (i in 0 until count) {
+            val segW = (innerW * segmentSpecs.first[i]).coerceAtLeast(1f)
+            drawRoundRect(
+                color = segmentSpecs.second[i],
+                topLeft = Offset(x, pad),
+                size = Size(segW, barH),
+                cornerRadius = corner
+            )
+            x += segW + gap
         }
     }
 }

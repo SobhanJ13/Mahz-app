@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.graphics.Color as AndroidColor
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -53,8 +54,10 @@ import com.example.model.CarBodyColor
 import com.example.model.CarModel
 import com.example.model.ShowroomLightState
 import com.example.model.TurnSignalColor
+import com.example.ui.ActiveEffectPattern
 import com.example.ui.theme.LedCyan
 import com.example.ui.theme.StatusOffline
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 
@@ -98,6 +101,7 @@ fun Car3DShowroomView(
     lamp0On: Boolean,
     lamp1On: Boolean,
     showroomLight: ShowroomLightState,
+    activeEffectPattern: ActiveEffectPattern? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -142,7 +146,7 @@ fun Car3DShowroomView(
                         allowContentAccess = false
                         useWideViewPort = true
                         loadWithOverviewMode = true
-                        cacheMode = WebSettings.LOAD_NO_CACHE
+                        cacheMode = WebSettings.LOAD_DEFAULT
                     }
 
                     setOnTouchListener { v, event ->
@@ -198,7 +202,7 @@ fun Car3DShowroomView(
                                 val stream = appCtx.assets.open(assetPath)
                                 val headers = mapOf(
                                     "Access-Control-Allow-Origin" to "*",
-                                    "Cache-Control" to "no-store"
+                                    "Cache-Control" to "private, max-age=3600"
                                 )
                                 WebResourceResponse(
                                     guessAssetMimeType(assetPath),
@@ -313,9 +317,29 @@ fun Car3DShowroomView(
         webView.evaluateJavascript("window.mahzApplyState($payload);", null)
     }
 
-    LaunchedEffect(engineReady, lamp0On, lamp1On) {
+    LaunchedEffect(engineReady, activeEffectPattern?.id) {
         val webView = webViewRef ?: return@LaunchedEffect
         if (!engineReady) return@LaunchedEffect
+        val pat = activeEffectPattern
+        if (pat != null) {
+            val arr = JSONArray()
+            pat.steps.forEach { step ->
+                val obj = JSONObject()
+                obj.put("c0", step.ch0)
+                obj.put("c1", step.ch1)
+                obj.put("d", step.scaledDurationMs(pat.speedMultiplier))
+                arr.put(obj)
+            }
+            val elapsedMs = (SystemClock.elapsedRealtime() - pat.originElapsedMs).coerceAtLeast(0L)
+            webView.evaluateJavascript("window.mahzSetEffectPattern($arr, $elapsedMs);", null)
+        } else {
+            webView.evaluateJavascript("window.mahzClearEffectPattern();window.mahzSetKitLamps($latestLamp0, $latestLamp1);", null)
+        }
+    }
+
+    LaunchedEffect(engineReady, lamp0On, lamp1On, activeEffectPattern == null) {
+        val webView = webViewRef ?: return@LaunchedEffect
+        if (!engineReady || activeEffectPattern != null) return@LaunchedEffect
         webView.evaluateJavascript("window.mahzSetKitLamps($lamp0On, $lamp1On);", null)
     }
 

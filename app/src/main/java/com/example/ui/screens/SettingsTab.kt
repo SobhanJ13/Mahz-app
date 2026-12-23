@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.Highlight
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.NetworkPing
 import androidx.compose.material.icons.filled.Palette
@@ -68,12 +69,16 @@ import com.example.model.BikeModel
 import com.example.model.CarBodyColor
 import com.example.model.CarModel
 import com.example.model.ConnectionMode
+import com.example.model.ShowroomCamera
+import com.example.model.ShowroomEnv
+import com.example.model.ShowroomLightState
 import com.example.model.ThemeMode
 import com.example.model.TurnSignalColor
 import com.example.model.VehicleType
 import com.example.ui.components.CockpitCard
 import com.example.ui.components.CockpitSectionTitle
 import com.example.ui.components.PulsingDot
+import com.example.ui.components.ShowroomLightAndCameraPanel
 import com.example.ui.theme.LedAmber
 import com.example.ui.theme.LedCyan
 import com.example.ui.theme.StatusOffline
@@ -93,6 +98,17 @@ fun SettingsTab(
     onThemeChange: (ThemeMode) -> Unit,
     onBodyColorChange: (CarBodyColor) -> Unit = {},
     onSignalColorChange: (TurnSignalColor) -> Unit = {},
+    showroomLight: ShowroomLightState = ShowroomLightState(),
+    onHeadModeChange: ((Int) -> Unit)? = null,
+    onToggleFog: (() -> Unit)? = null,
+    onToggleBrake: (() -> Unit)? = null,
+    onToggleReverse: (() -> Unit)? = null,
+    onToggleDrive: (() -> Unit)? = null,
+    onToggleAutoRotate: (() -> Unit)? = null,
+    onEnvChange: ((ShowroomEnv) -> Unit)? = null,
+    onCameraChange: ((ShowroomCamera) -> Unit)? = null,
+    onFlash: (() -> Unit)? = null,
+    onWelcomeShow: (() -> Unit)? = null,
     onUpdateVehicleAndChannels: (VehicleType, String, String, Boolean, CarModel, BikeModel) -> Unit,
     onResetOnboarding: () -> Unit
 ) {
@@ -494,6 +510,45 @@ fun SettingsTab(
                         .testTag("save_vehicle_settings_button")
                 ) {
                     Text("به‌روزرسانی مشخصات", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        // Showroom Lights & Camera Controls (moved from main stage)
+        if (settings.vehicleType == VehicleType.CAR) {
+            item {
+                CockpitCard(contentPadding = 14.dp) {
+                    CockpitSectionTitle(
+                        title = "چراغ‌ها و دوربین نمایشگاه",
+                        icon = Icons.Default.Highlight,
+                        tint = LedCyan
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color(0xFF070B12),
+                        border = BorderStroke(1.dp, Color(0xFF233047)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Box(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                            ShowroomLightAndCameraPanel(
+                                carModel = settings.carModel,
+                                showroomLight = showroomLight,
+                                isFullscreen = false,
+                                showFlashChip = true,
+                                onHeadModeChange = onHeadModeChange,
+                                onToggleFog = onToggleFog,
+                                onToggleBrake = onToggleBrake,
+                                onToggleReverse = onToggleReverse,
+                                onToggleDrive = onToggleDrive,
+                                onToggleAutoRotate = onToggleAutoRotate,
+                                onEnvChange = onEnvChange,
+                                onCameraChange = onCameraChange,
+                                onFlash = onFlash,
+                                onWelcomeShow = onWelcomeShow
+                            )
+                        }
+                    }
                 }
             }
         }

@@ -138,25 +138,24 @@ fun PulsingDot(
     animate: Boolean = true,
     size: Dp = 8.dp
 ) {
-    val transition = rememberInfiniteTransition(label = "pulsingDot")
-    val pulseScale by transition.animateFloat(
-        initialValue = 1f,
-        targetValue = if (animate) 1.7f else 1f,
-        animationSpec = infiniteRepeatable(tween(1100), RepeatMode.Reverse),
-        label = "scale"
-    )
-    val pulseAlpha by transition.animateFloat(
-        initialValue = if (animate) 0.45f else 0f,
-        targetValue = 0f,
-        animationSpec = infiniteRepeatable(tween(1100), RepeatMode.Reverse),
-        label = "alpha"
-    )
-
     Box(
         modifier = Modifier.size(size * 1.8f),
         contentAlignment = Alignment.Center
     ) {
         if (animate) {
+            val transition = rememberInfiniteTransition(label = "pulsingDot")
+            val pulseScale by transition.animateFloat(
+                initialValue = 1f,
+                targetValue = 1.7f,
+                animationSpec = infiniteRepeatable(tween(1100), RepeatMode.Reverse),
+                label = "scale"
+            )
+            val pulseAlpha by transition.animateFloat(
+                initialValue = 0.45f,
+                targetValue = 0f,
+                animationSpec = infiniteRepeatable(tween(1100), RepeatMode.Reverse),
+                label = "alpha"
+            )
             Box(
                 modifier = Modifier
                     .size(size)

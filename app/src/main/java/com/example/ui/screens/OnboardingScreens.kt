@@ -799,19 +799,7 @@ fun ChannelNamingScreen(
             signalColor = signalColor,
             showroomLight = showroomLight,
             activeEffectLabel = commandStatus.ifBlank { null },
-            onToggleChannel = onTestChannel,
-            onSelectBodyColor = onSelectBodyColor,
-            onSelectSignalColor = onSelectSignalColor,
-            onHeadModeChange = onHeadModeChange,
-            onToggleFog = onToggleFog,
-            onToggleBrake = onToggleBrake,
-            onToggleReverse = onToggleReverse,
-            onToggleDrive = onToggleDrive,
-            onToggleAutoRotate = onToggleAutoRotate,
-            onEnvChange = onEnvChange,
-            onCameraChange = onCameraChange,
-            onFlash = onFlash,
-            onWelcomeShow = onWelcomeShow
+            onToggleChannel = onTestChannel
         )
 
         Spacer(modifier = Modifier.height(14.dp))

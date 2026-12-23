@@ -389,18 +389,6 @@ private fun MahzRootApp(
                                         commandStatus = uiState.lastCommandLog,
                                         onTestChannel = viewModel::testChannelExclusive,
                                         onNameChange = viewModel::updatePendingChannelName,
-                                        onSelectBodyColor = viewModel::selectCarBodyColor,
-                                        onSelectSignalColor = viewModel::selectTurnSignalColor,
-                                        onHeadModeChange = viewModel::setShowroomHeadlightMode,
-                                        onToggleFog = viewModel::toggleShowroomFogLight,
-                                        onToggleBrake = viewModel::toggleShowroomBrakeLight,
-                                        onToggleReverse = viewModel::toggleShowroomReverseLight,
-                                        onToggleDrive = viewModel::toggleShowroomWheelsSpin,
-                                        onToggleAutoRotate = viewModel::toggleShowroomAutoRotate,
-                                        onEnvChange = viewModel::setShowroomEnv,
-                                        onCameraChange = viewModel::setShowroomCamera,
-                                        onFlash = viewModel::triggerShowroomFlash,
-                                        onWelcomeShow = viewModel::triggerShowroomWelcomeShow,
                                         onToggleSwapChannels = viewModel::togglePendingSwapChannels,
                                         onSave = viewModel::saveOnboardingAndEnterMain,
                                         onBack = viewModel::backToVehicleModel
@@ -530,6 +518,7 @@ private fun LiveVehicleStageBanner(
     modifier: Modifier = Modifier
 ) {
     val lamps by viewModel.lampState.collectAsStateWithLifecycle()
+    val effectPattern by viewModel.activeEffectPattern.collectAsStateWithLifecycle()
     val playbackState by viewModel.musicEngine.state.collectAsStateWithLifecycle()
     val stageLabel = when {
         playbackState.isPlaying -> "همگام با موزیک"
@@ -556,24 +545,11 @@ private fun LiveVehicleStageBanner(
             ch1Name = uiState.settings.channel1Name,
             signalColor = uiState.settings.turnSignalColor,
             showroomLight = uiState.showroomLight,
+            activeEffectPattern = effectPattern,
             activeEffectLabel = stageLabel,
             isFullscreen = isFullscreen,
             onToggleFullscreen = onToggleFullscreen,
             onToggleChannel = viewModel::toggleManualChannel,
-            onSelectCarModel = viewModel::selectCarModel,
-            onSelectBikeModel = viewModel::selectBikeModel,
-            onSelectBodyColor = viewModel::selectCarBodyColor,
-            onSelectSignalColor = viewModel::selectTurnSignalColor,
-            onHeadModeChange = viewModel::setShowroomHeadlightMode,
-            onToggleFog = viewModel::toggleShowroomFogLight,
-            onToggleBrake = viewModel::toggleShowroomBrakeLight,
-            onToggleReverse = viewModel::toggleShowroomReverseLight,
-            onToggleDrive = viewModel::toggleShowroomWheelsSpin,
-            onToggleAutoRotate = viewModel::toggleShowroomAutoRotate,
-            onEnvChange = viewModel::setShowroomEnv,
-            onCameraChange = viewModel::setShowroomCamera,
-            onFlash = viewModel::triggerShowroomFlash,
-            onWelcomeShow = viewModel::triggerShowroomWelcomeShow,
             modifier = if (isFullscreen) Modifier.fillMaxSize() else Modifier
         )
     }
@@ -691,6 +667,17 @@ private fun MainDashboardContent(
                         onThemeChange = viewModel::setThemeMode,
                         onBodyColorChange = viewModel::selectCarBodyColor,
                         onSignalColorChange = viewModel::selectTurnSignalColor,
+                        showroomLight = uiState.showroomLight,
+                        onHeadModeChange = viewModel::setShowroomHeadlightMode,
+                        onToggleFog = viewModel::toggleShowroomFogLight,
+                        onToggleBrake = viewModel::toggleShowroomBrakeLight,
+                        onToggleReverse = viewModel::toggleShowroomReverseLight,
+                        onToggleDrive = viewModel::toggleShowroomWheelsSpin,
+                        onToggleAutoRotate = viewModel::toggleShowroomAutoRotate,
+                        onEnvChange = viewModel::setShowroomEnv,
+                        onCameraChange = viewModel::setShowroomCamera,
+                        onFlash = viewModel::triggerShowroomFlash,
+                        onWelcomeShow = viewModel::triggerShowroomWelcomeShow,
                         onUpdateVehicleAndChannels = viewModel::updateVehicleAndChannels,
                         onResetOnboarding = viewModel::resetSetup
                     )

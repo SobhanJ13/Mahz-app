@@ -114,16 +114,37 @@ class EspKitClient(context: Context) {
                 val statusLine = reader.readLine() ?: return null
                 val ackAt = SystemClock.elapsedRealtime()
                 val estimatedExecMs = sentAt + ((ackAt - sentAt) / 2L)
-                // Drain remaining headers/body briefly so ESP8266 finishes WiFiClient teardown cleanly
-                runCatching {
-                    s.soTimeout = 100
-                    var lines = 0
-                    while (lines < 16 && reader.readLine() != null) {
-                        lines++
-                    }
-                }
                 // Parse "HTTP/1.1 200 OK" -> 200
                 val code = statusLine.split(' ').getOrNull(1)?.toIntOrNull() ?: return null
+                // Drain headers & exact Content-Length body without blocking on a 100ms timeout
+                runCatching {
+                    s.soTimeout = 35
+                    var contentLength = -1
+                    var headerCount = 0
+                    while (headerCount < 24) {
+                        val line = reader.readLine() ?: break
+                        if (line.isEmpty()) break
+                        headerCount++
+                        if (line.startsWith("content-length:", ignoreCase = true)) {
+                            contentLength = line.substringAfter(':').trim().toIntOrNull() ?: -1
+                        }
+                    }
+                    if (contentLength > 0) {
+                        val toRead = contentLength.coerceAtMost(512)
+                        val buf = CharArray(toRead)
+                        var readTotal = 0
+                        while (readTotal < toRead) {
+                            val n = reader.read(buf, readTotal, toRead - readTotal)
+                            if (n <= 0) break
+                            readTotal += n
+                        }
+                    } else if (contentLength < 0) {
+                        // Unknown length: do a single short non-blocking-style drain attempt
+                        s.soTimeout = 20
+                        val buf = CharArray(128)
+                        reader.read(buf, 0, buf.size)
+                    }
+                }
                 FastGetResponse(statusCode = code, estimatedDeviceExecMs = estimatedExecMs)
             }
         }
@@ -324,8 +345,8 @@ class EspKitClient(context: Context) {
                     ip = ip,
                     path = "/fx?d=$encoded",
                     bindWifi = bindWifi,
-                    connectTimeoutMs = 550,
-                    readTimeoutMs = 650
+                    connectTimeoutMs = 450,
+                    readTimeoutMs = 500
                 )
                 EspCommandResult(
                     ok = response != null && response.statusCode in 200..299,

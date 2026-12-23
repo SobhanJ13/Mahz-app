@@ -55,6 +55,13 @@ data class LampVisualState(
     val lamp1On: Boolean = false
 )
 
+data class ActiveEffectPattern(
+    val id: Long,
+    val steps: List<EffectStep>,
+    val speedMultiplier: Float,
+    val originElapsedMs: Long
+)
+
 data class BuilderState(
     val editingEffectId: Long = 0L,
     val effectName: String = "",
@@ -109,6 +116,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _lampState = MutableStateFlow(LampVisualState())
     val lampState: StateFlow<LampVisualState> = _lampState.asStateFlow()
 
+    private val _activeEffectPattern = MutableStateFlow<ActiveEffectPattern?>(null)
+    val activeEffectPattern: StateFlow<ActiveEffectPattern?> = _activeEffectPattern.asStateFlow()
+
+    private var effectPatternId: Long = 0L
     private var effectJob: Job? = null
     private var effectCommandJob: Job? = null
     private var composerPlayJob: Job? = null
@@ -364,6 +375,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             effectJob?.cancel()
             effectJob = null
+            _activeEffectPattern.value = null
             deviceFxLoopActive = false
             _lampState.value = LampVisualState(lamp0On = false, lamp1On = false)
             _uiState.update { curr ->
@@ -539,6 +551,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             effectSessionId++
             effectJob?.cancel()
             effectJob = null
+            _activeEffectPattern.value = null
             speedSyncJob?.cancel()
             effectCommandJob?.cancel()
             effectCommandJob = viewModelScope.launch {
@@ -570,6 +583,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         effectSessionId++
         effectJob?.cancel()
         effectJob = null
+        _activeEffectPattern.value = null
         speedSyncJob?.cancel()
         effectCommandJob?.cancel()
         effectCommandJob = viewModelScope.launch {
@@ -650,6 +664,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         lastSentCh1 = null
         effectJob?.cancel()
         effectJob = null
+        _activeEffectPattern.value = null
+        _lampState.value = LampVisualState(lamp0On = false, lamp1On = false)
         effectCommandJob?.cancel()
         val sessionId = ++effectSessionId
 
@@ -731,12 +747,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         if (steps.size == 1) {
             val only = steps[0]
+            _activeEffectPattern.value = null
             _lampState.value = LampVisualState(lamp0On = only.ch0, lamp1On = only.ch1)
             effectJob = null
             return
         }
 
-        effectJob = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+        // Publish the full pattern ONCE so the 3D WebView evaluates steps natively on performance.now()
+        // with zero per-step IPC lag or dropped flashes.
+        _activeEffectPattern.value = ActiveEffectPattern(
+            id = ++effectPatternId,
+            steps = steps,
+            speedMultiplier = speedMultiplier,
+            originElapsedMs = originElapsedMs
+        )
+
+        // Run the UI pill/2D-bike timer on Dispatchers.Default so Compose/WebView frames never delay steps.
+        effectJob = viewModelScope.launch(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) {
             while (isActive) {
                 val now = SystemClock.elapsedRealtime()
                 val elapsed = (now - originElapsedMs).coerceAtLeast(0L)
@@ -767,6 +794,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         composerPlayJob = null
         effectJob?.cancel()
         effectJob = null
+        _activeEffectPattern.value = null
         speedSyncJob?.cancel()
         effectCommandJob?.cancel()
         musicEngine.pause()
@@ -797,6 +825,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         composerPlayJob = null
         effectJob?.cancel()
         effectJob = null
+        _activeEffectPattern.value = null
         speedSyncJob?.cancel()
         effectCommandJob?.cancel()
         musicEngine.pause()
@@ -872,6 +901,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         composerPlayJob = null
         effectJob?.cancel()
         effectJob = null
+        _activeEffectPattern.value = null
         speedSyncJob?.cancel()
         effectCommandJob?.cancel()
         musicEngine.pause()
@@ -920,7 +950,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(settings = it.settings.copy(speedMultiplier = clamped)) }
         speedSyncJob?.cancel()
         speedSyncJob = viewModelScope.launch {
-            delay(140L)
+            delay(60L)
             settingsRepo.setSpeedMultiplier(clamped)
             val activeName = _uiState.value.activeEffectName ?: return@launch
             if (activeName == "__handshake__") return@launch
@@ -1048,6 +1078,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         lastSentCh1 = null
         effectJob?.cancel()
         effectJob = null
+        _activeEffectPattern.value = null
         effectCommandJob?.cancel()
         val sessionId = ++effectSessionId
         val appliedSpeed = _uiState.value.settings.speedMultiplier.coerceIn(0.25f, 3.0f)
@@ -1281,6 +1312,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // --- Music Sync ---
 
     private fun handleMusicLamps(c0: Boolean, c1: Boolean) {
+        _activeEffectPattern.value = null
         _lampState.value = LampVisualState(lamp0On = c0, lamp1On = c1)
         desiredMusicCh0 = c0
         desiredMusicCh1 = c1
@@ -1294,12 +1326,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (!need0 && !need1) break
                 val s = _uiState.value
                 val swap = s.settings.swapChannels
-                if (need0) {
+                if (need0 && need1) {
+                    lastSentCh0 = target0
+                    lastSentCh1 = target1
+                    val hw0 = if (if (swap) target1 else target0) 1 else 0
+                    val hw1 = if (if (swap) target0 else target1) 1 else 0
+                    if (hw0 == 0 && hw1 == 0) {
+                        espClient.stop(s.settings.deviceIp, s.settings.bindWifi, s.demoMode)
+                    } else {
+                        espClient.sendEffectCsv(
+                            s.settings.deviceIp,
+                            "1000\n$hw0,$hw1",
+                            s.settings.bindWifi,
+                            s.demoMode
+                        )
+                    }
+                } else if (need0) {
                     lastSentCh0 = target0
                     val hw0 = mapHardwareChannel(0, swap)
                     espClient.setChannel(s.settings.deviceIp, hw0, target0, s.settings.bindWifi, s.demoMode)
-                }
-                if (need1) {
+                } else {
                     lastSentCh1 = target1
                     val hw1 = mapHardwareChannel(1, swap)
                     espClient.setChannel(s.settings.deviceIp, hw1, target1, s.settings.bindWifi, s.demoMode)
@@ -1553,6 +1599,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         composerPlayJob = null
         effectJob?.cancel()
         effectJob = null
+        _activeEffectPattern.value = null
         speedSyncJob?.cancel()
         if (deviceFxLoopActive) {
             deviceFxLoopActive = false
@@ -1586,6 +1633,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             composerPlayJob = null
             effectJob?.cancel()
             effectJob = null
+            _activeEffectPattern.value = null
             speedSyncJob?.cancel()
             if (deviceFxLoopActive) {
                 deviceFxLoopActive = false

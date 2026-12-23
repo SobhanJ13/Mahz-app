@@ -83,6 +83,7 @@ import com.example.model.ShowroomEnv
 import com.example.model.ShowroomLightState
 import com.example.model.TurnSignalColor
 import com.example.model.VehicleType
+import com.example.ui.ActiveEffectPattern
 import com.example.ui.theme.LedAmber
 import com.example.ui.theme.LedCyan
 import com.example.ui.theme.LocalCockpitTokens
@@ -99,6 +100,7 @@ fun VehicleStage(
     ch1Name: String,
     signalColor: TurnSignalColor = TurnSignalColor.YELLOW,
     showroomLight: ShowroomLightState = ShowroomLightState(),
+    activeEffectPattern: ActiveEffectPattern? = null,
     activeEffectLabel: String? = null,
     isFullscreen: Boolean = false,
     onToggleFullscreen: (() -> Unit)? = null,
@@ -119,11 +121,11 @@ fun VehicleStage(
     onWelcomeShow: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    // Organic automotive bulb/LED rise (38ms) & smooth optical afterglow decay (95ms) for bike Canvas
+    // Crisp automotive LED rise (14ms) & fast optical decay (24ms) so 45-70ms Police pulses stay razor sharp
     val ch0Glow by animateFloatAsState(
         targetValue = if (lamp0On) 1f else 0f,
         animationSpec = tween(
-            durationMillis = if (lamp0On) 38 else 95,
+            durationMillis = if (lamp0On) 14 else 24,
             easing = FastOutSlowInEasing
         ),
         label = "ch0Glow"
@@ -131,7 +133,7 @@ fun VehicleStage(
     val ch1Glow by animateFloatAsState(
         targetValue = if (lamp1On) 1f else 0f,
         animationSpec = tween(
-            durationMillis = if (lamp1On) 38 else 95,
+            durationMillis = if (lamp1On) 14 else 24,
             easing = FastOutSlowInEasing
         ),
         label = "ch1Glow"
@@ -221,6 +223,7 @@ fun VehicleStage(
                         lamp0On = lamp0On,
                         lamp1On = lamp1On,
                         showroomLight = showroomLight,
+                        activeEffectPattern = activeEffectPattern,
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
@@ -562,10 +565,11 @@ private fun ShowroomControlsHeaderBar(
 }
 
 @Composable
-private fun ShowroomLightAndCameraPanel(
+fun ShowroomLightAndCameraPanel(
     carModel: CarModel,
     showroomLight: ShowroomLightState,
     isFullscreen: Boolean,
+    showFlashChip: Boolean = isFullscreen,
     onHeadModeChange: ((Int) -> Unit)?,
     onToggleFog: (() -> Unit)?,
     onToggleBrake: (() -> Unit)?,
@@ -615,7 +619,7 @@ private fun ShowroomLightAndCameraPanel(
                         onClick = { onHeadModeChange(mode) }
                     )
                 }
-                if (onFlash != null && isFullscreen) {
+                if (onFlash != null && showFlashChip) {
                     ShowroomActionChip(
                         label = "چراغ زدن",
                         selected = false,
@@ -1005,16 +1009,8 @@ private fun ChannelStagePill(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null
 ) {
-    val bg by animateColorAsState(
-        targetValue = if (isOn) accent.copy(alpha = 0.18f) else Color(0xFF111826),
-        animationSpec = tween(110),
-        label = "pillBg"
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (isOn) accent else Color(0xFF233047),
-        animationSpec = tween(110),
-        label = "pillBorder"
-    )
+    val bg = if (isOn) accent.copy(alpha = 0.18f) else Color(0xFF111826)
+    val borderColor = if (isOn) accent else Color(0xFF233047)
 
     Row(
         modifier = modifier
