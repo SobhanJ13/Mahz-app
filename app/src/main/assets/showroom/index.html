@@ -48,7 +48,12 @@
 // ============================================================================
 const stage = document.getElementById('stage');
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-const SAFE_DPR = Math.min(window.devicePixelRatio || 1, 1.5);
+let isCompactMode = true;
+function getTargetDpr() {
+  const raw = window.devicePixelRatio || 1;
+  return isCompactMode ? Math.min(raw, 1.0) : Math.min(raw, 1.3);
+}
+let SAFE_DPR = getTargetDpr();
 renderer.setPixelRatio(SAFE_DPR);
 renderer.outputEncoding = THREE.sRGBEncoding;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -130,7 +135,7 @@ const envCache = {};
 function makeEnvMap(mode) {
   if (envCache[mode]) return envCache[mode];
   const env = new THREE.Scene();
-  const g = new THREE.SphereGeometry(55, 32, 20);
+  const g = new THREE.SphereGeometry(55, 16, 10);
   const col = [], pos = g.attributes.position;
   const pal = mode === 'night'
     ? { top: '#03050a', hor: '#090f1a', bot: '#020306', strips: null }
@@ -204,14 +209,14 @@ const skyMat = new THREE.ShaderMaterial({
     }
   `
 });
-scene.add(new THREE.Mesh(new THREE.SphereGeometry(72, 32, 20), skyMat));
+scene.add(new THREE.Mesh(new THREE.SphereGeometry(72, 16, 10), skyMat));
 
 const keyLight = new THREE.DirectionalLight(0xffffff, 1.15);
 keyLight.position.set(6.5, 11, 5.5);
 keyLight.castShadow = true;
-keyLight.shadow.mapSize.set(1024, 1024);
-keyLight.shadow.bias = -0.00035;
-keyLight.shadow.normalBias = 0.022;
+keyLight.shadow.mapSize.set(512, 512);
+keyLight.shadow.bias = -0.00045;
+keyLight.shadow.normalBias = 0.025;
 Object.assign(keyLight.shadow.camera, { left: -4.8, right: 4.8, top: 4.8, bottom: -4.8, near: 1, far: 28 });
 
 const rimLight = new THREE.DirectionalLight(0x88bbff, 0.55);
@@ -224,35 +229,35 @@ scene.add(keyLight, rimLight, hemiLight);
 // 3. PROCEDURAL TEXTURES (FLOOR, CONTACT AO, OPTICAL FLARES, FLOOR PROJECTION)
 // ============================================================================
 function makeFloorTextures() {
-  const c = document.createElement('canvas'); c.width = c.height = 512;
+  const c = document.createElement('canvas'); c.width = c.height = 256;
   const ctx = c.getContext('2d');
   ctx.fillStyle = '#5c5c5c';
-  ctx.fillRect(0, 0, 512, 512);
-  const g = ctx.createRadialGradient(256, 256, 20, 256, 256, 250);
+  ctx.fillRect(0, 0, 256, 256);
+  const g = ctx.createRadialGradient(128, 128, 10, 128, 128, 125);
   g.addColorStop(0, 'rgba(30,30,30,0.45)');
   g.addColorStop(0.55, 'rgba(85,85,85,0.25)');
   g.addColorStop(1, 'rgba(190,190,190,0.95)');
-  ctx.fillStyle = g; ctx.fillRect(0, 0, 512, 512);
+  ctx.fillStyle = g; ctx.fillRect(0, 0, 256, 256);
   ctx.strokeStyle = 'rgba(255,255,255,0.035)';
-  for (let r = 24; r < 245; r += 8) {
-    ctx.beginPath(); ctx.arc(256, 256, r, 0, Math.PI * 2); ctx.stroke();
+  for (let r = 12; r < 122; r += 6) {
+    ctx.beginPath(); ctx.arc(128, 128, r, 0, Math.PI * 2); ctx.stroke();
   }
   const rough = new THREE.CanvasTexture(c);
 
-  const ca = document.createElement('canvas'); ca.width = ca.height = 512;
+  const ca = document.createElement('canvas'); ca.width = ca.height = 256;
   const ax = ca.getContext('2d');
-  const ga = ax.createRadialGradient(256, 256, 60, 256, 256, 252);
+  const ga = ax.createRadialGradient(128, 128, 30, 128, 128, 126);
   ga.addColorStop(0, '#ffffff');
   ga.addColorStop(0.58, '#ffffff');
   ga.addColorStop(0.85, '#666666');
   ga.addColorStop(1, '#000000');
-  ax.fillStyle = ga; ax.fillRect(0, 0, 512, 512);
+  ax.fillStyle = ga; ax.fillRect(0, 0, 256, 256);
   const alpha = new THREE.CanvasTexture(ca);
   return { rough, alpha };
 }
 
 function makeGlowTexture(style) {
-  const s = 256, c = document.createElement('canvas'); c.width = c.height = s;
+  const s = 128, c = document.createElement('canvas'); c.width = c.height = s;
   const ctx = c.getContext('2d'), h = s / 2;
   ctx.clearRect(0, 0, s, s);
 
@@ -329,27 +334,27 @@ const GLOW_TEX = {
 };
 
 function makeContactAOTexture() {
-  const c = document.createElement('canvas'); c.width = 256; c.height = 512;
+  const c = document.createElement('canvas'); c.width = 128; c.height = 256;
   const ctx = c.getContext('2d');
-  ctx.clearRect(0, 0, 256, 512);
+  ctx.clearRect(0, 0, 128, 256);
   ctx.save();
-  ctx.translate(128, 256);
+  ctx.translate(64, 128);
   ctx.scale(1.0, 2.0);
-  const g = ctx.createRadialGradient(0, 0, 18, 0, 0, 118);
+  const g = ctx.createRadialGradient(0, 0, 9, 0, 0, 59);
   g.addColorStop(0, 'rgba(0,0,0,0.82)');
   g.addColorStop(0.58, 'rgba(0,0,0,0.56)');
   g.addColorStop(0.82, 'rgba(0,0,0,0.18)');
   g.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = g;
-  ctx.beginPath(); ctx.arc(0, 0, 118, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(0, 0, 59, 0, Math.PI * 2); ctx.fill();
   ctx.restore();
-  [[62, 128], [194, 128], [62, 386], [194, 386]].forEach(([x, y]) => {
-    const wg = ctx.createRadialGradient(x, y, 4, x, y, 42);
+  [[31, 64], [97, 64], [31, 193], [97, 193]].forEach(([x, y]) => {
+    const wg = ctx.createRadialGradient(x, y, 2, x, y, 21);
     wg.addColorStop(0, 'rgba(0,0,0,0.88)');
     wg.addColorStop(0.55, 'rgba(0,0,0,0.35)');
     wg.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = wg;
-    ctx.beginPath(); ctx.ellipse(x, y, 28, 44, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(x, y, 14, 22, 0, 0, Math.PI * 2); ctx.fill();
   });
   return new THREE.CanvasTexture(c);
 }
@@ -364,7 +369,7 @@ const floorMat = new THREE.MeshStandardMaterial({
   transparent: true,
   envMapIntensity: 0.9
 });
-const floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(38, 38), floorMat);
+const floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(28, 28), floorMat);
 floorMesh.rotation.x = -Math.PI / 2;
 floorMesh.position.y = -0.002;
 floorMesh.receiveShadow = true;
@@ -377,7 +382,7 @@ const ringMat = new THREE.MeshBasicMaterial({
   side: THREE.DoubleSide,
   depthWrite: false
 });
-const podiumRing = new THREE.Mesh(new THREE.RingGeometry(3.38, 3.43, 96), ringMat);
+const podiumRing = new THREE.Mesh(new THREE.RingGeometry(3.38, 3.43, 64), ringMat);
 podiumRing.rotation.x = -Math.PI / 2;
 podiumRing.position.y = 0.002;
 scene.add(podiumRing);
@@ -528,7 +533,7 @@ const groundLightMat = new THREE.ShaderMaterial({
     }
   `
 });
-const groundLightMesh = new THREE.Mesh(new THREE.PlaneGeometry(34, 38), groundLightMat);
+const groundLightMesh = new THREE.Mesh(new THREE.PlaneGeometry(26, 32), groundLightMat);
 groundLightMesh.rotation.x = -Math.PI / 2;
 groundLightMesh.position.y = 0.006;
 groundLightMesh.renderOrder = 3;
@@ -588,7 +593,7 @@ function createBeamMaterial(hex, maxOpacity, fresnelPow = 2.4) {
 }
 
 function makeVolumetricCone(length, radiusTop, radiusBot, mat) {
-  const g = new THREE.CylinderGeometry(radiusTop, radiusBot, length, 32, 1, true);
+  const g = new THREE.CylinderGeometry(radiusTop, radiusBot, length, 20, 1, true);
   g.translate(0, -length / 2, 0);
   g.rotateX(-Math.PI / 2);
   const m = new THREE.Mesh(g, mat);
@@ -596,7 +601,7 @@ function makeVolumetricCone(length, radiusTop, radiusBot, mat) {
   return m;
 }
 
-const _bulbSphereGeo = new THREE.SphereGeometry(1, 14, 10);
+const _bulbSphereGeo = new THREE.SphereGeometry(1, 10, 8);
 function makeBulbCoreMat(coreHex, rimHex) {
   return new THREE.ShaderMaterial({
     transparent: true,
@@ -1559,7 +1564,11 @@ function makeFlareSprite(tex, pos, dir, scale) {
 }
 
 function upgradeToPhysical(m, overrides) {
-  const pm = new THREE.MeshPhysicalMaterial({
+  const usePhysical = overrides && (
+    (overrides.clearcoat !== undefined && overrides.clearcoat > 0.3) ||
+    overrides.reflectivity !== undefined
+  );
+  const base = {
     name: m.name,
     color: m.color ? m.color.clone() : new THREE.Color(0xffffff),
     map: m.map || null,
@@ -1571,8 +1580,14 @@ function upgradeToPhysical(m, overrides) {
     opacity: m.opacity,
     alphaTest: m.alphaTest,
     ...overrides
-  });
-  return pm;
+  };
+  if (usePhysical) {
+    return new THREE.MeshPhysicalMaterial(base);
+  }
+  delete base.clearcoat;
+  delete base.clearcoatRoughness;
+  delete base.reflectivity;
+  return new THREE.MeshStandardMaterial(base);
 }
 
 function applyPaintToMats(mats, p) {
@@ -1895,7 +1910,7 @@ function prepare(key, gltf) {
     } else {
       const lowN = (o.name + ' ' + (o.parent ? o.parent.name : '')).toLowerCase();
       const isLampPart = /light|lamp|blink|flasher|stop3|logo/.test(lowN);
-      if (!isLampPart && (meshPrimaryRole === 'body' || meshPrimaryRole === 'plastic' || meshPrimaryRole === 'interior' || meshPrimaryRole === 'tire' || meshPrimaryRole === 'default')) {
+      if (!isLampPart && (meshPrimaryRole === 'body' || meshPrimaryRole === 'tire')) {
         occluderCandidates.push(o);
       }
     }
@@ -2342,6 +2357,7 @@ const _ray = new THREE.Raycaster(), _rayDir = new THREE.Vector3(), _lastCamPos =
 let _lastOccCheckMs = 0;
 const _cAmberCool = new THREE.Color(0xffb800), _cAmberHot = new THREE.Color(0xffe626);
 const _cWhiteCool = new THREE.Color(0xdbeeff), _cWhiteHot = new THREE.Color(0xffffff);
+const _cLowWarm = new THREE.Color(0xfff4e0), _cLowCool = new THREE.Color(0xe6f2ff);
 const _cRearRed = new THREE.Color(0xff1418), _cRearWhite = new THREE.Color(0xeef5ff);
 const _cTmp = new THREE.Color();
 
@@ -2461,7 +2477,7 @@ function updateLights(now, dt) {
   }
 
   const lowGlow = Math.max(lv.low, lv.drl * (cfg.hasDrl ? 0.16 : 0.34));
-  lMats.low.color.setHex(0xfff4e0).lerp(new THREE.Color(0xe6f2ff), lv.low).multiplyScalar(lowGlow * 3.8);
+  lMats.low.color.copy(_cLowWarm).lerp(_cLowCool, lv.low).multiplyScalar(lowGlow * 3.8);
   lMats.low.opacity = Math.min(1, lowGlow * 0.95);
   lMats.low.visible = lowGlow > 0.004;
 
@@ -2500,10 +2516,10 @@ function updateLights(now, dt) {
 
   // --- Layer 2: Physically Occluded, Tight Optical Lens Flares (throttled raycast) ---
   camera.getWorldPosition(_camPos);
-  const camMoved = _camPos.distanceToSquared(_lastCamPos) > 0.008;
-  const doOccCheck = camMoved && (now - _lastOccCheckMs > 120);
+  const camMoved = _camPos.distanceToSquared(_lastCamPos) > 0.04;
+  const doOccCheck = camMoved && (now - _lastOccCheckMs > 260);
   if (doOccCheck) {
-    current.root.updateMatrixWorld();
+    if (state.wheelSpeed > 0.01) current.root.updateMatrixWorld();
     _lastCamPos.copy(_camPos);
     _lastOccCheckMs = now;
   }
@@ -2567,8 +2583,13 @@ function updateLights(now, dt) {
     const spFrontI = (lv.low * 2.8 + lv.high * 5.0) * envSp;
     spotLowL.intensity = spFrontI;
     spotLowR.intensity = spFrontI;
+    spotLowL.visible = spFrontI > 0.01;
+    spotLowR.visible = spFrontI > 0.01;
     spotLowL.angle = 0.58 - hiMix * 0.12;
     spotLowR.angle = 0.58 - hiMix * 0.12;
+  } else {
+    spotLowL.visible = false;
+    spotLowR.visible = false;
   }
 
   const fL = cfg.beams.fog && cfg.beams.fog[0], fR = cfg.beams.fog && cfg.beams.fog[1];
@@ -2580,9 +2601,13 @@ function updateLights(now, dt) {
     const spFogI = lv.fog * 1.9 * envSp;
     spotFogL.intensity = spFogI;
     spotFogR.intensity = spFogI;
+    spotFogL.visible = spFogI > 0.01;
+    spotFogR.visible = spFogI > 0.01;
   } else {
     spotFogL.intensity = 0;
     spotFogR.intensity = 0;
+    spotFogL.visible = false;
+    spotFogR.visible = false;
   }
 
   const tL = cfg.flares.tail[0], tR = cfg.flares.tail[1];
@@ -2598,8 +2623,14 @@ function updateLights(now, dt) {
     _cTmp.copy(_cRearRed).lerp(_cRearWhite, wMix);
     spotRearL.color.copy(_cTmp);
     spotRearR.color.copy(_cTmp);
-    spotRearL.intensity = totRear * envSp;
-    spotRearR.intensity = totRear * envSp;
+    const spRearI = totRear * envSp;
+    spotRearL.intensity = spRearI;
+    spotRearR.intensity = spRearI;
+    spotRearL.visible = spRearI > 0.01;
+    spotRearR.visible = spRearI > 0.01;
+  } else {
+    spotRearL.visible = false;
+    spotRearR.visible = false;
   }
 
   const sigBounce = 1.85 * envSp;
@@ -2611,18 +2642,22 @@ function updateLights(now, dt) {
   spotSigFL.position.set(sFL[0] + 0.06, sFL[1], sFL[2] + 0.06);
   spotSigFL.target.position.set(sFL[0] + 1.8, 0, sFL[2] + 2.4);
   spotSigFL.intensity = lv.sigL * sigBounce;
+  spotSigFL.visible = spotSigFL.intensity > 0.01;
 
   spotSigFR.position.set(sFR[0] - 0.06, sFR[1], sFR[2] + 0.06);
   spotSigFR.target.position.set(sFR[0] - 1.8, 0, sFR[2] + 2.4);
   spotSigFR.intensity = lv.sigR * sigBounce;
+  spotSigFR.visible = spotSigFR.intensity > 0.01;
 
   spotSigRL.position.set(sRL[0] + 0.06, sRL[1], sRL[2] - 0.06);
   spotSigRL.target.position.set(sRL[0] + 1.4, 0, sRL[2] - 2.6);
   spotSigRL.intensity = lv.sigL * sigBounce * 0.88;
+  spotSigRL.visible = spotSigRL.intensity > 0.01;
 
   spotSigRR.position.set(sRR[0] - 0.06, sRR[1], sRR[2] - 0.06);
   spotSigRR.target.position.set(sRR[0] - 1.4, 0, sRR[2] - 2.6);
   spotSigRR.intensity = lv.sigR * sigBounce * 0.88;
+  spotSigRR.visible = spotSigRR.intensity > 0.01;
 
   // --- Layer 5: Physically Masked ECE Showroom Floor Optical Projection ---
   const gu = groundLightMat.uniforms;
@@ -2635,6 +2670,11 @@ function updateLights(now, dt) {
   gu.uLvSigL.value  = lv.sigL;
   gu.uLvSigR.value  = lv.sigR;
   gu.uEnvMult.value = isNight ? 1.0 : (isSunset ? 0.50 : 0.14);
+  groundLightMesh.visible = (
+    lv.low > 0.005 || lv.high > 0.005 || lv.fog > 0.005 ||
+    lv.tail > 0.005 || lv.brake > 0.005 || lv.rev > 0.005 ||
+    lv.sigL > 0.005 || lv.sigR > 0.005
+  );
 }
 
 // ============================================================================
@@ -2710,6 +2750,7 @@ function showModel(key) {
     syncGroundLightCoords(m);
     scene.add(m.root);
     renderer.shadowMap.needsUpdate = true;
+    if (typeof markDirty === 'function') markDirty();
     try { window.MahzBridge && window.MahzBridge.onModelLoaded(key); } catch (_) {}
   };
 
@@ -2831,6 +2872,16 @@ window.mahzApplyState = function(cfg) {
   }
 };
 
+window.mahzSetCompactMode = function(compact) {
+  const next = !!compact;
+  if (next === isCompactMode) return;
+  isCompactMode = next;
+  SAFE_DPR = getTargetDpr();
+  renderer.setPixelRatio(SAFE_DPR);
+  resize();
+  if (typeof markDirty === 'function') markDirty();
+};
+
 // ============================================================================
 // 12. RESIZE & MAIN RENDER LOOP
 // ============================================================================
@@ -2843,10 +2894,10 @@ function resize() {
   if (composer) {
     composer.setPixelRatio(SAFE_DPR);
     composer.setSize(w, h);
-    // Half-resolution bloom uses 4x less GPU fill rate with nearly identical optical glow
-    bloomPass.resolution.set(Math.max(1, Math.floor(w * 0.5)), Math.max(1, Math.floor(h * 0.5)));
+    // 0.33x bloom uses ~9x less GPU fill rate than full-res with smooth optical glow
+    const scale = isCompactMode ? 0.30 : 0.36;
+    bloomPass.resolution.set(Math.max(1, Math.floor(w * scale)), Math.max(1, Math.floor(h * scale)));
   }
-  renderer.shadowMap.needsUpdate = true;
 }
 if (typeof ResizeObserver !== 'undefined') {
   new ResizeObserver(resize).observe(stage);
@@ -2859,6 +2910,24 @@ setEnvironment('night');
 goCamera('rear_hero', true);
 
 let lastT = performance.now();
+let prevCamX = 1e9, prevCamY = 1e9, prevCamZ = 1e9;
+let dirtyFrames = 3;
+function markDirty() { dirtyFrames = Math.max(dirtyFrames, 3); }
+controls.addEventListener('change', markDirty);
+
+const _origApplyState = window.mahzApplyState;
+window.mahzApplyState = function(cfg) { markDirty(); _origApplyState(cfg); };
+const _origSetFx = window.mahzSetEffectPattern;
+window.mahzSetEffectPattern = function(s, e) { markDirty(); _origSetFx(s, e); };
+const _origSetKit = window.mahzSetKitLamps;
+window.mahzSetKitLamps = function(l, r) { markDirty(); _origSetKit(l, r); };
+const _origFlash = window.mahzTriggerFlash;
+window.mahzTriggerFlash = function() { markDirty(); _origFlash(); };
+const _origShow = window.mahzTriggerShow;
+window.mahzTriggerShow = function() { markDirty(); _origShow(); };
+const _origCam = window.mahzSetCamera;
+window.mahzSetCamera = function(k) { markDirty(); _origCam(k); };
+
 function tick() {
   const now = performance.now();
   const dt = Math.min(0.05, Math.max(0.001, (now - lastT) / 1000));
@@ -2887,15 +2956,28 @@ function tick() {
     }
   }
 
+  const lv = state.lv;
+  const prevSum = lv.low + lv.high + lv.drl + lv.fog + lv.tail + lv.brake + lv.rev + lv.sigL + lv.sigR;
   updateLights(now, dt);
   controls.update();
+  const newSum = lv.low + lv.high + lv.drl + lv.fog + lv.tail + lv.brake + lv.rev + lv.sigL + lv.sigR;
 
-  if (useBloom && composer) {
-    renderer.toneMapping = THREE.NoToneMapping;
-    composer.render();
-  } else {
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.render(scene, camera);
+  const camMoved = Math.abs(camera.position.x - prevCamX) + Math.abs(camera.position.y - prevCamY) + Math.abs(camera.position.z - prevCamZ) > 0.0005;
+  const lightsMoved = Math.abs(newSum - prevSum) > 0.001;
+  const flashActive = now < state.flashSeqEnd + 60;
+  const showActive = state.showStart >= 0;
+
+  if (camAnim || controls.autoRotate || state.wheelSpeed > 0.01 || camMoved || lightsMoved || flashActive || showActive || state.fxPattern || dirtyFrames > 0) {
+    prevCamX = camera.position.x; prevCamY = camera.position.y; prevCamZ = camera.position.z;
+    if (dirtyFrames > 0) dirtyFrames--;
+    // Bypass EffectComposer/UnrealBloomPass in Day mode for 2-3x faster rendering
+    if (useBloom && composer && state.env !== 'day') {
+      renderer.toneMapping = THREE.NoToneMapping;
+      composer.render();
+    } else {
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.render(scene, camera);
+    }
   }
 }
 

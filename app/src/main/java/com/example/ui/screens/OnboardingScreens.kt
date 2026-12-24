@@ -501,11 +501,13 @@ fun VehicleModelPickerScreen(
     carModel: CarModel,
     bikeModel: BikeModel,
     bodyColor: CarBodyColor = CarBodyColor.WHITE,
+    bikePaintId: String = "orig",
     signalColor: TurnSignalColor = TurnSignalColor.YELLOW,
     showroomLight: ShowroomLightState = ShowroomLightState(),
     onSelectCarModel: (CarModel) -> Unit,
     onSelectBikeModel: (BikeModel) -> Unit,
     onSelectBodyColor: (CarBodyColor) -> Unit = {},
+    onSelectBikePaintId: (String) -> Unit = {},
     onSelectSignalColor: (TurnSignalColor) -> Unit = {},
     onHeadModeChange: ((Int) -> Unit)? = null,
     onToggleFog: (() -> Unit)? = null,
@@ -562,6 +564,7 @@ fun VehicleModelPickerScreen(
             carModel = carModel,
             bikeModel = bikeModel,
             bodyColor = bodyColor,
+            bikePaintId = bikePaintId,
             lamp0On = true,
             lamp1On = true,
             ch0Name = "چراغ چپ",
@@ -569,6 +572,7 @@ fun VehicleModelPickerScreen(
             signalColor = signalColor,
             showroomLight = showroomLight,
             onSelectBodyColor = onSelectBodyColor,
+            onSelectBikePaintId = onSelectBikePaintId,
             onSelectSignalColor = onSelectSignalColor,
             onHeadModeChange = onHeadModeChange,
             onToggleFog = onToggleFog,
@@ -605,6 +609,7 @@ fun VehicleModelPickerScreen(
                         icon = Icons.Default.TwoWheeler,
                         accent = accent,
                         selected = model == bikeModel,
+                        badgeText = if (model.is3D) "3D" else null,
                         testTag = "select_bike_model_${model.id}",
                         onClick = { onSelectBikeModel(model) }
                     )
@@ -635,6 +640,7 @@ private fun VehicleModelOptionCard(
     icon: ImageVector,
     accent: Color,
     selected: Boolean,
+    badgeText: String? = null,
     testTag: String,
     onClick: () -> Unit
 ) {
@@ -684,12 +690,31 @@ private fun VehicleModelOptionCard(
             }
 
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = if (selected) accent else MaterialTheme.colorScheme.onSurface
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (selected) accent else MaterialTheme.colorScheme.onSurface
+                    )
+                    if (!badgeText.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = if (selected) accent.copy(alpha = 0.24f) else LedCyan.copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = badgeText,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (selected) accent else LedCyan,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+                }
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
@@ -723,8 +748,9 @@ private fun VehicleModelOptionCard(
 fun ChannelNamingScreen(
     vehicleType: VehicleType,
     carModel: CarModel = CarModel.PEUGEOT_405,
-    bikeModel: BikeModel = BikeModel.HONDA_125,
+    bikeModel: BikeModel = BikeModel.HONDA_CG125,
     bodyColor: CarBodyColor = CarBodyColor.WHITE,
+    bikePaintId: String = "orig",
     lamp0On: Boolean,
     lamp1On: Boolean,
     ch0Name: String,
@@ -792,6 +818,7 @@ fun ChannelNamingScreen(
             carModel = carModel,
             bikeModel = bikeModel,
             bodyColor = bodyColor,
+            bikePaintId = bikePaintId,
             lamp0On = lamp0On,
             lamp1On = lamp1On,
             ch0Name = ch0Name.ifBlank { "کانال ۱" },

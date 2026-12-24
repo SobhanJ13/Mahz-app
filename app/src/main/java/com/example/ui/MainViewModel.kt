@@ -93,7 +93,7 @@ data class MainUiState(
     val searchQuery: String = "",
     val pendingVehicle: VehicleType = VehicleType.CAR,
     val pendingCarModel: CarModel = CarModel.PEUGEOT_405,
-    val pendingBikeModel: BikeModel = BikeModel.HONDA_125,
+    val pendingBikeModel: BikeModel = BikeModel.HONDA_CG125,
     val pendingCh0Name: String = "",
     val pendingCh1Name: String = "",
     val pendingSwapChannels: Boolean = false,
@@ -1756,6 +1756,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             settingsRepo.setCarBodyColor(color)
+        }
+    }
+
+    fun selectBikePaintId(paintId: String) {
+        val clean = paintId.ifBlank { "orig" }
+        _uiState.update {
+            it.copy(settings = it.settings.copy(bikePaintId = clean))
+        }
+        viewModelScope.launch {
+            settingsRepo.setBikePaintId(clean)
         }
     }
 

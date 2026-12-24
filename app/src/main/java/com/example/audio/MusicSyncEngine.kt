@@ -9,6 +9,8 @@ import android.net.Uri
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import com.example.model.AudioTrackItem
+import com.example.model.ChoreoPattern
+import com.example.model.MusicEnergyPhase
 import com.example.model.MusicSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,7 +27,6 @@ import java.nio.ByteOrder
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
-import kotlin.math.sqrt
 
 data class MusicPlaybackState(
     val isPlaying: Boolean = false,
@@ -33,8 +34,18 @@ data class MusicPlaybackState(
     val durationMs: Long = 0L,
     val spectrumBars: List<Float> = List(24) { 0f },
     val bassLevel: Float = 0f,
+    val midLevel: Float = 0f,
     val trebleLevel: Float = 0f,
-    val usingLiveVisualizer: Boolean = false
+    val usingLiveVisualizer: Boolean = false,
+    val detectedBpm: Int = 0,
+    val beatConfidence: Float = 0f,
+    val energyPhase: MusicEnergyPhase = MusicEnergyPhase.QUIET,
+    val activePattern: ChoreoPattern = ChoreoPattern.IDLE,
+    val beatInBar: Int = 0,
+    val beatFlashPulse: Float = 0f,
+    val lamp0Active: Boolean = false,
+    val lamp1Active: Boolean = false,
+    val normalizedEnergy: Float = 0f
 )
 
 class MusicSyncEngine(
@@ -54,16 +65,16 @@ class MusicSyncEngine(
     private val _state = MutableStateFlow(MusicPlaybackState())
     val state: StateFlow<MusicPlaybackState> = _state.asStateFlow()
 
-    // Spectral flux history buffers matching the web controller algorithm
-    private val fluxHistory = Array(2) { ArrayDeque<Float>(48) }
-    private val prevFlux = FloatArray(2)
-    private var prevSpectrum = FloatArray(512)
-    private val lastOnTime = LongArray(2)
-    private val lampActive = BooleanArray(2)
+    private val smartEngine = SmartRhythmEngine()
 
-    // Stereo history buffers
-    private val stereoHistory = Array(3) { ArrayDeque<Float>(48) }
-    private val prevStereo = FloatArray(2)
+    // FFT & WAV previous frame tracking for clean transient flux calculation
+    private var prevSpectrum = FloatArray(512)
+    private var prevWavBass = 0f
+    private var prevWavMid = 0f
+    private var prevWavHigh = 0f
+    private var prevWavLeft = 0f
+    private var prevWavRight = 0f
+    private val lampActive = BooleanArray(2)
 
     // Pre-parsed WAV samples if playing local demo WAV or WAV file
     @Volatile
@@ -106,13 +117,9 @@ class MusicSyncEngine(
                 startPositionTicker()
             }
             player.setOnCompletionListener {
-                _state.value = _state.value.copy(
-                    isPlaying = false,
-                    spectrumBars = List(24) { 0f },
-                    bassLevel = 0f,
-                    trebleLevel = 0f
-                )
-                setLampsIfChanged(false, false)
+                resetAnalysisBuffers()
+                _state.value = MusicPlaybackState(isPlaying = false)
+                setLampsIfChanged(false, false, forceEmit = true)
                 onTrackEnded()
             }
             player.setOnErrorListener { _, _, _ ->
@@ -135,9 +142,14 @@ class MusicSyncEngine(
                     isPlaying = false,
                     spectrumBars = List(24) { 0f },
                     bassLevel = 0f,
-                    trebleLevel = 0f
+                    midLevel = 0f,
+                    trebleLevel = 0f,
+                    beatFlashPulse = 0f,
+                    lamp0Active = false,
+                    lamp1Active = false,
+                    activePattern = ChoreoPattern.IDLE
                 )
-                setLampsIfChanged(false, false)
+                setLampsIfChanged(false, false, forceEmit = true)
             } else {
                 mp.start()
                 visualizer?.enabled = true
@@ -156,9 +168,14 @@ class MusicSyncEngine(
                     isPlaying = false,
                     spectrumBars = List(24) { 0f },
                     bassLevel = 0f,
-                    trebleLevel = 0f
+                    midLevel = 0f,
+                    trebleLevel = 0f,
+                    beatFlashPulse = 0f,
+                    lamp0Active = false,
+                    lamp1Active = false,
+                    activePattern = ChoreoPattern.IDLE
                 )
-                setLampsIfChanged(false, false)
+                setLampsIfChanged(false, false, forceEmit = true)
             }
         }
     }
@@ -166,6 +183,7 @@ class MusicSyncEngine(
     fun seekTo(positionMs: Long) {
         runCatching {
             mediaPlayer?.seekTo(positionMs.toInt())
+            resetAnalysisBuffers()
             _state.value = _state.value.copy(currentPositionMs = positionMs)
         }
     }
@@ -203,9 +221,10 @@ class MusicSyncEngine(
         }
         mediaPlayer = null
 
+        resetAnalysisBuffers()
         _state.value = MusicPlaybackState()
         if (resetLamps) {
-            setLampsIfChanged(false, false)
+            setLampsIfChanged(false, false, forceEmit = true)
         }
     }
 
@@ -252,7 +271,7 @@ class MusicSyncEngine(
         _state.value = _state.value.copy(usingLiveVisualizer = visualizerOk)
 
         if (!visualizerOk) {
-            // Fallback: zero-permission PCM / rhythmic envelope tracker synced to MediaPlayer position
+            // Zero-permission 3-band PCM / rhythmic choreography analyzer synced to MediaPlayer position
             startFallbackAnalyzer(uri)
         }
     }
@@ -267,8 +286,6 @@ class MusicSyncEngine(
                 wavChannels = loadedWav.third
             }
 
-            val trackDuration = _state.value.durationMs.coerceAtLeast(1000L)
-            var tick = 0
             while (isActive) {
                 val mp = mediaPlayer
                 if (mp != null && _state.value.isPlaying) {
@@ -278,10 +295,9 @@ class MusicSyncEngine(
                         // +18ms lookahead compensates for Wi-Fi round-trip so lights match the speaker
                         analyzeWavWindow(posMs + 18L, samples, wavSampleRate, wavChannels)
                     } else {
-                        // Gentle fallback pattern for compressed tracks when RECORD_AUDIO is denied
-                        analyzeMediaFallbackPulse(posMs, trackDuration, tick)
+                        // Musical multi-section fallback when RECORD_AUDIO is denied on compressed tracks
+                        analyzeDynamicFallbackFrame(posMs)
                     }
-                    tick++
                 }
                 delay(16L)
             }
@@ -294,7 +310,7 @@ class MusicSyncEngine(
             if (!file.exists() || !file.name.endsWith(".wav", ignoreCase = true)) return null
             return runCatching {
                 RandomAccessFile(file, "r").use { raf ->
-                    if (raf.length() <= 44 || raf.length() > 8 * 1024 * 1024) return@runCatching null
+                    if (raf.length() <= 44 || raf.length() > 10 * 1024 * 1024) return@runCatching null
                     val header = ByteArray(44)
                     raf.readFully(header)
                     val bb = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN)
@@ -314,80 +330,147 @@ class MusicSyncEngine(
 
     private fun analyzeWavWindow(posMs: Long, samples: ShortArray, sampleRate: Int, channels: Int) {
         val startFrame = ((posMs * sampleRate) / 1000L).toInt()
-        val windowFrames = (sampleRate / 25).coerceAtLeast(256)
-        var leftLow = 0f
-        var leftHigh = 0f
-        var rightLow = 0f
-        var rightHigh = 0f
+        val windowFrames = (sampleRate / 30).coerceAtLeast(256)
+
+        // Two-stage RC filter split: Sub/Kick (<140Hz), Mid/Snare (140–1400Hz), High/Hat (>1400Hz)
+        var lpLowL = 0f
+        var lpLowR = 0f
+        var lpMidL = 0f
+        var lpMidR = 0f
         var prevL = 0f
         var prevR = 0f
-        var lpL = 0f
-        var lpR = 0f
 
+        var sumBass = 0f
+        var sumMid = 0f
+        var sumHigh = 0f
+        var sumLeft = 0f
+        var sumRight = 0f
+        var sumRms = 0f
         var count = 0
+
         for (f in 0 until windowFrames) {
             val idx = (startFrame + f) * channels
             if (idx + channels - 1 >= samples.size) break
             val l = samples[idx] / 32768f
             val r = if (channels > 1) samples[idx + 1] / 32768f else l
+            val mono = 0.5f * (l + r)
 
-            lpL = lpL * 0.88f + l * 0.12f
-            lpR = lpR * 0.88f + r * 0.12f
-            val hpL = l - prevL
-            val hpR = r - prevR
+            // Low-pass ~140 Hz (kick/sub)
+            lpLowL = lpLowL * 0.94f + l * 0.06f
+            lpLowR = lpLowR * 0.94f + r * 0.06f
+            // Low-pass ~1200 Hz so (lpMid - lpLow) isolates snare/clap/mid punch
+            lpMidL = lpMidL * 0.72f + l * 0.28f
+            lpMidR = lpMidR * 0.72f + r * 0.28f
+
+            val midL = lpMidL - lpLowL
+            val midR = lpMidR - lpLowR
+            val highL = l - prevL
+            val highR = r - prevR
             prevL = l
             prevR = r
 
-            leftLow += abs(lpL)
-            rightLow += abs(lpR)
-            leftHigh += abs(hpL)
-            rightHigh += abs(hpR)
+            sumBass += 0.5f * (abs(lpLowL) + abs(lpLowR))
+            sumMid += 0.5f * (abs(midL) + abs(midR))
+            sumHigh += 0.5f * (abs(highL) + abs(highR))
+            sumLeft += abs(lpLowL) * 0.55f + abs(midL) * 0.45f + abs(highL) * 0.35f
+            sumRight += abs(lpLowR) * 0.55f + abs(midR) * 0.45f + abs(highR) * 0.35f
+            sumRms += abs(mono)
             count++
         }
         if (count == 0) return
 
-        val bass = ((leftLow + rightLow) / (2f * count)) * 220f
-        val treble = ((leftHigh + rightHigh) / (2f * count)) * 240f
-        val leftFlux = ((leftLow + leftHigh) / count) * 200f
-        val rightFlux = ((rightLow + rightHigh) / count) * 200f
+        val bassEnergy = (sumBass / count) * 260f
+        val midEnergy = (sumMid / count) * 280f
+        val highEnergy = (sumHigh / count) * 240f
+        val leftEnergy = (sumLeft / count) * 230f
+        val rightEnergy = (sumRight / count) * 230f
+        val totalEnergy = (sumRms / count) * 240f
 
-        updateSpectrumAndBeat(
-            bassMag = bass,
-            trebleMag = treble,
-            leftFlux = leftFlux,
-            rightFlux = rightFlux,
-            rawBars = buildSimulatedBars(bass, treble, leftFlux, rightFlux)
+        val bassFlux = max(0f, bassEnergy - prevWavBass) * 2.2f + bassEnergy * 0.25f
+        val midFlux = max(0f, midEnergy - prevWavMid) * 2.2f + midEnergy * 0.2f
+        val highFlux = max(0f, highEnergy - prevWavHigh) * 2.2f + highEnergy * 0.18f
+
+        prevWavBass = bassEnergy
+        prevWavMid = midEnergy
+        prevWavHigh = highEnergy
+        prevWavLeft = leftEnergy
+        prevWavRight = rightEnergy
+
+        val frame = AudioFrameFeatures(
+            timestampMs = SystemClock.elapsedRealtime(),
+            bassFlux = bassFlux,
+            midFlux = midFlux,
+            highFlux = highFlux,
+            bassEnergy = bassEnergy,
+            midEnergy = midEnergy,
+            highEnergy = highEnergy,
+            leftEnergy = leftEnergy,
+            rightEnergy = rightEnergy,
+            totalEnergy = totalEnergy
         )
+        val bars = buildSimulatedBars(bassEnergy, midEnergy, highEnergy, leftEnergy, rightEnergy)
+        applySmartDecision(frame, bars)
     }
 
-    private fun analyzeMediaFallbackPulse(posMs: Long, durationMs: Long, tick: Int) {
-        val phase = (posMs % 500L) / 500f
-        val bass = if (phase < 0.22f) 80f else 14f
-        val treble = if (phase in 0.45f..0.68f) 75f else 18f
-        val bars = List(24) { idx ->
-            val v = if (idx < 8) bass / 100f else if (idx > 14) treble / 100f else 0.25f
-            (v * (0.65f + ((tick + idx) % 4) * 0.1f)).coerceIn(0.05f, 1f)
+    private fun analyzeDynamicFallbackFrame(posMs: Long) {
+        // 122 BPM structured musical groove fallback when RECORD_AUDIO is not granted for MP3/M4A
+        val beatMs = 492f
+        val beatFloat = posMs / beatMs
+        val beatIdx = beatFloat.toInt()
+        val frac = beatFloat - beatIdx
+        val barIdx = (beatIdx / 4) % 8
+
+        val sectionGain = when (barIdx) {
+            0, 1 -> 0.72f
+            2, 3 -> 0.90f
+            4 -> 0.65f + (beatIdx % 4) * 0.12f // build-up
+            5 -> 0.95f + (beatIdx % 4) * 0.08f
+            else -> 1.15f // drop!
         }
-        updateSpectrumAndBeat(
-            bassMag = bass,
-            trebleMag = treble,
-            leftFlux = bass,
-            rightFlux = treble,
-            rawBars = bars
+
+        val isKick = frac < 0.18f
+        val isSnare = (beatIdx % 2 == 1) && frac < 0.20f
+        val isOffHat = frac in 0.48f..0.64f
+
+        val bassE = (if (isKick) 78f else 14f) * sectionGain
+        val midE = (if (isSnare) 64f else 16f) * sectionGain
+        val highE = (if (isOffHat) 62f else 14f) * sectionGain
+        val stereoSwap = beatIdx % 2 == 0
+        val leftE = if (stereoSwap) bassE * 0.95f else midE * 0.85f
+        val rightE = if (!stereoSwap) bassE * 0.95f else highE * 0.95f
+
+        val frame = AudioFrameFeatures(
+            timestampMs = SystemClock.elapsedRealtime(),
+            bassFlux = if (isKick) bassE * 1.1f else 4f,
+            midFlux = if (isSnare) midE * 1.05f else 4f,
+            highFlux = if (isOffHat) highE * 1.05f else 4f,
+            bassEnergy = bassE,
+            midEnergy = midE,
+            highEnergy = highE,
+            leftEnergy = leftE,
+            rightEnergy = rightE,
+            totalEnergy = (bassE + midE + highE) / 3f
         )
+        val bars = buildSimulatedBars(bassE, midE, highE, leftE, rightE)
+        applySmartDecision(frame, bars)
     }
 
     private fun buildSimulatedBars(
         bass: Float,
-        treble: Float,
+        mid: Float,
+        high: Float,
         left: Float,
         right: Float
     ): List<Float> {
         return List(24) { i ->
             val ratio = i / 23f
-            val base = bass * (1f - ratio) + treble * ratio
+            val band = when {
+                ratio < 0.35f -> bass * (1f - ratio * 0.4f) + mid * (ratio * 0.35f)
+                ratio < 0.7f -> mid * 0.85f + bass * 0.15f + high * ((ratio - 0.35f) * 0.45f)
+                else -> high * 0.9f + mid * 0.15f
+            }
             val stereoMod = if (i % 2 == 0) left else right
-            ((base * 0.7f + stereoMod * 0.3f) / 100f).coerceIn(0.04f, 1f)
+            ((band * 0.74f + stereoMod * 0.26f) / 100f).coerceIn(0.05f, 1f)
         }
     }
 
@@ -426,15 +509,20 @@ class MusicSyncEngine(
             return s / (range.last - range.first + 1)
         }
 
-        val bassRange = bandRange(40f, 150f)
-        val highRange = bandRange(1500f, 6000f)
+        val bassRange = bandRange(40f, 125f)
+        val midRange = bandRange(200f, 1200f)
+        val highRange = bandRange(2000f, 6500f)
 
         val bassFlux = bandFlux(bassRange)
+        val midFlux = bandFlux(midRange)
         val highFlux = bandFlux(highRange)
-        val bassAvg = bandAvg(bassRange)
-        val highAvg = bandAvg(highRange)
 
-        // Build 24 visual spectrum bars logarithmically
+        val bassAvg = bandAvg(bassRange)
+        val midAvg = bandAvg(midRange)
+        val highAvg = bandAvg(highRange)
+        val totalEnergy = bassAvg * 0.45f + midAvg * 0.35f + highAvg * 0.20f
+
+        // Build 24 visual spectrum bars covering musically active spectrum
         val bars = List(24) { idx ->
             val start = (idx * (n / 3) / 24).coerceIn(1, n - 1)
             val end = (((idx + 1) * (n / 3)) / 24).coerceIn(start, n - 1)
@@ -446,113 +534,59 @@ class MusicSyncEngine(
 
         prevSpectrum = magnitudes
 
-        updateSpectrumAndBeat(
-            bassMag = bassFlux,
-            trebleMag = highFlux,
-            leftFlux = bassFlux * 0.85f + highFlux * 0.25f,
-            rightFlux = highFlux * 0.85f + bassFlux * 0.25f,
-            rawBars = bars,
-            bassEnergyGate = bassAvg > 18f,
-            highEnergyGate = highAvg > 14f
+        val frame = AudioFrameFeatures(
+            timestampMs = SystemClock.elapsedRealtime(),
+            bassFlux = bassFlux,
+            midFlux = midFlux,
+            highFlux = highFlux,
+            bassEnergy = bassAvg,
+            midEnergy = midAvg,
+            highEnergy = highAvg,
+            leftEnergy = bassFlux * 0.72f + midFlux * 0.45f,
+            rightEnergy = highFlux * 0.72f + midFlux * 0.45f,
+            totalEnergy = totalEnergy
         )
+        applySmartDecision(frame, bars)
     }
 
-    private fun updateSpectrumAndBeat(
-        bassMag: Float,
-        trebleMag: Float,
-        leftFlux: Float,
-        rightFlux: Float,
-        rawBars: List<Float>,
-        bassEnergyGate: Boolean = bassMag > 14f,
-        highEnergyGate: Boolean = trebleMag > 12f
-    ) {
-        val now = SystemClock.elapsedRealtime()
-        val kFactor = 2.4f - currentSettings.sensitivity * 0.018f
-
-        if (!currentSettings.stereoMode) {
-            val fluxes = floatArrayOf(bassMag, trebleMag)
-            val gates = booleanArrayOf(bassEnergyGate, highEnergyGate)
-            val minGap = longArrayOf(150L, 90L)
-            val holdMs = longArrayOf(110L, 80L)
-
-            for (ch in 0..1) {
-                val h = fluxHistory[ch]
-                val avg = if (h.isEmpty()) 0f else h.average().toFloat()
-                val variance = if (h.isEmpty()) 0f else h.map { (it - avg) * (it - avg) }.average().toFloat()
-                val sd = sqrt(variance)
-                val x = fluxes[ch]
-
-                if (h.size > 4 && x > avg + kFactor * sd + 2f && x > prevFlux[ch] &&
-                    now - lastOnTime[ch] > minGap[ch] && gates[ch]
-                ) {
-                    lastOnTime[ch] = now
-                    lampActive[ch] = true
-                } else if (lampActive[ch] && now - lastOnTime[ch] > holdMs[ch]) {
-                    lampActive[ch] = false
-                }
-
-                h.addLast(x)
-                if (h.size > 40) h.removeFirst()
-                prevFlux[ch] = x
-            }
-        } else {
-            val sep = currentSettings.separation / 100f
-            val x = if (currentSettings.swapChannels) {
-                floatArrayOf(rightFlux, leftFlux)
-            } else {
-                floatArrayOf(leftFlux, rightFlux)
-            }
-
-            fun threshold(deque: ArrayDeque<Float>): Float {
-                if (deque.isEmpty()) return 2f
-                val m = deque.average().toFloat()
-                val sd = sqrt(deque.map { (it - m) * (it - m) }.average().toFloat())
-                return m + kFactor * sd + 2f
-            }
-
-            val tc = threshold(stereoHistory[2])
-            for (ch in 0..1) {
-                val th = threshold(stereoHistory[ch]) * (1f - sep) + tc * sep
-                if (stereoHistory[ch].size > 4 && x[ch] > th && x[ch] > prevStereo[ch] &&
-                    now - lastOnTime[ch] > 110L
-                ) {
-                    lastOnTime[ch] = now
-                    lampActive[ch] = true
-                } else if (lampActive[ch] && now - lastOnTime[ch] > 100L) {
-                    lampActive[ch] = false
-                }
-                stereoHistory[ch].addLast(x[ch])
-                if (stereoHistory[ch].size > 40) stereoHistory[ch].removeFirst()
-                prevStereo[ch] = x[ch]
-            }
-            stereoHistory[2].addLast(max(x[0], x[1]))
-            if (stereoHistory[2].size > 40) stereoHistory[2].removeFirst()
-        }
-
+    private fun applySmartDecision(frame: AudioFrameFeatures, rawBars: List<Float>) {
         if (!_state.value.isPlaying) return
+        val decision = smartEngine.processFrame(frame, currentSettings)
 
         _state.value = _state.value.copy(
             spectrumBars = rawBars,
-            bassLevel = (bassMag / 80f).coerceIn(0f, 1f),
-            trebleLevel = (trebleMag / 80f).coerceIn(0f, 1f)
+            bassLevel = (frame.bassEnergy / 85f).coerceIn(0f, 1f),
+            midLevel = (frame.midEnergy / 80f).coerceIn(0f, 1f),
+            trebleLevel = (frame.highEnergy / 80f).coerceIn(0f, 1f),
+            detectedBpm = decision.detectedBpm,
+            beatConfidence = decision.beatConfidence,
+            energyPhase = decision.energyPhase,
+            activePattern = decision.activePattern,
+            beatInBar = decision.beatInBar,
+            beatFlashPulse = decision.beatFlashPulse,
+            lamp0Active = decision.ch0On,
+            lamp1Active = decision.ch1On,
+            normalizedEnergy = decision.normalizedEnergy
         )
 
-        setLampsIfChanged(lampActive[0], lampActive[1])
+        setLampsIfChanged(decision.ch0On, decision.ch1On)
     }
 
-    private fun setLampsIfChanged(c0: Boolean, c1: Boolean) {
+    private fun setLampsIfChanged(c0: Boolean, c1: Boolean, forceEmit: Boolean = false) {
+        if (!forceEmit && lampActive[0] == c0 && lampActive[1] == c1) return
         lampActive[0] = c0
         lampActive[1] = c1
         onLampStateChanged(c0, c1)
     }
 
     private fun resetAnalysisBuffers() {
-        fluxHistory.forEach { it.clear() }
-        stereoHistory.forEach { it.clear() }
-        prevFlux.fill(0f)
-        prevStereo.fill(0f)
+        smartEngine.reset()
         prevSpectrum.fill(0f)
-        lastOnTime.fill(0L)
+        prevWavBass = 0f
+        prevWavMid = 0f
+        prevWavHigh = 0f
+        prevWavLeft = 0f
+        prevWavRight = 0f
         lampActive.fill(false)
     }
 

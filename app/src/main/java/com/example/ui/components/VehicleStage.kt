@@ -92,8 +92,9 @@ import com.example.ui.theme.LocalCockpitTokens
 fun VehicleStage(
     vehicleType: VehicleType,
     carModel: CarModel = CarModel.PEUGEOT_405,
-    bikeModel: BikeModel = BikeModel.HONDA_125,
+    bikeModel: BikeModel = BikeModel.HONDA_CG125,
     bodyColor: CarBodyColor = CarBodyColor.WHITE,
+    bikePaintId: String = "orig",
     lamp0On: Boolean,
     lamp1On: Boolean,
     ch0Name: String,
@@ -108,6 +109,7 @@ fun VehicleStage(
     onSelectCarModel: ((CarModel) -> Unit)? = null,
     onSelectBikeModel: ((BikeModel) -> Unit)? = null,
     onSelectBodyColor: ((CarBodyColor) -> Unit)? = null,
+    onSelectBikePaintId: ((String) -> Unit)? = null,
     onSelectSignalColor: ((TurnSignalColor) -> Unit)? = null,
     onHeadModeChange: ((Int) -> Unit)? = null,
     onToggleFog: (() -> Unit)? = null,
@@ -121,33 +123,17 @@ fun VehicleStage(
     onWelcomeShow: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    // Crisp automotive LED rise (14ms) & fast optical decay (24ms) so 45-70ms Police pulses stay razor sharp
-    val ch0Glow by animateFloatAsState(
-        targetValue = if (lamp0On) 1f else 0f,
-        animationSpec = tween(
-            durationMillis = if (lamp0On) 14 else 24,
-            easing = FastOutSlowInEasing
-        ),
-        label = "ch0Glow"
-    )
-    val ch1Glow by animateFloatAsState(
-        targetValue = if (lamp1On) 1f else 0f,
-        animationSpec = tween(
-            durationMillis = if (lamp1On) 14 else 24,
-            easing = FastOutSlowInEasing
-        ),
-        label = "ch1Glow"
-    )
-
     val tokens = LocalCockpitTokens.current
-    val vehicleStageTag = if (vehicleType == VehicleType.CAR) {
-        "${carModel.labelFa} · ${bodyColor.labelFa}"
-    } else {
-        "نمای عقب ${bikeModel.labelFa}"
+    val is3DBike = vehicleType == VehicleType.BIKE && bikeModel.is3D
+    val is3DStage = vehicleType == VehicleType.CAR || is3DBike
+    val vehicleStageTag = when {
+        vehicleType == VehicleType.CAR -> "${carModel.labelFa} · ${bodyColor.labelFa}"
+        is3DBike -> "${bikeModel.labelFa} · سه‌بعدی"
+        else -> "نمای عقب ${bikeModel.labelFa}"
     }
 
     var controlsExpanded by rememberSaveable { mutableStateOf(false) }
-    val hasShowroomLightControls = vehicleType == VehicleType.CAR && (
+    val hasShowroomLightControls = is3DStage && (
         onHeadModeChange != null ||
             onToggleFog != null ||
             onToggleBrake != null ||
@@ -191,14 +177,14 @@ fun VehicleStage(
                     .fillMaxWidth()
                     .then(
                         when {
-                            isFullscreen && vehicleType == VehicleType.CAR -> Modifier.weight(1f)
-                            vehicleType == VehicleType.CAR -> Modifier.height(228.dp)
+                            isFullscreen && is3DStage -> Modifier.weight(1f)
+                            is3DStage -> Modifier.height(228.dp)
                             else -> Modifier.height(166.dp)
                         }
                     )
                     .clip(RoundedCornerShape(18.dp))
                     .background(
-                        if (vehicleType == VehicleType.CAR) {
+                        if (is3DStage) {
                             Brush.verticalGradient(
                                 colors = listOf(
                                     Color(0xFF050810),
@@ -215,21 +201,55 @@ fun VehicleStage(
                         }
                     )
             ) {
-                if (vehicleType == VehicleType.CAR) {
-                    Car3DShowroomView(
-                        carModel = carModel,
-                        bodyColor = bodyColor,
-                        signalColor = signalColor,
-                        lamp0On = lamp0On,
-                        lamp1On = lamp1On,
-                        showroomLight = showroomLight,
-                        activeEffectPattern = activeEffectPattern,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        drawStageGrid()
-                        drawMotorcycleRear(ch0Glow, ch1Glow, bikeModel, signalColor)
+                when {
+                    vehicleType == VehicleType.CAR -> {
+                        Car3DShowroomView(
+                            carModel = carModel,
+                            bodyColor = bodyColor,
+                            signalColor = signalColor,
+                            lamp0On = lamp0On,
+                            lamp1On = lamp1On,
+                            showroomLight = showroomLight,
+                            activeEffectPattern = activeEffectPattern,
+                            isCompact = !isFullscreen,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    is3DBike -> {
+                        Bike3DShowroomView(
+                            bikeModel = bikeModel,
+                            paintKey = bikePaintId,
+                            signalColor = signalColor,
+                            lamp0On = lamp0On,
+                            lamp1On = lamp1On,
+                            showroomLight = showroomLight,
+                            activeEffectPattern = activeEffectPattern,
+                            isCompact = !isFullscreen,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    else -> {
+                        // Crisp automotive LED rise (14ms) & fast optical decay (24ms) for 2D motorcycle preview
+                        val ch0Glow by animateFloatAsState(
+                            targetValue = if (lamp0On) 1f else 0f,
+                            animationSpec = tween(
+                                durationMillis = if (lamp0On) 14 else 24,
+                                easing = FastOutSlowInEasing
+                            ),
+                            label = "ch0Glow"
+                        )
+                        val ch1Glow by animateFloatAsState(
+                            targetValue = if (lamp1On) 1f else 0f,
+                            animationSpec = tween(
+                                durationMillis = if (lamp1On) 14 else 24,
+                                easing = FastOutSlowInEasing
+                            ),
+                            label = "ch1Glow"
+                        )
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            drawStageGrid()
+                            drawMotorcycleRear(ch0Glow, ch1Glow, bikeModel, signalColor)
+                        }
                     }
                 }
 
@@ -284,7 +304,7 @@ fun VehicleStage(
                         }
                     }
 
-                    if (vehicleType == VehicleType.CAR && onToggleFullscreen != null) {
+                    if (is3DStage && onToggleFullscreen != null) {
                         IconButton(
                             onClick = onToggleFullscreen,
                             modifier = Modifier.testTag("toggle_fullscreen_showroom")
@@ -338,6 +358,12 @@ fun VehicleStage(
                     onSelectColor = onSelectBodyColor
                 )
                 Spacer(modifier = Modifier.height(2.dp))
+            } else if (is3DBike && onSelectBikePaintId != null) {
+                BikeBodyColorStrip(
+                    selectedPaintId = bikePaintId,
+                    onSelectPaintId = onSelectBikePaintId
+                )
+                Spacer(modifier = Modifier.height(2.dp))
             }
 
             if (hasShowroomLightControls) {
@@ -359,6 +385,7 @@ fun VehicleStage(
                         carModel = carModel,
                         showroomLight = showroomLight,
                         isFullscreen = isFullscreen,
+                        isBikeMode = is3DBike,
                         onHeadModeChange = onHeadModeChange,
                         onToggleFog = onToggleFog,
                         onToggleBrake = onToggleBrake,
@@ -481,6 +508,77 @@ private fun CarBodyColorStrip(
 }
 
 @Composable
+private fun BikeBodyColorStrip(
+    selectedPaintId: String,
+    onSelectPaintId: (String) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = "رنگ بدنه:",
+            style = MaterialTheme.typography.labelSmall,
+            color = Color(0xFF9BA8BE)
+        )
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ShowroomActionChip(
+                label = "رنگ اصلی",
+                selected = selectedPaintId == "orig",
+                accent = LedAmber,
+                testTag = "bike_color_orig",
+                onClick = { onSelectPaintId("orig") }
+            )
+            CarBodyColor.entries.forEach { paint ->
+                val selected = selectedPaintId == paint.id
+                val swatchColor = Color(paint.swatchArgb)
+                val isLightSwatch = paint == CarBodyColor.WHITE || paint == CarBodyColor.SILVER || paint == CarBodyColor.CHAMPAGNE
+                Box(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(CircleShape)
+                        .clickable { onSelectPaintId(paint.id) }
+                        .testTag("bike_color_${paint.id}")
+                        .semantics {
+                            contentDescription = "رنگ بدنه موتور ${paint.labelFa}"
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(swatchColor)
+                            .border(
+                                width = if (selected) 2.2.dp else 1.dp,
+                                color = if (selected) LedAmber else Color(0xFF3E4E68),
+                                shape = CircleShape
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (selected) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = null,
+                                tint = if (isLightSwatch) Color(0xFF0A1220) else Color.White,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ShowroomControlsHeaderBar(
     headMode: Int,
     expanded: Boolean,
@@ -570,6 +668,7 @@ fun ShowroomLightAndCameraPanel(
     showroomLight: ShowroomLightState,
     isFullscreen: Boolean,
     showFlashChip: Boolean = isFullscreen,
+    isBikeMode: Boolean = false,
     onHeadModeChange: ((Int) -> Unit)?,
     onToggleFog: (() -> Unit)?,
     onToggleBrake: (() -> Unit)?,
@@ -639,7 +738,7 @@ fun ShowroomLightAndCameraPanel(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (onToggleFog != null) {
+            if (!isBikeMode && onToggleFog != null) {
                 ShowroomActionChip(
                     label = if (carModel.hasFog) "مه‌شکن" else "مه‌شکن (ندارد)",
                     selected = showroomLight.fogOn && carModel.hasFog,
@@ -658,7 +757,7 @@ fun ShowroomLightAndCameraPanel(
                     onClick = onToggleBrake
                 )
             }
-            if (onToggleReverse != null) {
+            if (!isBikeMode && onToggleReverse != null) {
                 ShowroomActionChip(
                     label = "دنده عقب",
                     selected = showroomLight.reverseOn,
@@ -667,7 +766,7 @@ fun ShowroomLightAndCameraPanel(
                     onClick = onToggleReverse
                 )
             }
-            if (onToggleDrive != null) {
+            if (!isBikeMode && onToggleDrive != null) {
                 ShowroomActionChip(
                     label = "چرخ‌ها",
                     selected = showroomLight.driveOn,
@@ -994,6 +1093,20 @@ private fun BikeModelSelectorStrip(
                             color = if (selected) LedAmber else Color(0xFF9BA8BE),
                             maxLines = 1
                         )
+                        if (model.is3D) {
+                            Surface(
+                                shape = RoundedCornerShape(4.dp),
+                                color = if (selected) LedAmber.copy(alpha = 0.24f) else LedCyan.copy(alpha = 0.16f)
+                            ) {
+                                Text(
+                                    text = "3D",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (selected) LedAmber else LedCyan,
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1094,16 +1207,16 @@ private fun DrawScope.drawMotorcycleRear(
     }
 
     val tireWidthFactor = when (bikeModel) {
-        BikeModel.HONDA_125 -> 0.112f
         BikeModel.PULSAR_NS -> 0.140f
         BikeModel.SCOOTER_CLICK -> 0.125f
         BikeModel.SPORT_RACING -> 0.165f
+        else -> 0.112f
     }
     val lampSpanX = when (bikeModel) {
-        BikeModel.HONDA_125 -> 0.20f
         BikeModel.PULSAR_NS -> 0.21f
         BikeModel.SCOOTER_CLICK -> 0.165f
         BikeModel.SPORT_RACING -> 0.19f
+        else -> 0.20f
     }
 
     if (ch0Glow > 0.01f) {
@@ -1183,15 +1296,6 @@ private fun DrawScope.drawMotorcycleRear(
     )
 
     val tailPath = when (bikeModel) {
-        BikeModel.HONDA_125 -> Path().apply {
-            moveTo(cx - w * 0.115f, h * 0.35f)
-            lineTo(cx - w * 0.095f, h * 0.24f)
-            lineTo(cx + w * 0.095f, h * 0.24f)
-            lineTo(cx + w * 0.115f, h * 0.35f)
-            lineTo(cx + w * 0.09f, h * 0.48f)
-            lineTo(cx - w * 0.09f, h * 0.48f)
-            close()
-        }
         BikeModel.SCOOTER_CLICK -> Path().apply {
             moveTo(cx - w * 0.17f, h * 0.36f)
             lineTo(cx - w * 0.12f, h * 0.22f)
@@ -1217,6 +1321,15 @@ private fun DrawScope.drawMotorcycleRear(
             lineTo(cx + w * 0.135f, h * 0.36f)
             lineTo(cx + w * 0.095f, h * 0.50f)
             lineTo(cx - w * 0.095f, h * 0.50f)
+            close()
+        }
+        else -> Path().apply {
+            moveTo(cx - w * 0.115f, h * 0.35f)
+            lineTo(cx - w * 0.095f, h * 0.24f)
+            lineTo(cx + w * 0.095f, h * 0.24f)
+            lineTo(cx + w * 0.115f, h * 0.35f)
+            lineTo(cx + w * 0.09f, h * 0.48f)
+            lineTo(cx - w * 0.09f, h * 0.48f)
             close()
         }
     }

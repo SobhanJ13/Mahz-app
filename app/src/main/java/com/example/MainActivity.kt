@@ -199,12 +199,14 @@ private fun MahzRootApp(
     }
 
     var isShowroomFullscreen by rememberSaveable { mutableStateOf(false) }
+    val supports3DShowroom = uiState.settings.vehicleType == VehicleType.CAR ||
+        uiState.settings.bikeModel.is3D
     val isCarMainFullscreen = isShowroomFullscreen &&
         uiState.destination == AppDestination.MAIN &&
-        uiState.settings.vehicleType == VehicleType.CAR
+        supports3DShowroom
 
-    LaunchedEffect(uiState.destination, uiState.settings.vehicleType) {
-        if (uiState.destination != AppDestination.MAIN || uiState.settings.vehicleType != VehicleType.CAR) {
+    LaunchedEffect(uiState.destination, supports3DShowroom) {
+        if (uiState.destination != AppDestination.MAIN || !supports3DShowroom) {
             isShowroomFullscreen = false
         }
     }
@@ -352,11 +354,13 @@ private fun MahzRootApp(
                                     carModel = uiState.pendingCarModel,
                                     bikeModel = uiState.pendingBikeModel,
                                     bodyColor = uiState.settings.carBodyColor,
+                                    bikePaintId = uiState.settings.bikePaintId,
                                     signalColor = uiState.settings.turnSignalColor,
                                     showroomLight = uiState.showroomLight,
                                     onSelectCarModel = viewModel::selectPendingCarModel,
                                     onSelectBikeModel = viewModel::selectPendingBikeModel,
                                     onSelectBodyColor = viewModel::selectCarBodyColor,
+                                    onSelectBikePaintId = viewModel::selectBikePaintId,
                                     onSelectSignalColor = viewModel::selectTurnSignalColor,
                                     onHeadModeChange = viewModel::setShowroomHeadlightMode,
                                     onToggleFog = viewModel::toggleShowroomFogLight,
@@ -379,6 +383,7 @@ private fun MahzRootApp(
                                         carModel = uiState.pendingCarModel,
                                         bikeModel = uiState.pendingBikeModel,
                                         bodyColor = uiState.settings.carBodyColor,
+                                        bikePaintId = uiState.settings.bikePaintId,
                                         lamp0On = lamps.lamp0On,
                                         lamp1On = lamps.lamp1On,
                                         ch0Name = uiState.pendingCh0Name,
@@ -521,7 +526,11 @@ private fun LiveVehicleStageBanner(
     val effectPattern by viewModel.activeEffectPattern.collectAsStateWithLifecycle()
     val playbackState by viewModel.musicEngine.state.collectAsStateWithLifecycle()
     val stageLabel = when {
-        playbackState.isPlaying -> "همگام با موزیک"
+        playbackState.isPlaying -> {
+            val pat = playbackState.activePattern.labelFa
+            if (playbackState.detectedBpm > 0) "$pat · ${playbackState.detectedBpm} BPM"
+            else "ریتم هوشمند · $pat"
+        }
         uiState.builder.isPreviewing -> "پیش‌نمایش سازنده"
         uiState.activeEffectName == "__handshake__" -> "متصل شد ✓"
         uiState.activeEffectName == "__composer__" -> "افکت ترکیبی (${uiState.composerItems.size})"
@@ -539,6 +548,7 @@ private fun LiveVehicleStageBanner(
             carModel = uiState.settings.carModel,
             bikeModel = uiState.settings.bikeModel,
             bodyColor = uiState.settings.carBodyColor,
+            bikePaintId = uiState.settings.bikePaintId,
             lamp0On = lamps.lamp0On,
             lamp1On = lamps.lamp1On,
             ch0Name = uiState.settings.channel0Name,
@@ -666,6 +676,7 @@ private fun MainDashboardContent(
                         onToggleDemo = viewModel::toggleDemoModeFromMain,
                         onThemeChange = viewModel::setThemeMode,
                         onBodyColorChange = viewModel::selectCarBodyColor,
+                        onBikePaintChange = viewModel::selectBikePaintId,
                         onSignalColorChange = viewModel::selectTurnSignalColor,
                         showroomLight = uiState.showroomLight,
                         onHeadModeChange = viewModel::setShowroomHeadlightMode,

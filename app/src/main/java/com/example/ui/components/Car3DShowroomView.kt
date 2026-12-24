@@ -35,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,6 +51,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.model.BikeModel
 import com.example.model.CarBodyColor
 import com.example.model.CarModel
 import com.example.model.ShowroomLightState
@@ -59,10 +61,13 @@ import com.example.ui.theme.LedCyan
 import com.example.ui.theme.StatusOffline
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
+import java.util.zip.GZIPInputStream
 
 private const val SHOWROOM_HOST = "appassets.androidplatform.net"
 private const val SHOWROOM_ENTRY_URL = "https://$SHOWROOM_HOST/assets/showroom/index.html"
+private const val BIKE_SHOWROOM_ENTRY_URL = "https://$SHOWROOM_HOST/assets/showroom/bikes.html"
 
 private class ShowroomJsBridge(
     private val mainHandler: Handler,
@@ -92,7 +97,6 @@ private class ShowroomJsBridge(
     }
 }
 
-@SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
 @Composable
 fun Car3DShowroomView(
     carModel: CarModel,
@@ -102,9 +106,71 @@ fun Car3DShowroomView(
     lamp1On: Boolean,
     showroomLight: ShowroomLightState,
     activeEffectPattern: ActiveEffectPattern? = null,
+    isCompact: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
+    key(SHOWROOM_ENTRY_URL) {
+        ShowroomWebView(
+            entryUrl = SHOWROOM_ENTRY_URL,
+            modelKey = carModel.glbKey,
+            paintKey = bodyColor.id,
+            hasFog = carModel.hasFog,
+            signalColor = signalColor,
+            lamp0On = lamp0On,
+            lamp1On = lamp1On,
+            showroomLight = showroomLight,
+            activeEffectPattern = activeEffectPattern,
+            isCompact = isCompact,
+            modifier = modifier
+        )
+    }
+}
+
+@Composable
+fun Bike3DShowroomView(
+    bikeModel: BikeModel,
+    paintKey: String,
+    signalColor: TurnSignalColor,
+    lamp0On: Boolean,
+    lamp1On: Boolean,
+    showroomLight: ShowroomLightState,
+    activeEffectPattern: ActiveEffectPattern? = null,
+    isCompact: Boolean = true,
+    modifier: Modifier = Modifier
+) {
+    val modelKey = bikeModel.glbKey ?: return
+    key(BIKE_SHOWROOM_ENTRY_URL) {
+        ShowroomWebView(
+            entryUrl = BIKE_SHOWROOM_ENTRY_URL,
+            modelKey = modelKey,
+            paintKey = paintKey.ifBlank { "orig" },
+            hasFog = false,
+            signalColor = signalColor,
+            lamp0On = lamp0On,
+            lamp1On = lamp1On,
+            showroomLight = showroomLight,
+            activeEffectPattern = activeEffectPattern,
+            isCompact = isCompact,
+            modifier = modifier
+        )
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
+@Composable
+private fun ShowroomWebView(
+    entryUrl: String,
+    modelKey: String,
+    paintKey: String,
+    hasFog: Boolean,
+    signalColor: TurnSignalColor,
+    lamp0On: Boolean,
+    lamp1On: Boolean,
+    showroomLight: ShowroomLightState,
+    activeEffectPattern: ActiveEffectPattern? = null,
+    isCompact: Boolean = true,
+    modifier: Modifier = Modifier
+) {
     val lifecycleOwner = LocalLifecycleOwner.current
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
 
@@ -133,7 +199,8 @@ fun Car3DShowroomView(
                         ViewGroup.LayoutParams.MATCH_PARENT
                     )
                     setBackgroundColor(AndroidColor.parseColor("#050810"))
-                    setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                    // Avoid extra offscreen GPU layer copy; Chromium already composites with hardware acceleration.
+                    setLayerType(View.LAYER_TYPE_NONE, null)
                     isVerticalScrollBarEnabled = false
                     isHorizontalScrollBarEnabled = false
                     overScrollMode = View.OVER_SCROLL_NEVER
@@ -199,14 +266,23 @@ fun Car3DShowroomView(
                             if (assetPath.contains("..")) return null
 
                             return runCatching {
-                                val stream = appCtx.assets.open(assetPath)
+                                val stream = if (assetPath.equals("showroom/models/sh150.bin", ignoreCase = true)) {
+                                    BufferedInputStream(
+                                        GZIPInputStream(BufferedInputStream(appCtx.assets.open("showroom/models/sh150.bin.gz"), 32768)),
+                                        65536
+                                    )
+                                } else {
+                                    BufferedInputStream(appCtx.assets.open(assetPath), 65536)
+                                }
+                                val mime = guessAssetMimeType(assetPath)
+                                val encoding = if (isTextMimeType(mime)) "UTF-8" else null
                                 val headers = mapOf(
                                     "Access-Control-Allow-Origin" to "*",
-                                    "Cache-Control" to "private, max-age=3600"
+                                    "Cache-Control" to "private, max-age=86400, immutable"
                                 )
                                 WebResourceResponse(
-                                    guessAssetMimeType(assetPath),
-                                    "UTF-8",
+                                    mime,
+                                    encoding,
                                     200,
                                     "OK",
                                     headers,
@@ -225,7 +301,7 @@ fun Car3DShowroomView(
                         }
                     }
 
-                    loadUrl(SHOWROOM_ENTRY_URL)
+                    loadUrl(entryUrl)
                     webViewRef = this
                 }
             }
@@ -283,10 +359,17 @@ fun Car3DShowroomView(
         }
     }
 
+    LaunchedEffect(engineReady, isCompact) {
+        val webView = webViewRef ?: return@LaunchedEffect
+        if (!engineReady) return@LaunchedEffect
+        webView.evaluateJavascript("window.mahzSetCompactMode && window.mahzSetCompactMode($isCompact);", null)
+    }
+
     LaunchedEffect(
         engineReady,
-        carModel,
-        bodyColor,
+        modelKey,
+        paintKey,
+        hasFog,
         signalColor,
         showroomLight.headMode,
         showroomLight.fogOn,
@@ -300,11 +383,11 @@ fun Car3DShowroomView(
         val webView = webViewRef ?: return@LaunchedEffect
         if (!engineReady) return@LaunchedEffect
         val payload = JSONObject().apply {
-            put("model", carModel.glbKey)
-            put("paint", bodyColor.id)
+            put("model", modelKey)
+            put("paint", paintKey)
             put("signalColor", signalColor.id)
             put("headMode", showroomLight.headMode)
-            put("fogOn", showroomLight.fogOn && carModel.hasFog)
+            put("fogOn", showroomLight.fogOn && hasFog)
             put("brakeOn", showroomLight.brakeOn)
             put("revOn", showroomLight.reverseOn)
             put("driveOn", showroomLight.driveOn)
@@ -396,11 +479,18 @@ fun Car3DShowroomView(
     }
 }
 
+private fun isTextMimeType(mime: String): Boolean =
+    mime.startsWith("text/") ||
+        mime == "application/javascript" ||
+        mime == "application/json"
+
 private fun guessAssetMimeType(path: String): String = when {
     path.endsWith(".html", ignoreCase = true) -> "text/html"
     path.endsWith(".js", ignoreCase = true) -> "application/javascript"
     path.endsWith(".mjs", ignoreCase = true) -> "application/javascript"
     path.endsWith(".glb", ignoreCase = true) -> "model/gltf-binary"
+    path.endsWith(".bin", ignoreCase = true) -> "application/octet-stream"
+    path.endsWith(".wasm", ignoreCase = true) -> "application/wasm"
     path.endsWith(".css", ignoreCase = true) -> "text/css"
     path.endsWith(".json", ignoreCase = true) -> "application/json"
     path.endsWith(".png", ignoreCase = true) -> "image/png"

@@ -83,15 +83,39 @@ enum class BikeModel(
     val id: String,
     val labelFa: String,
     val shortLabelFa: String,
-    val subtitleFa: String
+    val subtitleFa: String,
+    val glbKey: String? = null
 ) {
-    HONDA_125("honda_125", "هوندا ۱۲۵", "هوندا ۱۲۵", "موتور کلاسیک شهری با چراغ و راهنمای جدا"),
+    HONDA_CG125(
+        id = "honda_cg125",
+        labelFa = "هوندا CG125",
+        shortLabelFa = "CG125",
+        subtitleFa = "مدل سه‌بعدی کلاسیک با چراغ و راهنمای واقعی",
+        glbKey = "cg125"
+    ),
+    HONDA_CBR600F(
+        id = "honda_cbr600f",
+        labelFa = "هوندا CBR600F",
+        shortLabelFa = "CBR600F",
+        subtitleFa = "مدل سه‌بعدی سوپراسپرت با جفت چراغ جلو",
+        glbKey = "cbr"
+    ),
+    HONDA_SH150I(
+        id = "honda_sh150i",
+        labelFa = "هوندا SH 150i",
+        shortLabelFa = "SH 150i",
+        subtitleFa = "مدل سه‌بعدی اسکوتر با چراغ LED اصلی",
+        glbKey = "sh150"
+    ),
+    HONDA_125("honda_125", "هوندا ۱۲۵ (ساده)", "هوندا ۱۲۵", "موتور کلاسیک شهری با چراغ و راهنمای جدا"),
     PULSAR_NS("pulsar_ns", "پالس NS / آپاچی", "پالس NS", "نیکد اسپرت با چراغ عقب دوتکه"),
     SCOOTER_CLICK("scooter_click", "اسکوتر / کلیک", "اسکوتر", "اسکوتر شهری با چراغ عقب یکپارچه"),
     SPORT_RACING("sport_racing", "موتور ریس", "ریس", "سوپراسپرت با دم تیز و راهنمای جمع‌وجور");
 
+    val is3D: Boolean get() = glbKey != null
+
     companion object {
-        fun fromId(id: String?): BikeModel = entries.firstOrNull { it.id == id } ?: HONDA_125
+        fun fromId(id: String?): BikeModel = entries.firstOrNull { it.id == id } ?: HONDA_CG125
     }
 }
 
@@ -181,14 +205,87 @@ data class EffectSequenceItem(
     val totalDurationMs: Int get() = effect.totalDurationMs * safeRepeat
 }
 
+enum class RhythmEngineMode(
+    val id: String,
+    val labelFa: String,
+    val shortLabelFa: String,
+    val descriptionFa: String
+) {
+    SMART_AUTO(
+        id = "smart_auto",
+        labelFa = "هوشمند خودکار",
+        shortLabelFa = "هوشمند",
+        descriptionFa = "تشخیص BPM، دراپ و اوج‌گیری با چرخش خودکار الگوهای جفت، چپ‌وراست و رگبار"
+    ),
+    SMART_BOTH(
+        id = "smart_both",
+        labelFa = "جفت کوبنده",
+        shortLabelFa = "جفت",
+        descriptionFa = "تمرکز روی کوبش هم‌زمان دو چراغ روی ضرب اصلی و تفکیک چپ‌وراست در فینیش‌ها"
+    ),
+    SMART_ALTERNATE(
+        id = "smart_alternate",
+        labelFa = "چپ و راست ریتمیک",
+        shortLabelFa = "چپ/راست",
+        descriptionFa = "الگوهای رفت‌وبرگشتی و دوتایی قفل‌شده روی ریتم با ضربه جفت در دراپ‌ها"
+    ),
+    SMART_CLUB(
+        id = "smart_club",
+        labelFa = "کلاب پرانرژی",
+        shortLabelFa = "کلاب",
+        descriptionFa = "ریتم تندتر با ضربات نیم‌ضرب، رگبارهای هماهنگ و واکنش سریع روی اوج آهنگ"
+    ),
+    STEREO_LR(
+        id = "stereo_lr",
+        labelFa = "استریو چپ/راست",
+        shortLabelFa = "استریو",
+        descriptionFa = "واکنش مستقیم هر چراغ به صدای واقعی کانال چپ یا راست آهنگ"
+    );
+
+    companion object {
+        fun fromId(id: String?): RhythmEngineMode = entries.firstOrNull { it.id == id } ?: SMART_AUTO
+    }
+}
+
+enum class MusicEnergyPhase(val id: String, val labelFa: String) {
+    QUIET("quiet", "آرام"),
+    BREAKDOWN("breakdown", "ملایم"),
+    GROOVE("groove", "ریتم اصلی"),
+    BUILDUP("buildup", "اوج‌گیری"),
+    DROP("drop", "دراپ")
+}
+
+enum class ChoreoPattern(val id: String, val labelFa: String) {
+    IDLE("idle", "آماده"),
+    SLOW_BREATHE("slow_breathe", "تنفس نرم"),
+    BOTH_IMPACT("both_impact", "جفت کوبنده"),
+    PING_PONG("ping_pong", "چپ و راست"),
+    DOUBLE_PAIR("double_pair", "دوتایی چپ/راست"),
+    BOTH_AND_SPLIT("both_and_split", "جفت + تفکیک"),
+    CALL_RESPONSE("call_response", "ضرب و پاسخ"),
+    BUILD_ACCEL("build_accel", "موج اوج‌گیری"),
+    STUTTER_DROP("stutter_drop", "رگبار دراپ"),
+    BAR_FILL("bar_fill", "فینیش میزان"),
+    STEREO_DIRECT("stereo_direct", "تفکیک استریو")
+}
+
 data class MusicSettings(
     val sensitivity: Int = 60,
+    val energyBias: Int = 65,
+    val rhythmMode: RhythmEngineMode = RhythmEngineMode.SMART_AUTO,
     val stereoMode: Boolean = false,
     val separation: Int = 60,
     val swapChannels: Boolean = false,
     val shuffle: Boolean = false,
     val repeatAll: Boolean = true
-)
+) {
+    val effectiveMode: RhythmEngineMode
+        get() = if (stereoMode && rhythmMode != RhythmEngineMode.STEREO_LR) {
+            RhythmEngineMode.STEREO_LR
+        } else {
+            rhythmMode
+        }
+}
 
 data class AudioTrackItem(
     val id: String,

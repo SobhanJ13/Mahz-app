@@ -97,6 +97,7 @@ fun SettingsTab(
     onToggleDemo: () -> Unit,
     onThemeChange: (ThemeMode) -> Unit,
     onBodyColorChange: (CarBodyColor) -> Unit = {},
+    onBikePaintChange: (String) -> Unit = {},
     onSignalColorChange: (TurnSignalColor) -> Unit = {},
     showroomLight: ShowroomLightState = ShowroomLightState(),
     onHeadModeChange: ((Int) -> Unit)? = null,
@@ -385,10 +386,80 @@ fun SettingsTab(
                             FilterChip(
                                 selected = bikeChoice == model,
                                 onClick = { bikeChoice = model },
-                                label = { Text(model.shortLabelFa) },
+                                label = {
+                                    Text(if (model.is3D) "${model.shortLabelFa} • 3D" else model.shortLabelFa)
+                                },
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.testTag("settings_bike_${model.id}")
                             )
+                        }
+                    }
+
+                    if (bikeChoice.is3D) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        val bikeColorLabel = if (settings.bikePaintId == "orig") {
+                            "رنگ اصلی"
+                        } else {
+                            CarBodyColor.fromId(settings.bikePaintId).labelFa
+                        }
+                        Text(
+                            text = "رنگ بدنه موتور ($bikeColorLabel)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            FilterChip(
+                                selected = settings.bikePaintId == "orig",
+                                onClick = { onBikePaintChange("orig") },
+                                label = { Text("رنگ اصلی") },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.testTag("settings_bike_color_orig")
+                            )
+                            CarBodyColor.entries.forEach { paint ->
+                                val selected = settings.bikePaintId == paint.id
+                                val swatchColor = Color(paint.swatchArgb)
+                                val isLightSwatch = paint == CarBodyColor.WHITE || paint == CarBodyColor.SILVER || paint == CarBodyColor.CHAMPAGNE
+                                Box(
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(CircleShape)
+                                        .clickable { onBikePaintChange(paint.id) }
+                                        .testTag("settings_bike_color_${paint.id}")
+                                        .semantics {
+                                            contentDescription = "رنگ بدنه موتور ${paint.labelFa}"
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(30.dp)
+                                            .clip(CircleShape)
+                                            .background(swatchColor)
+                                            .border(
+                                                width = if (selected) 2.2.dp else 1.dp,
+                                                color = if (selected) LedAmber else MaterialTheme.colorScheme.outline,
+                                                shape = CircleShape
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (selected) {
+                                            Icon(
+                                                imageVector = Icons.Default.Check,
+                                                contentDescription = null,
+                                                tint = if (isLightSwatch) Color(0xFF0A1220) else Color.White,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -514,8 +585,8 @@ fun SettingsTab(
             }
         }
 
-        // Showroom Lights & Camera Controls (moved from main stage)
-        if (settings.vehicleType == VehicleType.CAR) {
+        // Showroom Lights & Camera Controls (for cars and 3D motorcycles)
+        if (settings.vehicleType == VehicleType.CAR || settings.bikeModel.is3D) {
             item {
                 CockpitCard(contentPadding = 14.dp) {
                     CockpitSectionTitle(
@@ -536,6 +607,7 @@ fun SettingsTab(
                                 showroomLight = showroomLight,
                                 isFullscreen = false,
                                 showFlashChip = true,
+                                isBikeMode = settings.vehicleType == VehicleType.BIKE,
                                 onHeadModeChange = onHeadModeChange,
                                 onToggleFog = onToggleFog,
                                 onToggleBrake = onToggleBrake,

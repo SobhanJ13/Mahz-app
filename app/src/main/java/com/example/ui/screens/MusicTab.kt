@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -85,16 +86,21 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.audio.MusicPlaybackState
 import com.example.model.AudioTrackItem
+import com.example.model.MusicEnergyPhase
 import com.example.model.MusicPlaylist
 import com.example.model.MusicSettings
+import com.example.model.RhythmEngineMode
 import com.example.ui.components.CockpitCard
 import com.example.ui.components.CockpitSectionTitle
 import com.example.ui.components.PulsingDot
 import com.example.ui.theme.LedAmber
 import com.example.ui.theme.LedCyan
+import com.example.ui.theme.SpaceGroteskFontFamily
 import com.example.ui.theme.StatusOffline
+import com.example.ui.theme.StatusOnline
 
 @Composable
 fun MusicTab(
@@ -231,14 +237,29 @@ fun MusicTab(
             }
         }
 
-        // Live Dual-Band Spectrum Visualizer
+        // Live Smart Rhythm Choreography Deck
         item {
+            val pulse = playbackState.beatFlashPulse
+            val isDrop = playbackState.energyPhase == MusicEnergyPhase.DROP
+            val borderColor = when {
+                playbackState.isPlaying && isDrop -> LedAmber.copy(alpha = 0.55f + 0.4f * pulse)
+                playbackState.isPlaying && pulse > 0.25f -> LedCyan.copy(alpha = 0.35f + 0.5f * pulse)
+                else -> Color(0xFF25324A)
+            }
+            val phaseColor = when (playbackState.energyPhase) {
+                MusicEnergyPhase.DROP -> LedAmber
+                MusicEnergyPhase.BUILDUP -> Color(0xFFF97316)
+                MusicEnergyPhase.GROOVE -> StatusOnline
+                MusicEnergyPhase.BREAKDOWN -> LedCyan
+                MusicEnergyPhase.QUIET -> Color(0xFF64748B)
+            }
+
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = Color(0xFF080C14),
                 contentColor = Color.White,
-                border = BorderStroke(1.dp, Color(0xFF25324A)),
-                shadowElevation = 4.dp
+                border = BorderStroke(if (isDrop && playbackState.isPlaying) 1.4.dp else 1.dp, borderColor),
+                shadowElevation = 6.dp
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
                     Row(
@@ -248,36 +269,166 @@ fun MusicTab(
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             PulsingDot(
-                                color = if (playbackState.isPlaying) LedCyan else Color(0xFF475569),
+                                color = if (playbackState.isPlaying) phaseColor else Color(0xFF475569),
                                 animate = playbackState.isPlaying,
                                 size = 7.dp
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "اکولایزر زنده ریتم",
+                                text = "موتور هوشمند ریتم",
                                 style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
                                 color = Color.White
                             )
                         }
                         Surface(
                             shape = RoundedCornerShape(99.dp),
-                            color = LedAmber.copy(alpha = 0.14f)
+                            color = if (playbackState.detectedBpm > 0 && playbackState.isPlaying) {
+                                LedAmber.copy(alpha = 0.18f)
+                            } else {
+                                Color(0xFF141C2B)
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (playbackState.detectedBpm > 0 && playbackState.isPlaying) {
+                                    LedAmber.copy(alpha = 0.45f)
+                                } else {
+                                    Color(0xFF25324A)
+                                }
+                            )
                         ) {
                             Text(
-                                text = if (musicSettings.stereoMode) "استریو چپ/راست" else "بم (چپ) · زیر (راست)",
+                                text = when {
+                                    !playbackState.isPlaying -> musicSettings.effectiveMode.shortLabelFa
+                                    playbackState.detectedBpm > 0 -> "${playbackState.detectedBpm} BPM"
+                                    else -> "در حال قفل ریتم…"
+                                },
+                                fontFamily = if (playbackState.detectedBpm > 0 && playbackState.isPlaying) {
+                                    SpaceGroteskFontFamily
+                                } else {
+                                    MaterialTheme.typography.labelSmall.fontFamily
+                                },
                                 style = MaterialTheme.typography.labelSmall,
-                                color = LedAmber,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                fontWeight = FontWeight.Bold,
+                                color = if (playbackState.detectedBpm > 0 && playbackState.isPlaying) LedAmber else Color(0xFFCBD5E1),
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
                             )
                         }
                     }
-                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // Live Choreography Status Strip: Beat 1-2-3-4 pads, L/R LEDs, Section & Active Pattern
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // 4-Beat Sequencer Indicator
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            for (beat in 0..3) {
+                                val isCurrentBeat = playbackState.isPlaying && playbackState.beatInBar == beat
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = if (isCurrentBeat) 22.dp else 14.dp, height = 8.dp)
+                                        .clip(RoundedCornerShape(99.dp))
+                                        .background(
+                                            when {
+                                                isCurrentBeat && isDrop -> LedAmber
+                                                isCurrentBeat -> LedCyan
+                                                else -> Color(0xFF1E293B)
+                                            }
+                                        )
+                                )
+                            }
+                        }
+
+                        // Active Choreography Pattern + Energy Section badges
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (playbackState.isPlaying) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = phaseColor.copy(alpha = 0.16f)
+                                ) {
+                                    Text(
+                                        text = playbackState.energyPhase.labelFa,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = phaseColor,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = Color(0xFF141C2B),
+                                border = BorderStroke(1.dp, Color(0xFF283750))
+                            ) {
+                                Text(
+                                    text = playbackState.activePattern.labelFa,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFFE2E8F0),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // Live dual-channel spectrum with subtle beat-impact overlay
                     SpectrumBarCanvas(
                         bars = playbackState.spectrumBars,
+                        beatPulse = if (playbackState.isPlaying) pulse else 0f,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(58.dp)
+                            .height(56.dp)
                     )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    // Live L/R Output Preview Bar inside the Music Deck
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        LiveChannelPill(
+                            label = "چپ",
+                            active = playbackState.isPlaying && playbackState.lamp0Active,
+                            activeColor = LedCyan
+                        )
+                        Text(
+                            text = if (playbackState.isPlaying) {
+                                when {
+                                    playbackState.lamp0Active && playbackState.lamp1Active -> "● جفت ●"
+                                    playbackState.lamp0Active -> "◀ سمت چپ"
+                                    playbackState.lamp1Active -> "سمت راست ▶"
+                                    else -> "—"
+                                }
+                            } else {
+                                "آماده همگام‌سازی"
+                            },
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = if (playbackState.isPlaying && (playbackState.lamp0Active || playbackState.lamp1Active)) {
+                                Color.White
+                            } else {
+                                Color(0xFF64748B)
+                            }
+                        )
+                        LiveChannelPill(
+                            label = "راست",
+                            active = playbackState.isPlaying && playbackState.lamp1Active,
+                            activeColor = LedAmber
+                        )
+                    }
                 }
             }
         }
@@ -531,15 +682,68 @@ fun MusicTab(
             }
         }
 
-        // Sensitivity & Advanced Stereo Settings
+        // Smart Rhythm Engine Mode & Tuning Card
         item {
+            val activeMode = musicSettings.effectiveMode
             CockpitCard(contentPadding = 14.dp) {
+                CockpitSectionTitle(
+                    title = "حالت موتور هوشمند",
+                    icon = Icons.Default.AutoAwesome,
+                    tint = LedCyan
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    items(RhythmEngineMode.entries, key = { it.id }) { mode ->
+                        val selected = activeMode == mode
+                        FilterChip(
+                            selected = selected,
+                            onClick = {
+                                onUpdateSettings {
+                                    it.copy(
+                                        rhythmMode = mode,
+                                        stereoMode = mode == RhythmEngineMode.STEREO_LR
+                                    )
+                                }
+                            },
+                            label = {
+                                Text(
+                                    text = mode.shortLabelFa,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            },
+                            shape = RoundedCornerShape(99.dp),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = if (mode == RhythmEngineMode.STEREO_LR) {
+                                    LedCyan.copy(alpha = 0.2f)
+                                } else {
+                                    LedAmber.copy(alpha = 0.2f)
+                                },
+                                selectedLabelColor = if (mode == RhythmEngineMode.STEREO_LR) LedCyan else LedAmber
+                            ),
+                            modifier = Modifier.testTag("rhythm_mode_chip_${mode.id}")
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = activeMode.descriptionFa,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("حساسیت ریتم", style = MaterialTheme.typography.titleMedium)
+                    Text("حساسیت تشخیص ضرب", style = MaterialTheme.typography.titleSmall)
                     Surface(
                         shape = RoundedCornerShape(99.dp),
                         color = LedAmber.copy(alpha = 0.16f)
@@ -560,68 +764,87 @@ fun MusicTab(
                     modifier = Modifier.testTag("sensitivity_slider")
                 )
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { showAdvanced = !showAdvanced }
-                        .padding(vertical = 6.dp, horizontal = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Tune, contentDescription = null, tint = LedCyan, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("تنظیمات پیشرفته (استریو)", style = MaterialTheme.typography.labelLarge)
+                if (activeMode != RhythmEngineMode.STEREO_LR) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("پویایی و چگالی ریتم", style = MaterialTheme.typography.titleSmall)
+                        Surface(
+                            shape = RoundedCornerShape(99.dp),
+                            color = LedCyan.copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = "${musicSettings.energyBias}%",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = LedCyan,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                            )
+                        }
                     }
-                    Icon(
-                        imageVector = if (showAdvanced) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                        contentDescription = null
+                    Slider(
+                        value = musicSettings.energyBias.toFloat(),
+                        onValueChange = { v -> onUpdateSettings { it.copy(energyBias = v.toInt()) } },
+                        valueRange = 10f..100f,
+                        colors = SliderDefaults.colors(thumbColor = LedCyan, activeTrackColor = LedCyan),
+                        modifier = Modifier.testTag("energy_bias_slider")
                     )
                 }
 
-                AnimatedVisibility(visible = showAdvanced) {
-                    Column(modifier = Modifier.padding(top = 8.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("حالت استریو (چپ و راست)", style = MaterialTheme.typography.bodyLarge)
-                                Text(
-                                    text = "چراغ هر سمت با صدای همان سمت آهنگ می‌زند. جداسازی بم و زیر غیرفعال است.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Switch(
-                                checked = musicSettings.stereoMode,
-                                onCheckedChange = { c -> onUpdateSettings { it.copy(stereoMode = c) } }
-                            )
+                if (activeMode == RhythmEngineMode.STEREO_LR) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("شدت جداسازی چپ و راست", style = MaterialTheme.typography.labelLarge)
+                        Text("${musicSettings.separation}%", color = LedCyan, fontWeight = FontWeight.Bold)
+                    }
+                    Slider(
+                        value = musicSettings.separation.toFloat(),
+                        onValueChange = { v -> onUpdateSettings { it.copy(separation = v.toInt()) } },
+                        valueRange = 0f..100f
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("جابه‌جا کردن چپ و راست", style = MaterialTheme.typography.bodyLarge)
+                        Switch(
+                            checked = musicSettings.swapChannels,
+                            onCheckedChange = { c -> onUpdateSettings { it.copy(swapChannels = c) } }
+                        )
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { showAdvanced = !showAdvanced }
+                            .padding(vertical = 4.dp, horizontal = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Tune, contentDescription = null, tint = LedCyan, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("تنظیمات پیشرفته کانال", style = MaterialTheme.typography.labelLarge)
                         }
-
-                        if (musicSettings.stereoMode) {
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text("شدت جداسازی چپ و راست", style = MaterialTheme.typography.labelLarge)
-                                Text("${musicSettings.separation}%", color = LedCyan, fontWeight = FontWeight.Bold)
-                            }
-                            Slider(
-                                value = musicSettings.separation.toFloat(),
-                                onValueChange = { v -> onUpdateSettings { it.copy(separation = v.toInt()) } },
-                                valueRange = 0f..100f
-                            )
+                        Icon(
+                            imageVector = if (showAdvanced) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = null
+                        )
+                    }
+                    AnimatedVisibility(visible = showAdvanced) {
+                        Column(modifier = Modifier.padding(top = 6.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("جابه‌جا کردن چپ و راست", style = MaterialTheme.typography.bodyLarge)
+                                Text("جابه‌جا کردن خروجی چپ و راست", style = MaterialTheme.typography.bodyMedium)
                                 Switch(
                                     checked = musicSettings.swapChannels,
                                     onCheckedChange = { c -> onUpdateSettings { it.copy(swapChannels = c) } }
@@ -883,13 +1106,50 @@ fun MusicTab(
 }
 
 @Composable
-private fun SpectrumBarCanvas(bars: List<Float>, modifier: Modifier = Modifier) {
+private fun LiveChannelPill(
+    label: String,
+    active: Boolean,
+    activeColor: Color
+) {
+    Surface(
+        shape = RoundedCornerShape(99.dp),
+        color = if (active) activeColor.copy(alpha = 0.24f) else Color(0xFF141C2B),
+        border = BorderStroke(1.dp, if (active) activeColor else Color(0xFF25324A))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(if (active) activeColor else Color(0xFF334155))
+            )
+            Text(
+                text = label,
+                fontSize = 11.sp,
+                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                color = if (active) Color.White else Color(0xFF94A3B8)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SpectrumBarCanvas(
+    bars: List<Float>,
+    beatPulse: Float = 0f,
+    modifier: Modifier = Modifier
+) {
     Canvas(modifier = modifier) {
         val count = bars.size.coerceAtLeast(1)
         val gap = 6f
         val barW = ((size.width - gap * (count - 1)) / count).coerceAtLeast(3f)
+        val pulseBoost = 1f + beatPulse.coerceIn(0f, 1f) * 0.16f
         bars.forEachIndexed { idx, value ->
-            val v = value.coerceIn(0.06f, 1f)
+            val v = (value * pulseBoost).coerceIn(0.06f, 1f)
             val h = (size.height * v).coerceAtLeast(4f)
             val x = idx * (barW + gap)
             val y = size.height - h
@@ -904,7 +1164,7 @@ private fun SpectrumBarCanvas(bars: List<Float>, modifier: Modifier = Modifier) 
             // Active illuminated bar
             drawRoundRect(
                 brush = Brush.verticalGradient(
-                    colors = listOf(color, color.copy(alpha = 0.35f)),
+                    colors = listOf(color, color.copy(alpha = 0.35f + beatPulse * 0.15f)),
                     startY = y,
                     endY = size.height
                 ),
@@ -914,7 +1174,7 @@ private fun SpectrumBarCanvas(bars: List<Float>, modifier: Modifier = Modifier) 
             )
             // Crisp peak cap
             drawRoundRect(
-                color = Color.White.copy(alpha = 0.65f * v),
+                color = Color.White.copy(alpha = (0.65f * v + beatPulse * 0.25f).coerceIn(0f, 1f)),
                 topLeft = Offset(x, y),
                 size = Size(barW, 3f),
                 cornerRadius = CornerRadius(3f, 3f)
