@@ -84,7 +84,7 @@ enum class BikeModel(
     val labelFa: String,
     val shortLabelFa: String,
     val subtitleFa: String,
-    val glbKey: String? = null
+    val glbKey: String
 ) {
     HONDA_CG125(
         id = "honda_cg125",
@@ -106,13 +106,9 @@ enum class BikeModel(
         shortLabelFa = "SH 150i",
         subtitleFa = "مدل سه‌بعدی اسکوتر با چراغ LED اصلی",
         glbKey = "sh150"
-    ),
-    HONDA_125("honda_125", "هوندا ۱۲۵ (ساده)", "هوندا ۱۲۵", "موتور کلاسیک شهری با چراغ و راهنمای جدا"),
-    PULSAR_NS("pulsar_ns", "پالس NS / آپاچی", "پالس NS", "نیکد اسپرت با چراغ عقب دوتکه"),
-    SCOOTER_CLICK("scooter_click", "اسکوتر / کلیک", "اسکوتر", "اسکوتر شهری با چراغ عقب یکپارچه"),
-    SPORT_RACING("sport_racing", "موتور ریس", "ریس", "سوپراسپرت با دم تیز و راهنمای جمع‌وجور");
+    );
 
-    val is3D: Boolean get() = glbKey != null
+    val is3D: Boolean get() = true
 
     companion object {
         fun fromId(id: String?): BikeModel = entries.firstOrNull { it.id == id } ?: HONDA_CG125

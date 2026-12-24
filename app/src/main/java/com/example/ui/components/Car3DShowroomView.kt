@@ -138,7 +138,7 @@ fun Bike3DShowroomView(
     isCompact: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    val modelKey = bikeModel.glbKey ?: return
+    val modelKey = bikeModel.glbKey
     key(BIKE_SHOWROOM_ENTRY_URL) {
         ShowroomWebView(
             entryUrl = BIKE_SHOWROOM_ENTRY_URL,
@@ -267,10 +267,14 @@ private fun ShowroomWebView(
 
                             return runCatching {
                                 val stream = if (assetPath.equals("showroom/models/sh150.bin", ignoreCase = true)) {
-                                    BufferedInputStream(
-                                        GZIPInputStream(BufferedInputStream(appCtx.assets.open("showroom/models/sh150.bin.gz"), 32768)),
-                                        65536
-                                    )
+                                    runCatching {
+                                        BufferedInputStream(appCtx.assets.open("showroom/models/sh150.bin"), 65536)
+                                    }.getOrElse {
+                                        BufferedInputStream(
+                                            GZIPInputStream(BufferedInputStream(appCtx.assets.open("showroom/models/sh150.bin.gz"), 32768)),
+                                            65536
+                                        )
+                                    }
                                 } else {
                                     BufferedInputStream(appCtx.assets.open(assetPath), 65536)
                                 }

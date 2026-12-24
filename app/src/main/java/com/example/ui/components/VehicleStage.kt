@@ -2,15 +2,12 @@ package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -58,15 +55,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -215,7 +205,7 @@ fun VehicleStage(
                             modifier = Modifier.fillMaxSize()
                         )
                     }
-                    is3DBike -> {
+                    else -> {
                         Bike3DShowroomView(
                             bikeModel = bikeModel,
                             paintKey = bikePaintId,
@@ -227,29 +217,6 @@ fun VehicleStage(
                             isCompact = !isFullscreen,
                             modifier = Modifier.fillMaxSize()
                         )
-                    }
-                    else -> {
-                        // Crisp automotive LED rise (14ms) & fast optical decay (24ms) for 2D motorcycle preview
-                        val ch0Glow by animateFloatAsState(
-                            targetValue = if (lamp0On) 1f else 0f,
-                            animationSpec = tween(
-                                durationMillis = if (lamp0On) 14 else 24,
-                                easing = FastOutSlowInEasing
-                            ),
-                            label = "ch0Glow"
-                        )
-                        val ch1Glow by animateFloatAsState(
-                            targetValue = if (lamp1On) 1f else 0f,
-                            animationSpec = tween(
-                                durationMillis = if (lamp1On) 14 else 24,
-                                easing = FastOutSlowInEasing
-                            ),
-                            label = "ch1Glow"
-                        )
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            drawStageGrid()
-                            drawMotorcycleRear(ch0Glow, ch1Glow, bikeModel, signalColor)
-                        }
                     }
                 }
 
@@ -1169,242 +1136,5 @@ private fun ChannelStagePill(
                 )
             }
         }
-    }
-}
-
-private fun DrawScope.drawStageGrid() {
-    val step = size.width / 12f
-    val gridColor = Color(0xFF1A2232).copy(alpha = 0.35f)
-    var x = step
-    while (x < size.width) {
-        drawLine(gridColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
-        x += step
-    }
-    val horizonY = size.height * 0.82f
-    drawLine(
-        brush = Brush.horizontalGradient(
-            colors = listOf(Color.Transparent, Color(0xFF2D3C54), Color.Transparent)
-        ),
-        start = Offset(size.width * 0.05f, horizonY),
-        end = Offset(size.width * 0.95f, horizonY),
-        strokeWidth = 2f
-    )
-}
-
-private fun DrawScope.drawMotorcycleRear(
-    ch0Glow: Float,
-    ch1Glow: Float,
-    bikeModel: BikeModel = BikeModel.HONDA_125,
-    signalColor: TurnSignalColor = TurnSignalColor.YELLOW
-) {
-    val w = size.width
-    val h = size.height
-    val cx = w / 2f
-
-    val signalPodColor = when (signalColor) {
-        TurnSignalColor.YELLOW -> Color(0xFFFFC400)
-        TurnSignalColor.WHITE -> Color(0xFFF8FAFC)
-    }
-
-    val tireWidthFactor = when (bikeModel) {
-        BikeModel.PULSAR_NS -> 0.140f
-        BikeModel.SCOOTER_CLICK -> 0.125f
-        BikeModel.SPORT_RACING -> 0.165f
-        else -> 0.112f
-    }
-    val lampSpanX = when (bikeModel) {
-        BikeModel.PULSAR_NS -> 0.21f
-        BikeModel.SCOOTER_CLICK -> 0.165f
-        BikeModel.SPORT_RACING -> 0.19f
-        else -> 0.20f
-    }
-
-    if (ch0Glow > 0.01f) {
-        drawOval(
-            brush = Brush.radialGradient(
-                colors = listOf(signalPodColor.copy(alpha = 0.42f * ch0Glow), Color.Transparent),
-                center = Offset(cx - w * lampSpanX, h * 0.82f),
-                radius = w * 0.22f
-            ),
-            topLeft = Offset(cx - w * (lampSpanX + 0.19f), h * 0.67f),
-            size = Size(w * 0.38f, h * 0.28f)
-        )
-    }
-    if (ch1Glow > 0.01f) {
-        drawOval(
-            brush = Brush.radialGradient(
-                colors = listOf(signalPodColor.copy(alpha = 0.42f * ch1Glow), Color.Transparent),
-                center = Offset(cx + w * lampSpanX, h * 0.82f),
-                radius = w * 0.22f
-            ),
-            topLeft = Offset(cx + w * (lampSpanX - 0.19f), h * 0.67f),
-            size = Size(w * 0.38f, h * 0.28f)
-        )
-    }
-
-    drawRoundRect(
-        color = Color(0xFF04060A),
-        topLeft = Offset(cx - w * (tireWidthFactor / 2f), h * 0.56f),
-        size = Size(w * tireWidthFactor, h * 0.30f),
-        cornerRadius = CornerRadius(18f, 18f)
-    )
-    drawLine(
-        color = Color(0xFF1F2937),
-        start = Offset(cx, h * 0.60f),
-        end = Offset(cx, h * 0.84f),
-        strokeWidth = 2f
-    )
-
-    if (bikeModel == BikeModel.PULSAR_NS || bikeModel == BikeModel.SPORT_RACING) {
-        drawOval(
-            color = Color(0xFF334155),
-            topLeft = Offset(cx - w * 0.145f, h * 0.56f),
-            size = Size(w * 0.048f, h * 0.095f)
-        )
-        drawOval(
-            color = Color(0xFF0A0E16),
-            topLeft = Offset(cx - w * 0.133f, h * 0.578f),
-            size = Size(w * 0.024f, h * 0.055f)
-        )
-    }
-    drawOval(
-        color = Color(0xFF334155),
-        topLeft = Offset(cx + w * 0.095f, h * 0.56f),
-        size = Size(w * 0.048f, h * 0.095f)
-    )
-    drawOval(
-        color = Color(0xFF0A0E16),
-        topLeft = Offset(cx + w * 0.107f, h * 0.578f),
-        size = Size(w * 0.024f, h * 0.055f)
-    )
-
-    val barWidth = if (bikeModel == BikeModel.SPORT_RACING) 0.42f else 0.50f
-    drawRoundRect(
-        color = Color(0xFF2B374C),
-        topLeft = Offset(cx - w * (barWidth / 2f), h * 0.26f),
-        size = Size(w * barWidth, h * 0.036f),
-        cornerRadius = CornerRadius(8f, 8f)
-    )
-    drawOval(Color(0xFF1F2937), Offset(cx - w * 0.27f, h * 0.16f), Size(w * 0.07f, h * 0.05f))
-    drawOval(Color(0xFF1F2937), Offset(cx + w * 0.20f, h * 0.16f), Size(w * 0.07f, h * 0.05f))
-
-    drawRoundRect(
-        color = Color(0xFF111827),
-        topLeft = Offset(cx - w * 0.048f, h * 0.47f),
-        size = Size(w * 0.096f, h * 0.12f),
-        cornerRadius = CornerRadius(6f, 6f)
-    )
-
-    val tailPath = when (bikeModel) {
-        BikeModel.SCOOTER_CLICK -> Path().apply {
-            moveTo(cx - w * 0.17f, h * 0.36f)
-            lineTo(cx - w * 0.12f, h * 0.22f)
-            lineTo(cx + w * 0.12f, h * 0.22f)
-            lineTo(cx + w * 0.17f, h * 0.36f)
-            lineTo(cx + w * 0.135f, h * 0.51f)
-            lineTo(cx - w * 0.135f, h * 0.51f)
-            close()
-        }
-        BikeModel.SPORT_RACING -> Path().apply {
-            moveTo(cx - w * 0.12f, h * 0.33f)
-            lineTo(cx - w * 0.065f, h * 0.19f)
-            lineTo(cx + w * 0.065f, h * 0.19f)
-            lineTo(cx + w * 0.12f, h * 0.33f)
-            lineTo(cx + w * 0.075f, h * 0.49f)
-            lineTo(cx - w * 0.075f, h * 0.49f)
-            close()
-        }
-        BikeModel.PULSAR_NS -> Path().apply {
-            moveTo(cx - w * 0.135f, h * 0.36f)
-            lineTo(cx - w * 0.085f, h * 0.22f)
-            lineTo(cx + w * 0.085f, h * 0.22f)
-            lineTo(cx + w * 0.135f, h * 0.36f)
-            lineTo(cx + w * 0.095f, h * 0.50f)
-            lineTo(cx - w * 0.095f, h * 0.50f)
-            close()
-        }
-        else -> Path().apply {
-            moveTo(cx - w * 0.115f, h * 0.35f)
-            lineTo(cx - w * 0.095f, h * 0.24f)
-            lineTo(cx + w * 0.095f, h * 0.24f)
-            lineTo(cx + w * 0.115f, h * 0.35f)
-            lineTo(cx + w * 0.09f, h * 0.48f)
-            lineTo(cx - w * 0.09f, h * 0.48f)
-            close()
-        }
-    }
-    drawPath(
-        path = tailPath,
-        brush = Brush.verticalGradient(listOf(Color(0xFF2A364B), Color(0xFF192231)))
-    )
-    drawPath(
-        path = tailPath,
-        color = Color(0xFF475569),
-        style = Stroke(width = 1.4f)
-    )
-
-    val brakeOffColor = Color(0xFF4A1822)
-    when (bikeModel) {
-        BikeModel.PULSAR_NS -> {
-            drawRoundRect(brakeOffColor, Offset(cx - w * 0.07f, h * 0.40f), Size(w * 0.045f, h * 0.055f), CornerRadius(6f, 6f))
-            drawRoundRect(brakeOffColor, Offset(cx + w * 0.025f, h * 0.40f), Size(w * 0.045f, h * 0.055f), CornerRadius(6f, 6f))
-        }
-        BikeModel.SCOOTER_CLICK -> {
-            drawRoundRect(brakeOffColor, Offset(cx - w * 0.095f, h * 0.40f), Size(w * 0.19f, h * 0.048f), CornerRadius(10f, 10f))
-        }
-        else -> {
-            drawRoundRect(brakeOffColor, Offset(cx - w * 0.068f, h * 0.415f), Size(w * 0.136f, h * 0.042f), CornerRadius(8f, 8f))
-        }
-    }
-
-    if (bikeModel != BikeModel.SCOOTER_CLICK) {
-        drawLine(
-            color = Color(0xFF475569),
-            start = Offset(cx - w * 0.085f, h * 0.47f),
-            end = Offset(cx - w * (lampSpanX - 0.02f), h * 0.46f),
-            strokeWidth = 5f,
-            cap = StrokeCap.Round
-        )
-        drawLine(
-            color = Color(0xFF475569),
-            start = Offset(cx + w * 0.085f, h * 0.47f),
-            end = Offset(cx + w * (lampSpanX - 0.02f), h * 0.46f),
-            strokeWidth = 5f,
-            cap = StrokeCap.Round
-        )
-    }
-
-    val podRadius = if (bikeModel == BikeModel.SPORT_RACING) w * 0.034f else w * 0.040f
-    drawLampPod(center = Offset(cx - w * lampSpanX, h * 0.455f), radius = podRadius, color = signalPodColor, glow = ch0Glow)
-    drawLampPod(center = Offset(cx + w * lampSpanX, h * 0.455f), radius = podRadius, color = signalPodColor, glow = ch1Glow)
-}
-
-private fun DrawScope.drawLampPod(center: Offset, radius: Float, color: Color, glow: Float) {
-    if (glow > 0.02f) {
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    color.copy(alpha = 0.78f * glow),
-                    color.copy(alpha = 0.24f * glow),
-                    Color.Transparent
-                ),
-                center = center,
-                radius = radius * 3.8f
-            ),
-            radius = radius * 3.8f,
-            center = center
-        )
-    }
-    drawCircle(
-        color = if (glow > 0.05f) color else Color(0xFF2D3748),
-        radius = radius,
-        center = center
-    )
-    if (glow > 0.1f) {
-        drawCircle(
-            color = Color.White.copy(alpha = 0.88f * glow),
-            radius = radius * 0.48f,
-            center = center
-        )
     }
 }
