@@ -3,4 +3,8 @@
     <string name="brand_name_mahz">MAHZ</string>
     <string name="brand_slogan">برای خاص بودن</string>
     <string name="splash_tap_to_enter">برای ورود لمس کنید</string>
+    <string name="fg_service_channel_name">پخش و کنترل پس‌زمینه</string>
+    <string name="fg_service_channel_desc">ادامه پخش موزیک و همگام‌سازی افکت چراغ‌ها هنگام خاموش بودن صفحه</string>
+    <string name="fg_service_default_title">شکارچی جاده فعال است</string>
+    <string name="fg_service_default_subtitle">پخش و کنترل کیت در پس‌زمینه</string>
 </resources>

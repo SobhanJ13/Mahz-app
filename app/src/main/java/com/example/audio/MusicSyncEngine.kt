@@ -3,9 +3,11 @@ package com.example.audio
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.media.audiofx.Visualizer
 import android.net.Uri
+import android.os.PowerManager
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import com.example.model.AudioTrackItem
@@ -100,6 +102,9 @@ class MusicSyncEngine(
     private var clockAnchorTrackMs: Long = 0L
     @Volatile
     private var clockAnchorElapsedMs: Long = -1L
+
+    @Volatile
+    private var lastFftCallbackMs: Long = 0L
 
     fun updateSettings(settings: MusicSettings) {
         currentSettings = settings
@@ -196,7 +201,15 @@ class MusicSyncEngine(
             }
         }
 
-        val player = MediaPlayer()
+        val player = MediaPlayer().apply {
+            setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+            )
+            setWakeMode(context, PowerManager.PARTIAL_WAKE_LOCK)
+        }
         mediaPlayer = player
 
         runCatching {
@@ -372,30 +385,46 @@ class MusicSyncEngine(
         }
     }
 
-    private fun startVisualizerPulseLoop() {
+    private fun startVisualizerPulseLoop(uri: Uri) {
         pulseFlushJob?.cancel()
+        lastFftCallbackMs = SystemClock.elapsedRealtime()
         pulseFlushJob = scope.launch(Dispatchers.Default) {
             while (isActive) {
                 if (_state.value.isPlaying && _state.value.usingLiveVisualizer) {
-                    val decision = synchronized(smartLock) {
-                        smartEngine.tickScheduledPulses(
-                            nowMs = SystemClock.elapsedRealtime(),
-                            swapChannels = currentSettings.swapChannels
-                        )
-                    }
-                    if (decision != null) {
-                        _state.value = _state.value.copy(
-                            detectedBpm = decision.detectedBpm,
-                            beatConfidence = decision.beatConfidence,
-                            energyPhase = decision.energyPhase,
-                            activePattern = decision.activePattern,
-                            beatInBar = decision.beatInBar,
-                            beatFlashPulse = decision.beatFlashPulse,
-                            lamp0Active = decision.ch0On,
-                            lamp1Active = decision.ch1On,
-                            normalizedEnergy = decision.normalizedEnergy
-                        )
-                        setLampsIfChanged(decision.ch0On, decision.ch1On)
+                    val now = SystemClock.elapsedRealtime()
+                    val stalledMs = now - lastFftCallbackMs
+                    if (stalledMs > 1200L) {
+                        val mp = mediaPlayer
+                        if (mp != null) {
+                            val posMs = sampleSmoothPositionMs(mp)
+                            val samples = wavPcmSamples
+                            if (samples != null && samples.isNotEmpty()) {
+                                analyzeWavWindow(posMs + lookaheadOffsetMs, samples, wavSampleRate, wavChannels)
+                            } else {
+                                analyzeDynamicFallbackFrame(posMs + lookaheadOffsetMs)
+                            }
+                        }
+                    } else {
+                        val decision = synchronized(smartLock) {
+                            smartEngine.tickScheduledPulses(
+                                nowMs = now,
+                                swapChannels = currentSettings.swapChannels
+                            )
+                        }
+                        if (decision != null) {
+                            _state.value = _state.value.copy(
+                                detectedBpm = decision.detectedBpm,
+                                beatConfidence = decision.beatConfidence,
+                                energyPhase = decision.energyPhase,
+                                activePattern = decision.activePattern,
+                                beatInBar = decision.beatInBar,
+                                beatFlashPulse = decision.beatFlashPulse,
+                                lamp0Active = decision.ch0On,
+                                lamp1Active = decision.ch1On,
+                                normalizedEnergy = decision.normalizedEnergy
+                            )
+                            setLampsIfChanged(decision.ch0On, decision.ch1On)
+                        }
                     }
                 }
                 delay(8L)
@@ -427,6 +456,7 @@ class MusicSyncEngine(
                                 fft: ByteArray?,
                                 samplingRate: Int
                             ) {
+                                lastFftCallbackMs = SystemClock.elapsedRealtime()
                                 if (fft != null && _state.value.isPlaying) {
                                     processFftFrame(fft, samplingRate / 1000f)
                                 }
@@ -446,7 +476,7 @@ class MusicSyncEngine(
         _state.value = _state.value.copy(usingLiveVisualizer = visualizerOk)
 
         if (visualizerOk) {
-            startVisualizerPulseLoop()
+            startVisualizerPulseLoop(uri)
         } else {
             // Zero-permission 3-band PCM / rhythmic choreography analyzer synced to MediaPlayer position
             startFallbackAnalyzer(uri)

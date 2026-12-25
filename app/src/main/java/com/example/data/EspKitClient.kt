@@ -2,8 +2,10 @@ package com.example.data
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.SystemClock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -15,6 +17,7 @@ import java.io.InputStreamReader
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URLEncoder
+import java.util.concurrent.atomic.AtomicInteger
 import javax.net.SocketFactory
 
 data class EspPingResult(
@@ -55,34 +58,153 @@ class EspKitClient(context: Context) {
     var lastCommandLatencyMs: Long? = null
         private set
 
+    private val failureCounter = AtomicInteger(0)
+    val consecutiveFailures: Int
+        get() = failureCounter.get()
+
     @Volatile
     private var cachedWifiNetwork: Network? = null
 
-    fun isWifiConnected(): Boolean = findWifiNetwork() != null
+    private val wifiNetworksLock = Any()
+    private val trackedWifiNetworks = LinkedHashSet<Network>()
+    private var networkCallbackRegistered = false
 
-    private fun findWifiNetwork(): Network? {
-        val cached = cachedWifiNetwork
-        val cm = connectivityManager ?: return null
-        if (cached != null) {
-            val caps = cm.getNetworkCapabilities(cached)
-            if (caps != null &&
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
-                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-            ) {
-                return cached
+    @Volatile
+    private var onWifiChangedListener: ((connected: Boolean) -> Unit)? = null
+
+    private val wifiNetworkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            synchronized(wifiNetworksLock) {
+                trackedWifiNetworks.add(network)
+                if (isValidWifiNetwork(network)) {
+                    cachedWifiNetwork = network
+                }
             }
+            onWifiChangedListener?.invoke(isWifiConnected())
+        }
+
+        override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+            val usable = networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+                networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            synchronized(wifiNetworksLock) {
+                if (usable) {
+                    trackedWifiNetworks.add(network)
+                    if (cachedWifiNetwork == null) {
+                        cachedWifiNetwork = network
+                    }
+                } else {
+                    trackedWifiNetworks.remove(network)
+                    if (cachedWifiNetwork == network) {
+                        cachedWifiNetwork = null
+                    }
+                }
+            }
+        }
+
+        override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+            synchronized(wifiNetworksLock) {
+                if (isValidWifiNetwork(network)) {
+                    trackedWifiNetworks.add(network)
+                    // Prefer the network that matches the default ESP AP subnet if present
+                    val hasEspSubnet = linkProperties.linkAddresses.any { addr ->
+                        addr.address.hostAddress?.startsWith("192.168.4.") == true
+                    }
+                    if (hasEspSubnet || cachedWifiNetwork == null) {
+                        cachedWifiNetwork = network
+                    }
+                }
+            }
+            onWifiChangedListener?.invoke(isWifiConnected())
+        }
+
+        override fun onLost(network: Network) {
+            synchronized(wifiNetworksLock) {
+                trackedWifiNetworks.remove(network)
+                if (cachedWifiNetwork == network) {
+                    cachedWifiNetwork = trackedWifiNetworks.firstOrNull { isValidWifiNetwork(it) }
+                }
+            }
+            onWifiChangedListener?.invoke(isWifiConnected())
+        }
+    }
+
+    init {
+        registerWifiCallbackIfNeeded()
+    }
+
+    fun setOnWifiChangedListener(listener: ((connected: Boolean) -> Unit)?) {
+        onWifiChangedListener = listener
+    }
+
+    private fun registerWifiCallbackIfNeeded() {
+        val cm = connectivityManager ?: return
+        if (networkCallbackRegistered) return
+        runCatching {
+            val request = NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .build()
+            cm.registerNetworkCallback(request, wifiNetworkCallback)
+            networkCallbackRegistered = true
+        }
+    }
+
+    fun release() {
+        onWifiChangedListener = null
+        val cm = connectivityManager ?: return
+        if (networkCallbackRegistered) {
+            runCatching { cm.unregisterNetworkCallback(wifiNetworkCallback) }
+            networkCallbackRegistered = false
+        }
+        synchronized(wifiNetworksLock) {
+            trackedWifiNetworks.clear()
             cachedWifiNetwork = null
         }
+    }
 
-        @Suppress("DEPRECATION")
-        val found = cm.allNetworks.firstOrNull { network ->
-            val caps = cm.getNetworkCapabilities(network)
-            caps != null &&
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
-                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+    fun refreshWifiNetwork() {
+        synchronized(wifiNetworksLock) {
+            cachedWifiNetwork = null
         }
-        cachedWifiNetwork = found
-        return found
+        findWifiNetwork()
+    }
+
+    private fun isValidWifiNetwork(network: Network): Boolean {
+        val cm = connectivityManager ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+    }
+
+    fun isWifiConnected(): Boolean = findWifiNetwork() != null
+
+    private fun findAllWifiNetworks(): List<Network> {
+        val cm = connectivityManager ?: return emptyList()
+        val result = LinkedHashSet<Network>()
+        synchronized(wifiNetworksLock) {
+            cachedWifiNetwork?.let { if (isValidWifiNetwork(it)) result.add(it) else cachedWifiNetwork = null }
+            val iter = trackedWifiNetworks.iterator()
+            while (iter.hasNext()) {
+                val n = iter.next()
+                if (isValidWifiNetwork(n)) result.add(n) else iter.remove()
+            }
+        }
+        if (result.isEmpty()) {
+            @Suppress("DEPRECATION")
+            cm.allNetworks.forEach { n ->
+                if (isValidWifiNetwork(n)) result.add(n)
+            }
+        }
+        // Sort so networks on the ESP AP subnet (192.168.4.x) are tried first when multiple exist.
+        return result.sortedByDescending { net ->
+            val lp = cm.getLinkProperties(net)
+            lp?.linkAddresses?.any { it.address.hostAddress?.startsWith("192.168.4.") == true } == true
+        }
+    }
+
+    private fun findWifiNetwork(): Network? {
+        val best = findAllWifiNetworks().firstOrNull()
+        cachedWifiNetwork = best
+        return best
     }
 
     private fun parseHostPort(ip: String): Pair<String, Int> {
@@ -92,10 +214,18 @@ class EspKitClient(context: Context) {
         return host to port
     }
 
+    private fun recordOutcome(ok: Boolean) {
+        if (ok) {
+            failureCounter.set(0)
+        } else {
+            failureCounter.incrementAndGet()
+        }
+    }
+
     /**
      * Ultra-low-latency raw TCP HTTP GET for ESP-07 (/fx, /set, /stop, /ping).
-     * Disables Nagle buffering (TCP_NODELAY), avoids OkHttp retry/pool teardown stalls,
-     * and never wastes seconds falling back to cellular when Wi-Fi binding is active.
+     * Disables Nagle buffering (TCP_NODELAY) and drains headers/short body cleanly so
+     * ESP8266WebServer never gets hit by premature RST packets that leak LwIP PCBs.
      */
     private fun executeFastGetTimed(
         ip: String,
@@ -120,7 +250,7 @@ class EspKitClient(context: Context) {
                 out.write(payload)
                 out.flush()
                 val input = s.getInputStream()
-                val reader = BufferedReader(InputStreamReader(input, Charsets.US_ASCII))
+                val reader = BufferedReader(InputStreamReader(input, Charsets.US_ASCII), 512)
                 val statusLine = reader.readLine() ?: return null
                 val ackAt = SystemClock.elapsedRealtime()
                 val rttMs = (ackAt - sentAt).coerceAtLeast(1L)
@@ -129,28 +259,65 @@ class EspKitClient(context: Context) {
                 val estimatedExecMs = sentAt + (rttMs / 2L)
                 // Parse "HTTP/1.1 200 OK" -> 200
                 val code = statusLine.split(' ').getOrNull(1)?.toIntOrNull() ?: return null
-                // Drain only already-buffered bytes without blocking on ESP-07 Connection: close stalls
+
+                // Cleanly drain response headers and a tiny body within a short bounded timeout
+                // so the ESP8266 LwIP stack closes the PCB cleanly instead of receiving an RST.
                 runCatching {
-                    val avail = input.available()
-                    if (avail > 0) {
-                        val buf = ByteArray(avail.coerceAtMost(512))
-                        input.read(buf, 0, buf.size)
+                    s.soTimeout = readTimeoutMs.coerceIn(50, 120)
+                    var contentLength = -1
+                    var linesRead = 0
+                    while (linesRead < 16) {
+                        val headerLine = reader.readLine() ?: break
+                        if (headerLine.isEmpty()) break
+                        if (headerLine.startsWith("content-length:", ignoreCase = true)) {
+                            contentLength = headerLine.substringAfter(':').trim().toIntOrNull() ?: -1
+                        }
+                        linesRead++
+                    }
+                    val toRead = if (contentLength >= 0) contentLength.coerceAtMost(512) else 256
+                    if (toRead > 0) {
+                        val charBuf = CharArray(toRead)
+                        var remaining = toRead
+                        var offset = 0
+                        while (remaining > 0) {
+                            val read = reader.read(charBuf, offset, remaining)
+                            if (read <= 0) break
+                            offset += read
+                            remaining -= read
+                            if (contentLength < 0 && !reader.ready()) break
+                        }
                     }
                 }
+
                 FastGetResponse(statusCode = code, estimatedDeviceExecMs = estimatedExecMs)
             }
         }
 
-        if (bindWifi) {
-            val wifiNet = findWifiNetwork() ?: return null
-            val attempt = runCatching { trySocket(wifiNet.socketFactory) }
-            if (attempt.isFailure) {
-                cachedWifiNetwork = null
+        val response = if (bindWifi) {
+            val candidates = findAllWifiNetworks()
+            if (candidates.isEmpty()) {
+                null
+            } else {
+                var found: FastGetResponse? = null
+                for (wifiNet in candidates) {
+                    val attempt = runCatching { trySocket(wifiNet.socketFactory) }
+                    val res = attempt.getOrNull()
+                    if (res != null) {
+                        cachedWifiNetwork = wifiNet
+                        found = res
+                        break
+                    } else if (cachedWifiNetwork == wifiNet) {
+                        cachedWifiNetwork = null
+                    }
+                }
+                found
             }
-            return attempt.getOrNull()
+        } else {
+            runCatching { trySocket(null) }.getOrNull()
         }
 
-        return runCatching { trySocket(null) }.getOrNull()
+        recordOutcome(response != null && response.statusCode in 200..499)
+        return response
     }
 
     private fun executeFastGet(
@@ -176,6 +343,7 @@ class EspKitClient(context: Context) {
             val wifiConnected = isWifiConnected()
             val url = buildUrl(ip, "/ping")
             if (bindWifi && !wifiConnected) {
+                recordOutcome(false)
                 return@withContext EspPingResult(
                     online = false,
                     wifiConnected = false,
@@ -188,12 +356,12 @@ class EspKitClient(context: Context) {
                 if (!requestMutex.tryLock()) return@withContext null
                 try {
                     val start = SystemClock.elapsedRealtime()
-                    val code = executeFastGet(ip, "/ping", bindWifi, connectTimeoutMs = 450, readTimeoutMs = 450)
+                    val code = executeFastGet(ip, "/ping", bindWifi, connectTimeoutMs = 550, readTimeoutMs = 550)
                     val ok = code != null && code in 200..499
                     val latency = if (ok) (SystemClock.elapsedRealtime() - start).coerceAtLeast(1) else null
                     EspPingResult(
                         online = ok,
-                        wifiConnected = wifiConnected,
+                        wifiConnected = isWifiConnected(),
                         latencyMs = latency,
                         endpoint = url
                     )
@@ -203,12 +371,12 @@ class EspKitClient(context: Context) {
             } else {
                 requestMutex.withLock {
                     val start = SystemClock.elapsedRealtime()
-                    val code = executeFastGet(ip, "/ping", bindWifi, connectTimeoutMs = 600, readTimeoutMs = 600)
+                    val code = executeFastGet(ip, "/ping", bindWifi, connectTimeoutMs = 700, readTimeoutMs = 700)
                     val ok = code != null && code in 200..499
                     val latency = if (ok) (SystemClock.elapsedRealtime() - start).coerceAtLeast(1) else null
                     EspPingResult(
                         online = ok,
-                        wifiConnected = wifiConnected,
+                        wifiConnected = isWifiConnected(),
                         latencyMs = latency,
                         endpoint = url
                     )
@@ -221,8 +389,8 @@ class EspKitClient(context: Context) {
         path: String,
         bindWifi: Boolean,
         demoMode: Boolean,
-        connectTimeoutMs: Int = 350,
-        readTimeoutMs: Int = 350
+        connectTimeoutMs: Int = 450,
+        readTimeoutMs: Int = 450
     ): Boolean {
         if (demoMode) return true
         return withContext(Dispatchers.IO) {
@@ -240,11 +408,18 @@ class EspKitClient(context: Context) {
         on: Boolean,
         bindWifi: Boolean,
         demoMode: Boolean,
-        connectTimeoutMs: Int = 450,
-        readTimeoutMs: Int = 450
+        connectTimeoutMs: Int = 500,
+        readTimeoutMs: Int = 500
     ): Boolean {
         val v = if (on) 1 else 0
-        return sendFastPath(ip, "/set?c=$channel&v=$v", bindWifi, demoMode, connectTimeoutMs = connectTimeoutMs, readTimeoutMs = readTimeoutMs)
+        return sendFastPath(
+            ip,
+            "/set?c=$channel&v=$v",
+            bindWifi,
+            demoMode,
+            connectTimeoutMs = connectTimeoutMs,
+            readTimeoutMs = readTimeoutMs
+        )
     }
 
     suspend fun setBothChannels(
@@ -327,8 +502,8 @@ class EspKitClient(context: Context) {
         csv: String,
         bindWifi: Boolean,
         demoMode: Boolean,
-        connectTimeoutMs: Int = 450,
-        readTimeoutMs: Int = 500
+        connectTimeoutMs: Int = 550,
+        readTimeoutMs: Int = 600
     ): EspCommandResult {
         if (demoMode) {
             return EspCommandResult(ok = true, estimatedDeviceStartMs = SystemClock.elapsedRealtime())
@@ -357,16 +532,16 @@ class EspKitClient(context: Context) {
         csv: String,
         bindWifi: Boolean,
         demoMode: Boolean,
-        connectTimeoutMs: Int = 450,
-        readTimeoutMs: Int = 500
+        connectTimeoutMs: Int = 550,
+        readTimeoutMs: Int = 600
     ): Boolean = sendEffectCsvWithTiming(ip, csv, bindWifi, demoMode, connectTimeoutMs, readTimeoutMs).ok
 
     suspend fun stop(
         ip: String,
         bindWifi: Boolean,
         demoMode: Boolean,
-        connectTimeoutMs: Int = 350,
-        readTimeoutMs: Int = 350
+        connectTimeoutMs: Int = 450,
+        readTimeoutMs: Int = 450
     ): Boolean {
         return sendFastPath(ip, "/stop", bindWifi, demoMode, connectTimeoutMs = connectTimeoutMs, readTimeoutMs = readTimeoutMs)
     }

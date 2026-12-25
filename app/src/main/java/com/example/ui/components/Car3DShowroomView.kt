@@ -184,6 +184,7 @@ private fun ShowroomWebView(
 
     val latestLamp0 by rememberUpdatedState(lamp0On)
     val latestLamp1 by rememberUpdatedState(lamp1On)
+    val latestAutoRotate by rememberUpdatedState(showroomLight.autoRotate)
 
     Box(
         modifier = modifier.background(Color(0xFF050810)),
@@ -461,7 +462,10 @@ private fun ShowroomWebView(
                 Lifecycle.Event.ON_RESUME -> {
                     wv.onResume()
                     if (engineReady) {
-                        wv.evaluateJavascript("window.mahzSetPaused(false);", null)
+                        wv.evaluateJavascript(
+                            "window.mahzApplyState && window.mahzApplyState({autoRotate:$latestAutoRotate});window.mahzSetPaused(false);",
+                            null
+                        )
                     }
                 }
                 else -> Unit

@@ -2828,8 +2828,10 @@ window.mahzSetCamera = function(camKey) {
 
 window.mahzSetPaused = function(paused) {
   if (paused) {
+    clearTimeout(resumeTimer);
     renderer.setAnimationLoop(null);
   } else {
+    controls.autoRotate = desiredAutoRotate;
     lastT = performance.now();
     renderer.setAnimationLoop(tick);
   }
@@ -2863,6 +2865,9 @@ window.mahzApplyState = function(cfg) {
   if (typeof cfg.autoRotate === 'boolean') {
     desiredAutoRotate = cfg.autoRotate;
     controls.autoRotate = cfg.autoRotate;
+    if (!cfg.autoRotate) {
+      clearTimeout(resumeTimer);
+    }
   }
   if (cfg.camera && cfg.camera !== curCamKey && CAM_VIEWS[cfg.camera]) {
     goCamera(cfg.camera, false);

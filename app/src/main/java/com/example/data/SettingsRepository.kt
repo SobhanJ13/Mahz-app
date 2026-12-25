@@ -38,7 +38,8 @@ data class StoredAppSettings(
     val musicSettings: MusicSettings = MusicSettings(),
     val wifiSsid: String = "",
     val wifiPassword: String = "",
-    val wifiMaxUsers: Int = 4
+    val wifiMaxUsers: Int = 4,
+    val showroomAutoRotate: Boolean = true
 )
 
 class SettingsRepository(private val context: Context) {
@@ -68,6 +69,7 @@ class SettingsRepository(private val context: Context) {
         val WIFI_SSID = stringPreferencesKey("wifi_ap_ssid")
         val WIFI_PASSWORD = stringPreferencesKey("wifi_ap_password")
         val WIFI_MAX_USERS = intPreferencesKey("wifi_ap_max_users")
+        val SHOWROOM_AUTO_ROTATE = booleanPreferencesKey("showroom_auto_rotate")
     }
 
     val settingsFlow: Flow<StoredAppSettings> = context.dataStore.data.map { prefs ->
@@ -107,7 +109,8 @@ class SettingsRepository(private val context: Context) {
             },
             wifiSsid = prefs[Keys.WIFI_SSID] ?: "",
             wifiPassword = prefs[Keys.WIFI_PASSWORD] ?: "",
-            wifiMaxUsers = (prefs[Keys.WIFI_MAX_USERS] ?: 4).coerceIn(1, 8)
+            wifiMaxUsers = (prefs[Keys.WIFI_MAX_USERS] ?: 4).coerceIn(1, 8),
+            showroomAutoRotate = prefs[Keys.SHOWROOM_AUTO_ROTATE] ?: true
         )
     }
 
@@ -205,6 +208,12 @@ class SettingsRepository(private val context: Context) {
     suspend fun setSpeedMultiplier(speed: Float) {
         context.dataStore.edit { prefs ->
             prefs[Keys.SPEED_MULTIPLIER] = speed.coerceIn(0.25f, 3.0f)
+        }
+    }
+
+    suspend fun setShowroomAutoRotate(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.SHOWROOM_AUTO_ROTATE] = enabled
         }
     }
 

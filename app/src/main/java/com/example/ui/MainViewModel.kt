@@ -39,6 +39,7 @@ import com.example.model.ShowroomLightState
 import com.example.model.ThemeMode
 import com.example.model.TurnSignalColor
 import com.example.model.VehicleType
+import com.example.service.KitBackgroundService
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -46,7 +47,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -158,11 +162,118 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     )
     val trackAnalysisStatuses: StateFlow<Map<String, TrackAnalysisStatus>> = analysisQueue.statuses
 
+    private var lastMusicCommandSentAtMs: Long = 0L
+
     init {
+        observeWifiChanges()
         observePersistence()
+        observeBackgroundService()
         preloadDemoTracks()
         runSplashAndInitialProbe()
         startAutoPolling()
+    }
+
+    private fun observeWifiChanges() {
+        espClient.setOnWifiChangedListener { wifiConnected ->
+            viewModelScope.launch(Dispatchers.Main) {
+                val curr = _uiState.value
+                if (curr.demoMode) return@launch
+                if (!wifiConnected && curr.settings.bindWifi) {
+                    isDevicePairedOnline = false
+                    _uiState.update {
+                        it.copy(
+                            isWifiConnected = false,
+                            connectionMode = ConnectionMode.OFFLINE,
+                            lastLatencyMs = null,
+                            lastCommandLog = "وای‌فای گوشی قطع شد"
+                        )
+                    }
+                } else if (wifiConnected && curr.destination != AppDestination.SPLASH) {
+                    _uiState.update { it.copy(isWifiConnected = true) }
+                    if (curr.connectionMode != ConnectionMode.ONLINE) {
+                        probeDevice(curr.settings.deviceIp, curr.settings.bindWifi)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun observeBackgroundService() {
+        viewModelScope.launch {
+            combine(
+                musicEngine.state.map { it.isPlaying }.distinctUntilChanged(),
+                _uiState.map { Triple(it.activeEffectName, it.activeTrackIndex, it.playlist.getOrNull(it.activeTrackIndex)?.title) }
+                    .distinctUntilChanged(),
+                _uiState.map { it.demoMode }.distinctUntilChanged()
+            ) { isPlaying, activeTriple, demoMode ->
+                val (effectName, _, trackTitle) = activeTriple
+                when {
+                    isPlaying -> {
+                        val subtitle = if (!trackTitle.isNullOrBlank()) "در حال پخش: $trackTitle" else "در حال پخش موزیک و همگام‌سازی"
+                        "شکارچی جاده · موزیک" to subtitle
+                    }
+                    effectName != null && effectName != "__handshake__" && effectName != "__preview__" && !demoMode -> {
+                        val label = if (effectName == "__composer__") "افکت ترکیبی" else "افکت «$effectName»"
+                        "شکارچی جاده · کیت فعال" to "در حال اجرا: $label"
+                    }
+                    else -> null
+                }
+            }.distinctUntilChanged().collect { notifInfo ->
+                if (notifInfo != null) {
+                    KitBackgroundService.startOrUpdate(appContext, notifInfo.first, notifInfo.second)
+                } else {
+                    KitBackgroundService.stop(appContext)
+                }
+            }
+        }
+    }
+
+    private fun reportCommandOutcome(ok: Boolean, latencyMs: Long? = null) {
+        val curr = _uiState.value
+        if (curr.demoMode) return
+        if (ok) {
+            isDevicePairedOnline = true
+            _uiState.update { state ->
+                if (state.connectionMode == ConnectionMode.ONLINE && latencyMs == null) state
+                else state.copy(
+                    connectionMode = ConnectionMode.ONLINE,
+                    isWifiConnected = true,
+                    lastLatencyMs = latencyMs ?: state.lastLatencyMs
+                )
+            }
+        } else {
+            val wifiConnected = espClient.isWifiConnected()
+            if ((curr.settings.bindWifi && !wifiConnected) || espClient.consecutiveFailures >= 3) {
+                isDevicePairedOnline = false
+                _uiState.update { state ->
+                    if (state.connectionMode == ConnectionMode.OFFLINE && state.isWifiConnected == wifiConnected) state
+                    else state.copy(
+                        connectionMode = ConnectionMode.OFFLINE,
+                        isWifiConnected = wifiConnected,
+                        lastLatencyMs = null
+                    )
+                }
+            }
+        }
+    }
+
+    private fun resyncActiveEffectIfNeeded() {
+        val s = _uiState.value
+        if (s.demoMode || musicEngine.state.value.isPlaying) return
+        val activeName = s.activeEffectName ?: return
+        if (activeName == "__handshake__" || activeName == "__preview__" || activeName == "__composer__") return
+        val effect = (PresetEffects.builtIn + s.customEffects).firstOrNull { it.name == activeName } ?: return
+        val steps = effect.steps.ifEmpty { return }
+        val sessionId = effectSessionId
+        val speed = s.settings.speedMultiplier.coerceIn(0.25f, 3.0f)
+        val csv = effect.copy(steps = steps).toCsv(speedMultiplier = speed, swapChannels = s.settings.swapChannels)
+        viewModelScope.launch {
+            val res = espClient.sendEffectCsvWithTiming(s.settings.deviceIp, csv, s.settings.bindWifi, false)
+            if (sessionId == effectSessionId && res.ok) {
+                deviceFxLoopActive = true
+                startEffectPreviewLoop(steps, speed, res.estimatedDeviceStartMs)
+            }
+        }
     }
 
     private fun observePersistence() {
@@ -174,6 +285,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         state.destination == AppDestination.CHANNEL_NAME
                     state.copy(
                         settings = stored,
+                        showroomLight = state.showroomLight.copy(autoRotate = stored.showroomAutoRotate),
                         pendingVehicle = if (inOnboarding) state.pendingVehicle else stored.vehicleType,
                         pendingCarModel = if (inOnboarding) state.pendingCarModel else stored.carModel,
                         pendingBikeModel = if (inOnboarding) state.pendingBikeModel else stored.bikeModel,
@@ -278,8 +390,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val s = _uiState.value
                 val recentlySentCommand =
                     SystemClock.elapsedRealtime() - espClient.lastRequestAtMs < 4000L
-                val isBusyOutput = s.activeEffectName != null || musicEngine.state.value.isPlaying
-                if (!s.demoMode && s.destination != AppDestination.SPLASH && !recentlySentCommand && !isBusyOutput) {
+                if (!s.demoMode && s.destination != AppDestination.SPLASH && !recentlySentCommand) {
                     val result = espClient.ping(s.settings.deviceIp, s.settings.bindWifi, force = false)
                         ?: continue
                     val justConnected = !isDevicePairedOnline && result.online
@@ -302,7 +413,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     musicEngine.updateLookaheadLatencyMs(result.latencyMs, isDemo = _uiState.value.demoMode)
                     if (justConnected) {
-                        triggerConnectionHandshakeIfNeeded()
+                        if (_uiState.value.activeEffectName != null) {
+                            resyncActiveEffectIfNeeded()
+                        } else {
+                            triggerConnectionHandshakeIfNeeded()
+                        }
                     }
                 }
             }
@@ -333,7 +448,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         musicEngine.updateLookaheadLatencyMs(result.latencyMs, isDemo = _uiState.value.demoMode)
         if (justConnected) {
-            triggerConnectionHandshakeIfNeeded()
+            if (_uiState.value.activeEffectName != null) {
+                resyncActiveEffectIfNeeded()
+            } else {
+                triggerConnectionHandshakeIfNeeded()
+            }
         }
     }
 
@@ -414,8 +533,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onAppResumed() {
         val curr = _uiState.value
-        if (!curr.demoMode && curr.destination == AppDestination.CONNECT) {
+        if (curr.demoMode) return
+        espClient.refreshWifiNetwork()
+        if (curr.destination == AppDestination.CONNECT) {
             retryConnection()
+        } else if (curr.destination != AppDestination.SPLASH) {
+            val recentlySentCommand = SystemClock.elapsedRealtime() - espClient.lastRequestAtMs < 2000L
+            if (!recentlySentCommand) {
+                viewModelScope.launch {
+                    val result = espClient.ping(curr.settings.deviceIp, curr.settings.bindWifi, force = false)
+                        ?: return@launch
+                    val justConnected = !isDevicePairedOnline && result.online
+                    isDevicePairedOnline = result.online
+                    _uiState.update { state ->
+                        if (state.demoMode) state
+                        else state.copy(
+                            connectionMode = if (result.online) ConnectionMode.ONLINE else ConnectionMode.OFFLINE,
+                            isWifiConnected = result.wifiConnected,
+                            lastLatencyMs = result.latencyMs
+                        )
+                    }
+                    musicEngine.updateLookaheadLatencyMs(result.latencyMs, isDemo = _uiState.value.demoMode)
+                    if (justConnected && _uiState.value.activeEffectName != null) {
+                        resyncActiveEffectIfNeeded()
+                    }
+                }
+            }
         }
     }
 
@@ -579,8 +722,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             speedSyncJob?.cancel()
             effectCommandJob?.cancel()
             effectCommandJob = viewModelScope.launch {
-                espClient.setChannel(s.settings.deviceIp, oldHw, false, s.settings.bindWifi, s.demoMode)
+                val offOk = espClient.setChannel(s.settings.deviceIp, oldHw, false, s.settings.bindWifi, s.demoMode)
                 val ok = espClient.setChannel(s.settings.deviceIp, newHw, true, s.settings.bindWifi, s.demoMode)
+                reportCommandOutcome(offOk && ok)
                 if (!ok && !s.demoMode) {
                     _uiState.update {
                         it.copy(lastCommandLog = "خطا در ارسال جابه جایی به کیت ✗")
@@ -616,6 +760,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     espClient.setChannel(s.settings.deviceIp, hwOther, false, s.settings.bindWifi, s.demoMode)
                 }
                 val ok = espClient.setChannel(s.settings.deviceIp, hwTarget, true, s.settings.bindWifi, s.demoMode)
+                reportCommandOutcome(ok)
                 _uiState.update {
                     it.copy(
                         lastCommandLog = "تست کانال $logicalLabel (خروجی ${hwTarget + 1}): روشن" + if (ok) " ✓" else " (خطا در ارسال به کیت)"
@@ -623,6 +768,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } else {
                 val ok = espClient.setChannel(s.settings.deviceIp, hwTarget, false, s.settings.bindWifi, s.demoMode)
+                reportCommandOutcome(ok)
                 _uiState.update {
                     it.copy(
                         lastCommandLog = "تست کانال $logicalLabel (خروجی ${hwTarget + 1}): خاموش" + if (ok) " ✓" else " (خطا در ارسال به کیت)"
@@ -736,6 +882,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (sessionId != effectSessionId) return@launch
 
             if (result.ok) {
+                reportCommandOutcome(true, espClient.lastCommandLatencyMs)
                 deviceFxLoopActive = true
                 startEffectPreviewLoop(
                     steps = steps,
@@ -746,6 +893,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(lastCommandLog = "ارسال $displayLabel (${steps.size} مرحله) ✓")
                 }
             } else {
+                reportCommandOutcome(false)
                 deviceFxLoopActive = false
                 _lampState.value = LampVisualState(lamp0On = false, lamp1On = false)
                 _uiState.update {
@@ -836,8 +984,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (sendToDevice) {
             val s = _uiState.value
             effectCommandJob = viewModelScope.launch(Dispatchers.IO) {
-                espClient.stop(s.settings.deviceIp, s.settings.bindWifi, s.demoMode)
-                _uiState.update { it.copy(lastCommandLog = "توقف کامل خروجی (/stop)") }
+                val ok = espClient.stop(s.settings.deviceIp, s.settings.bindWifi, s.demoMode)
+                reportCommandOutcome(ok)
+                _uiState.update {
+                    it.copy(lastCommandLog = if (ok) "توقف کامل خروجی (/stop) ✓" else "خطا در توقف خروجی (/stop) ✗")
+                }
             }
         }
     }
@@ -908,6 +1059,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 }
+                reportCommandOutcome(ok, if (ok) espClient.lastCommandLatencyMs else null)
                 val targetOn = if (channel == 0) new0 else new1
                 _uiState.update {
                     it.copy(lastCommandLog = "کانال ${channel + 1}: ${if (targetOn) "روشن" else "خاموش"}" + if (ok) " ✓" else " ✗")
@@ -952,6 +1104,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 demoMode = s.demoMode,
                 stopActiveEffectFirst = wasEffectActive
             )
+            reportCommandOutcome(ok, if (ok) espClient.lastCommandLatencyMs else null)
             _uiState.update {
                 it.copy(lastCommandLog = "هر دو کانال: ${if (bothOn) "روشن" else "خاموش"}" + if (ok) " ✓" else " ✗")
             }
@@ -963,6 +1116,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val hwChannel = mapHardwareChannel(channel, s.settings.swapChannels)
         effectCommandJob = viewModelScope.launch(Dispatchers.IO) {
             val ok = espClient.setChannel(s.settings.deviceIp, hwChannel, on, s.settings.bindWifi, s.demoMode)
+            reportCommandOutcome(ok, if (ok) espClient.lastCommandLatencyMs else null)
             _uiState.update {
                 it.copy(lastCommandLog = "کانال ${channel + 1}: ${if (on) "روشن" else "خاموش"}" + if (ok) " ✓" else " ✗")
             }
@@ -1001,8 +1155,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     s.settings.bindWifi,
                     false
                 )
-                if (sessionId == effectSessionId && result.ok) {
-                    startEffectPreviewLoop(steps, clamped, result.estimatedDeviceStartMs)
+                if (sessionId == effectSessionId) {
+                    reportCommandOutcome(result.ok, if (result.ok) espClient.lastCommandLatencyMs else null)
+                    if (result.ok) {
+                        startEffectPreviewLoop(steps, clamped, result.estimatedDeviceStartMs)
+                    }
                 }
             }
         }
@@ -1147,6 +1304,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val res = espClient.sendEffectCsvWithTiming(s.deviceIp, csv, s.bindWifi, false)
                     if (sessionId != effectSessionId) break
                     if (!res.ok) {
+                        reportCommandOutcome(false)
                         deviceFxLoopActive = false
                         _lampState.value = LampVisualState(lamp0On = false, lamp1On = false)
                         _uiState.update {
@@ -1158,6 +1316,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                         break
                     }
+                    reportCommandOutcome(true, espClient.lastCommandLatencyMs)
                     deviceFxLoopActive = true
                     res.estimatedDeviceStartMs
                 }
@@ -1366,20 +1525,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val need0 = target0 != lastSentCh0
                 val need1 = target1 != lastSentCh1
                 if (!need0 && !need1) break
+
+                // Prevent overwhelming the single-threaded ESP8266WebServer
+                val sinceLastMs = SystemClock.elapsedRealtime() - lastMusicCommandSentAtMs
+                if (sinceLastMs in 0L..44L) {
+                    delay(45L - sinceLastMs)
+                    continue
+                }
+
                 val s = _uiState.value
                 val swap = s.settings.swapChannels
-                if (need0 && need1) {
-                    lastSentCh0 = target0
-                    lastSentCh1 = target1
+                lastMusicCommandSentAtMs = SystemClock.elapsedRealtime()
+
+                val ok = if (need0 && need1) {
                     val hw0 = if (if (swap) target1 else target0) 1 else 0
                     val hw1 = if (if (swap) target0 else target1) 1 else 0
-                    if (hw0 == 0 && hw1 == 0) {
+                    val sentOk = if (hw0 == 0 && hw1 == 0) {
                         espClient.stop(
                             s.settings.deviceIp,
                             s.settings.bindWifi,
                             s.demoMode,
-                            connectTimeoutMs = 180,
-                            readTimeoutMs = 180
+                            connectTimeoutMs = 350,
+                            readTimeoutMs = 350
                         )
                     } else {
                         espClient.sendEffectCsv(
@@ -1387,37 +1554,56 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             "1000\n$hw0,$hw1",
                             s.settings.bindWifi,
                             s.demoMode,
-                            connectTimeoutMs = 180,
-                            readTimeoutMs = 180
+                            connectTimeoutMs = 350,
+                            readTimeoutMs = 350
                         )
                     }
+                    if (sentOk) {
+                        lastSentCh0 = target0
+                        lastSentCh1 = target1
+                    }
+                    sentOk
                 } else if (need0) {
-                    lastSentCh0 = target0
                     val hw0 = mapHardwareChannel(0, swap)
-                    espClient.setChannel(
+                    val sentOk = espClient.setChannel(
                         s.settings.deviceIp,
                         hw0,
                         target0,
                         s.settings.bindWifi,
                         s.demoMode,
-                        connectTimeoutMs = 180,
-                        readTimeoutMs = 180
+                        connectTimeoutMs = 350,
+                        readTimeoutMs = 350
                     )
+                    if (sentOk) {
+                        lastSentCh0 = target0
+                    }
+                    sentOk
                 } else {
-                    lastSentCh1 = target1
                     val hw1 = mapHardwareChannel(1, swap)
-                    espClient.setChannel(
+                    val sentOk = espClient.setChannel(
                         s.settings.deviceIp,
                         hw1,
                         target1,
                         s.settings.bindWifi,
                         s.demoMode,
-                        connectTimeoutMs = 180,
-                        readTimeoutMs = 180
+                        connectTimeoutMs = 350,
+                        readTimeoutMs = 350
                     )
+                    if (sentOk) {
+                        lastSentCh1 = target1
+                    }
+                    sentOk
                 }
+
                 if (!s.demoMode) {
-                    musicEngine.updateLookaheadLatencyMs(espClient.lastCommandLatencyMs, isDemo = false)
+                    reportCommandOutcome(ok, if (ok) espClient.lastCommandLatencyMs else null)
+                    if (ok) {
+                        musicEngine.updateLookaheadLatencyMs(espClient.lastCommandLatencyMs, isDemo = false)
+                    } else {
+                        // Back off slightly on transient failure instead of spamming sockets
+                        delay(140L)
+                        if (!musicEngine.state.value.isPlaying) break
+                    }
                 }
             }
         }
@@ -1949,8 +2135,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleShowroomAutoRotate() {
+        val next = !_uiState.value.showroomLight.autoRotate
         _uiState.update {
-            it.copy(showroomLight = it.showroomLight.copy(autoRotate = !it.showroomLight.autoRotate))
+            it.copy(
+                settings = it.settings.copy(showroomAutoRotate = next),
+                showroomLight = it.showroomLight.copy(autoRotate = next)
+            )
+        }
+        viewModelScope.launch {
+            settingsRepo.setShowroomAutoRotate(next)
         }
     }
 
@@ -2034,6 +2227,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             s.demoMode
                         )
                         if (sessionId != effectSessionId) return@launch
+                        reportCommandOutcome(result.ok, if (result.ok) espClient.lastCommandLatencyMs else null)
                         if (result.ok) {
                             deviceFxLoopActive = true
                             startEffectPreviewLoop(steps, s.settings.speedMultiplier, result.estimatedDeviceStartMs)
@@ -2081,6 +2275,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         espClient.setChannel(s.settings.deviceIp, oldHw, false, s.settings.bindWifi, s.demoMode)
                         espClient.setChannel(s.settings.deviceIp, newHw, true, s.settings.bindWifi, s.demoMode)
                     }
+                    reportCommandOutcome(ok, if (ok) espClient.lastCommandLatencyMs else null)
                     if (sessionId == effectSessionId && !ok && !s.demoMode) {
                         _uiState.update {
                             it.copy(lastCommandLog = "خطا در ارسال جابه‌جایی به کیت ✗")
@@ -2124,6 +2319,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         effectJob?.cancel()
         pollingJob?.cancel()
         musicEngine.stop()
+        espClient.release()
+        KitBackgroundService.stop(appContext)
     }
 
     private fun queryFileName(context: Context, uri: Uri): String? {
