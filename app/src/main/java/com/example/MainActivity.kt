@@ -53,6 +53,9 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
@@ -62,6 +65,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -444,6 +448,82 @@ private fun MahzRootApp(
             }
         }
     }
+
+    val pendingConflict = uiState.pendingMusicConflict
+    if (pendingConflict != null) {
+        var autoStopChecked by remember(pendingConflict) { mutableStateOf(false) }
+        val effectActive = pendingConflict.isEffectRunning
+        AlertDialog(
+            onDismissRequest = viewModel::dismissPendingMusicConflict,
+            icon = {
+                Icon(
+                    imageVector = if (effectActive) Icons.Filled.AutoAwesome else Icons.Filled.MusicNote,
+                    contentDescription = if (effectActive) "افکت در حال اجراست" else "موزیک در حال پخش است",
+                    tint = if (effectActive) LedCyan else LedAmber
+                )
+            },
+            title = {
+                Text(
+                    text = if (effectActive) "افکت در حال اجراست" else "موزیک در حال پخش است",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    val bodyText = if (effectActive) {
+                        "${pendingConflict.trackTitle} در حال اجراست. برای ${pendingConflict.actionLabel}، می‌خواهید افکت متوقف شود تا تداخلی پیش نیاید؟"
+                    } else if (pendingConflict.trackTitle.isNotBlank()) {
+                        "آهنگ «${pendingConflict.trackTitle}» در حال پخش است. برای اجرای ${pendingConflict.actionLabel}، می‌خواهید آهنگ متوقف شود تا تداخلی پیش نیاید؟"
+                    } else {
+                        "یک آهنگ در حال پخش است. برای اجرای ${pendingConflict.actionLabel}، می‌خواهید آهنگ متوقف شود تا تداخلی پیش نیاید؟"
+                    }
+                    Text(
+                        text = bodyText,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { autoStopChecked = !autoStopChecked }
+                            .padding(vertical = 4.dp)
+                            .testTag("auto_stop_music_checkbox"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = autoStopChecked,
+                            onCheckedChange = { autoStopChecked = it }
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "دفعه بعد خودکار متوقف شود",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { viewModel.confirmPendingMusicConflict(autoStopChecked) },
+                    modifier = Modifier.testTag("confirm_stop_music_run_effect")
+                ) {
+                    Text(
+                        text = if (effectActive) "توقف افکت و پخش" else "توقف آهنگ و اجرا",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = viewModel::dismissPendingMusicConflict,
+                    modifier = Modifier.testTag("cancel_music_conflict_dialog")
+                ) {
+                    Text(if (effectActive) "ادامه افکت" else "ادامه پخش")
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -722,6 +802,7 @@ private fun MainDashboardContent(
                         onFlash = viewModel::triggerShowroomFlash,
                         onWelcomeShow = viewModel::triggerShowroomWelcomeShow,
                         onSwapChannelsChange = viewModel::setSwapChannels,
+                        onAutoStopMusicChange = viewModel::setAutoStopMusicOnEffect,
                         onSaveWifiApSettings = viewModel::saveWifiApSettings,
                         onUpdateVehicleAndChannels = viewModel::updateVehicleAndChannels,
                         onResetOnboarding = viewModel::resetSetup

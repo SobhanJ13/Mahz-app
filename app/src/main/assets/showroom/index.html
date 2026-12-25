@@ -2924,6 +2924,8 @@ const _origApplyState = window.mahzApplyState;
 window.mahzApplyState = function(cfg) { markDirty(); _origApplyState(cfg); };
 const _origSetFx = window.mahzSetEffectPattern;
 window.mahzSetEffectPattern = function(s, e) { markDirty(); _origSetFx(s, e); };
+const _origClearFx = window.mahzClearEffectPattern;
+window.mahzClearEffectPattern = function() { markDirty(); _origClearFx(); };
 const _origSetKit = window.mahzSetKitLamps;
 window.mahzSetKitLamps = function(l, r) { markDirty(); _origSetKit(l, r); };
 const _origFlash = window.mahzTriggerFlash;
@@ -2933,7 +2935,23 @@ window.mahzTriggerShow = function() { markDirty(); _origShow(); };
 const _origCam = window.mahzSetCamera;
 window.mahzSetCamera = function(k) { markDirty(); _origCam(k); };
 
+let contextLost = false;
+renderer.domElement.addEventListener('webglcontextlost', function(e) {
+  e.preventDefault();
+  contextLost = true;
+  renderer.setAnimationLoop(null);
+}, false);
+renderer.domElement.addEventListener('webglcontextrestored', function() {
+  contextLost = false;
+  if (renderer.shadowMap) renderer.shadowMap.needsUpdate = true;
+  resize();
+  markDirty();
+  lastT = performance.now();
+  renderer.setAnimationLoop(tick);
+}, false);
+
 function tick() {
+  if (contextLost) return;
   const now = performance.now();
   const dt = Math.min(0.05, Math.max(0.001, (now - lastT) / 1000));
   lastT = now;
@@ -2963,7 +2981,11 @@ function tick() {
 
   const lv = state.lv;
   const prevSum = lv.low + lv.high + lv.drl + lv.fog + lv.tail + lv.brake + lv.rev + lv.sigL + lv.sigR;
-  updateLights(now, dt);
+  try {
+    updateLights(now, dt);
+  } catch (err) {
+    // Prevent a transient light/effect error from terminating the render loop
+  }
   controls.update();
   const newSum = lv.low + lv.high + lv.drl + lv.fog + lv.tail + lv.brake + lv.rev + lv.sigL + lv.sigR;
 

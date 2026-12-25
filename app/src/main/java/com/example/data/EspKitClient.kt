@@ -502,8 +502,8 @@ class EspKitClient(context: Context) {
         csv: String,
         bindWifi: Boolean,
         demoMode: Boolean,
-        connectTimeoutMs: Int = 550,
-        readTimeoutMs: Int = 600
+        connectTimeoutMs: Int = 600,
+        readTimeoutMs: Int = 700
     ): EspCommandResult {
         if (demoMode) {
             return EspCommandResult(ok = true, estimatedDeviceStartMs = SystemClock.elapsedRealtime())
@@ -532,8 +532,8 @@ class EspKitClient(context: Context) {
         csv: String,
         bindWifi: Boolean,
         demoMode: Boolean,
-        connectTimeoutMs: Int = 550,
-        readTimeoutMs: Int = 600
+        connectTimeoutMs: Int = 600,
+        readTimeoutMs: Int = 700
     ): Boolean = sendEffectCsvWithTiming(ip, csv, bindWifi, demoMode, connectTimeoutMs, readTimeoutMs).ok
 
     suspend fun stop(

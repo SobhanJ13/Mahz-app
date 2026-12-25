@@ -39,7 +39,8 @@ data class StoredAppSettings(
     val wifiSsid: String = "",
     val wifiPassword: String = "",
     val wifiMaxUsers: Int = 4,
-    val showroomAutoRotate: Boolean = true
+    val showroomAutoRotate: Boolean = true,
+    val autoStopMusicOnEffect: Boolean = false
 )
 
 class SettingsRepository(private val context: Context) {
@@ -70,6 +71,7 @@ class SettingsRepository(private val context: Context) {
         val WIFI_PASSWORD = stringPreferencesKey("wifi_ap_password")
         val WIFI_MAX_USERS = intPreferencesKey("wifi_ap_max_users")
         val SHOWROOM_AUTO_ROTATE = booleanPreferencesKey("showroom_auto_rotate")
+        val AUTO_STOP_MUSIC_ON_EFFECT = booleanPreferencesKey("auto_stop_music_on_effect")
     }
 
     val settingsFlow: Flow<StoredAppSettings> = context.dataStore.data.map { prefs ->
@@ -110,7 +112,8 @@ class SettingsRepository(private val context: Context) {
             wifiSsid = prefs[Keys.WIFI_SSID] ?: "",
             wifiPassword = prefs[Keys.WIFI_PASSWORD] ?: "",
             wifiMaxUsers = (prefs[Keys.WIFI_MAX_USERS] ?: 4).coerceIn(1, 8),
-            showroomAutoRotate = prefs[Keys.SHOWROOM_AUTO_ROTATE] ?: true
+            showroomAutoRotate = prefs[Keys.SHOWROOM_AUTO_ROTATE] ?: true,
+            autoStopMusicOnEffect = prefs[Keys.AUTO_STOP_MUSIC_ON_EFFECT] ?: false
         )
     }
 
@@ -214,6 +217,12 @@ class SettingsRepository(private val context: Context) {
     suspend fun setShowroomAutoRotate(enabled: Boolean) {
         context.dataStore.edit { prefs ->
             prefs[Keys.SHOWROOM_AUTO_ROTATE] = enabled
+        }
+    }
+
+    suspend fun setAutoStopMusicOnEffect(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.AUTO_STOP_MUSIC_ON_EFFECT] = enabled
         }
     }
 

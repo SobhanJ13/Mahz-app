@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Highlight
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.NetworkPing
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Remove
@@ -123,6 +124,7 @@ fun SettingsTab(
     onFlash: (() -> Unit)? = null,
     onWelcomeShow: (() -> Unit)? = null,
     onSwapChannelsChange: (Boolean) -> Unit = {},
+    onAutoStopMusicChange: (Boolean) -> Unit = {},
     onSaveWifiApSettings: (String, String, Int) -> Unit = { _, _, _ -> },
     onUpdateVehicleAndChannels: (VehicleType, String, String, Boolean, CarModel, BikeModel) -> Unit,
     onResetOnboarding: () -> Unit
@@ -821,6 +823,55 @@ fun SettingsTab(
                             )
                         }
                     }
+                }
+            }
+        }
+
+        // Music & Effect Conflict Behavior
+        item {
+            CockpitCard(contentPadding = 14.dp) {
+                CockpitSectionTitle(
+                    title = "رفتار موزیک و افکت‌ها",
+                    icon = Icons.Default.MusicNote,
+                    tint = LedAmber
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onAutoStopMusicChange(!settings.autoStopMusicOnEffect) }
+                            .padding(vertical = 4.dp, horizontal = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                text = "توقف خودکار موزیک یا افکت قبلی",
+                                style = MaterialTheme.typography.bodyLarge
+                            )
+                            Text(
+                                text = if (settings.autoStopMusicOnEffect) {
+                                    "حالت قبلی بدون سؤال متوقف و حالت جدید اجرا می‌شود"
+                                } else {
+                                    "هنگام جابه‌جایی بین موزیک و افکت پیام تأیید نمایش داده می‌شود"
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Switch(
+                        checked = settings.autoStopMusicOnEffect,
+                        onCheckedChange = onAutoStopMusicChange,
+                        modifier = Modifier.testTag("settings_auto_stop_music_switch")
+                    )
                 }
             }
         }

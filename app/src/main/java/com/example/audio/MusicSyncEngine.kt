@@ -14,6 +14,7 @@ import com.example.model.AudioTrackItem
 import com.example.model.ChoreoPattern
 import com.example.model.MusicEnergyPhase
 import com.example.model.MusicSettings
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -55,7 +56,8 @@ class MusicSyncEngine(
     private val context: Context,
     private val scope: CoroutineScope,
     private val onLampStateChanged: (ch0: Boolean, ch1: Boolean) -> Unit,
-    private val onTrackEnded: () -> Unit
+    private val onTrackEnded: () -> Unit,
+    private val onError: (String) -> Unit = {}
 ) {
     private var mediaPlayer: MediaPlayer? = null
     private var visualizer: Visualizer? = null
@@ -105,6 +107,14 @@ class MusicSyncEngine(
 
     @Volatile
     private var lastFftCallbackMs: Long = 0L
+
+    @Volatile
+    private var lastUiUpdateMs: Long = 0L
+
+    private companion object {
+        const val UI_UPDATE_INTERVAL_MS = 33L
+        const val ANALYSIS_LOOP_DELAY_MS = 12L
+    }
 
     fun updateSettings(settings: MusicSettings) {
         currentSettings = settings
@@ -177,7 +187,8 @@ class MusicSyncEngine(
             usingLiveVisualizer = false,
             usingPreAnalysis = true
         )
-        if (mp.isPlaying) {
+        val isPlayingNow = runCatching { mp.isPlaying }.getOrDefault(false)
+        if (isPlayingNow) {
             startPreAnalysisLoop()
         }
     }
@@ -215,15 +226,23 @@ class MusicSyncEngine(
         runCatching {
             player.setDataSource(context, track.uri)
             player.setOnPreparedListener { mp ->
-                val dur = mp.duration.toLong().coerceAtLeast(0L)
-                _state.value = _state.value.copy(
-                    durationMs = dur,
-                    currentPositionMs = 0L,
-                    isPlaying = true,
-                    usingPreAnalysis = activeAnalysisMap != null
-                )
-                resetClockAnchor(0L)
-                mp.start()
+                val started = runCatching {
+                    val dur = mp.duration.toLong().coerceAtLeast(0L)
+                    _state.value = _state.value.copy(
+                        durationMs = dur,
+                        currentPositionMs = 0L,
+                        isPlaying = true,
+                        usingPreAnalysis = activeAnalysisMap != null
+                    )
+                    resetClockAnchor(0L)
+                    mp.start()
+                    true
+                }.getOrDefault(false)
+                if (!started) {
+                    stopInternal(resetLamps = true)
+                    onError("خطا در شروع پخش موزیک")
+                    return@setOnPreparedListener
+                }
                 if (activeAnalysisMap != null) {
                     startPreAnalysisLoop()
                 } else {
@@ -237,13 +256,15 @@ class MusicSyncEngine(
                 setLampsIfChanged(false, false, forceEmit = true)
                 onTrackEnded()
             }
-            player.setOnErrorListener { _, _, _ ->
+            player.setOnErrorListener { _, what, extra ->
                 stopInternal(resetLamps = true)
+                onError("خطا در پخش موزیک (کد $what/$extra)")
                 true
             }
             player.prepareAsync()
         }.onFailure {
             stopInternal(resetLamps = true)
+            onError("امکان پخش فایل صوتی انتخاب‌شده وجود ندارد")
         }
     }
 
@@ -252,7 +273,7 @@ class MusicSyncEngine(
         runCatching {
             if (mp.isPlaying) {
                 mp.pause()
-                visualizer?.enabled = false
+                runCatching { visualizer?.enabled = false }
                 clockAnchorElapsedMs = -1L
                 _state.value = _state.value.copy(
                     isPlaying = false,
@@ -268,8 +289,9 @@ class MusicSyncEngine(
                 setLampsIfChanged(false, false, forceEmit = true)
             } else {
                 resetClockAnchor(runCatching { mp.currentPosition.toLong() }.getOrDefault(0L))
+                lastFftCallbackMs = SystemClock.elapsedRealtime()
                 mp.start()
-                visualizer?.enabled = true
+                runCatching { visualizer?.enabled = true }
                 _state.value = _state.value.copy(isPlaying = true)
             }
         }
@@ -280,7 +302,7 @@ class MusicSyncEngine(
         runCatching {
             if (mp.isPlaying) {
                 mp.pause()
-                visualizer?.enabled = false
+                runCatching { visualizer?.enabled = false }
                 clockAnchorElapsedMs = -1L
                 _state.value = _state.value.copy(
                     isPlaying = false,
@@ -363,24 +385,30 @@ class MusicSyncEngine(
         wavEnvelopeJob?.cancel()
         wavEnvelopeJob = scope.launch(Dispatchers.Default) {
             while (isActive) {
-                val mp = mediaPlayer
-                val map = activeAnalysisMap
-                if (mp != null && map != null && _state.value.isPlaying) {
-                    val posMs = sampleSmoothPositionMs(mp)
-                    val targetPosMs = posMs + lookaheadOffsetMs
-                    val frame = map.sampleAt(targetPosMs, SystemClock.elapsedRealtime())
-                    if (frame != null) {
-                        val bars = buildSimulatedBars(
-                            frame.bassEnergy,
-                            frame.midEnergy,
-                            frame.highEnergy,
-                            frame.leftEnergy,
-                            frame.rightEnergy
-                        )
-                        applySmartDecision(frame, bars, trackPositionMs = targetPosMs)
+                try {
+                    val mp = mediaPlayer
+                    val map = activeAnalysisMap
+                    if (mp != null && map != null && _state.value.isPlaying) {
+                        val posMs = sampleSmoothPositionMs(mp)
+                        val targetPosMs = posMs + lookaheadOffsetMs
+                        val frame = map.sampleAt(targetPosMs, SystemClock.elapsedRealtime())
+                        if (frame != null) {
+                            val bars = buildSimulatedBars(
+                                frame.bassEnergy,
+                                frame.midEnergy,
+                                frame.highEnergy,
+                                frame.leftEnergy,
+                                frame.rightEnergy
+                            )
+                            applySmartDecision(frame, bars, trackPositionMs = targetPosMs)
+                        }
                     }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    // Keep analysis loop alive across transient MediaPlayer/timing glitches
                 }
-                delay(8L)
+                delay(ANALYSIS_LOOP_DELAY_MS)
             }
         }
     }
@@ -390,44 +418,54 @@ class MusicSyncEngine(
         lastFftCallbackMs = SystemClock.elapsedRealtime()
         pulseFlushJob = scope.launch(Dispatchers.Default) {
             while (isActive) {
-                if (_state.value.isPlaying && _state.value.usingLiveVisualizer) {
-                    val now = SystemClock.elapsedRealtime()
-                    val stalledMs = now - lastFftCallbackMs
-                    if (stalledMs > 1200L) {
-                        val mp = mediaPlayer
-                        if (mp != null) {
-                            val posMs = sampleSmoothPositionMs(mp)
-                            val samples = wavPcmSamples
-                            if (samples != null && samples.isNotEmpty()) {
-                                analyzeWavWindow(posMs + lookaheadOffsetMs, samples, wavSampleRate, wavChannels)
-                            } else {
-                                analyzeDynamicFallbackFrame(posMs + lookaheadOffsetMs)
+                try {
+                    if (_state.value.isPlaying && _state.value.usingLiveVisualizer) {
+                        val now = SystemClock.elapsedRealtime()
+                        val stalledMs = now - lastFftCallbackMs
+                        if (stalledMs > 1200L) {
+                            val mp = mediaPlayer
+                            if (mp != null) {
+                                val posMs = sampleSmoothPositionMs(mp)
+                                val samples = wavPcmSamples
+                                if (samples != null && samples.isNotEmpty()) {
+                                    analyzeWavWindow(posMs + lookaheadOffsetMs, samples, wavSampleRate, wavChannels)
+                                } else {
+                                    analyzeDynamicFallbackFrame(posMs + lookaheadOffsetMs)
+                                }
+                            }
+                        } else {
+                            val decision = synchronized(smartLock) {
+                                smartEngine.tickScheduledPulses(
+                                    nowMs = now,
+                                    swapChannels = currentSettings.swapChannels
+                                )
+                            }
+                            if (decision != null) {
+                                val lampChanged = lampActive[0] != decision.ch0On || lampActive[1] != decision.ch1On
+                                if (lampChanged || now - lastUiUpdateMs >= UI_UPDATE_INTERVAL_MS) {
+                                    lastUiUpdateMs = now
+                                    _state.value = _state.value.copy(
+                                        detectedBpm = decision.detectedBpm,
+                                        beatConfidence = decision.beatConfidence,
+                                        energyPhase = decision.energyPhase,
+                                        activePattern = decision.activePattern,
+                                        beatInBar = decision.beatInBar,
+                                        beatFlashPulse = decision.beatFlashPulse,
+                                        lamp0Active = decision.ch0On,
+                                        lamp1Active = decision.ch1On,
+                                        normalizedEnergy = decision.normalizedEnergy
+                                    )
+                                }
+                                setLampsIfChanged(decision.ch0On, decision.ch1On)
                             }
                         }
-                    } else {
-                        val decision = synchronized(smartLock) {
-                            smartEngine.tickScheduledPulses(
-                                nowMs = now,
-                                swapChannels = currentSettings.swapChannels
-                            )
-                        }
-                        if (decision != null) {
-                            _state.value = _state.value.copy(
-                                detectedBpm = decision.detectedBpm,
-                                beatConfidence = decision.beatConfidence,
-                                energyPhase = decision.energyPhase,
-                                activePattern = decision.activePattern,
-                                beatInBar = decision.beatInBar,
-                                beatFlashPulse = decision.beatFlashPulse,
-                                lamp0Active = decision.ch0On,
-                                lamp1Active = decision.ch1On,
-                                normalizedEnergy = decision.normalizedEnergy
-                            )
-                            setLampsIfChanged(decision.ch0On, decision.ch1On)
-                        }
                     }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    // Keep pulse loop alive across transient glitches
                 }
-                delay(8L)
+                delay(ANALYSIS_LOOP_DELAY_MS)
             }
         }
     }
@@ -458,7 +496,7 @@ class MusicSyncEngine(
                             ) {
                                 lastFftCallbackMs = SystemClock.elapsedRealtime()
                                 if (fft != null && _state.value.isPlaying) {
-                                    processFftFrame(fft, samplingRate / 1000f)
+                                    runCatching { processFftFrame(fft, samplingRate / 1000f) }
                                 }
                             }
                         },
@@ -496,18 +534,24 @@ class MusicSyncEngine(
             }
 
             while (isActive) {
-                val mp = mediaPlayer
-                if (mp != null && _state.value.isPlaying) {
-                    val posMs = sampleSmoothPositionMs(mp)
-                    val samples = wavPcmSamples
-                    if (samples != null && samples.isNotEmpty()) {
-                        analyzeWavWindow(posMs + lookaheadOffsetMs, samples, wavSampleRate, wavChannels)
-                    } else {
-                        // Musical multi-section fallback when RECORD_AUDIO is denied on compressed tracks
-                        analyzeDynamicFallbackFrame(posMs + lookaheadOffsetMs)
+                try {
+                    val mp = mediaPlayer
+                    if (mp != null && _state.value.isPlaying) {
+                        val posMs = sampleSmoothPositionMs(mp)
+                        val samples = wavPcmSamples
+                        if (samples != null && samples.isNotEmpty()) {
+                            analyzeWavWindow(posMs + lookaheadOffsetMs, samples, wavSampleRate, wavChannels)
+                        } else {
+                            // Musical multi-section fallback when RECORD_AUDIO is denied on compressed tracks
+                            analyzeDynamicFallbackFrame(posMs + lookaheadOffsetMs)
+                        }
                     }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    // Keep fallback analyzer alive across transient glitches
                 }
-                delay(8L)
+                delay(ANALYSIS_LOOP_DELAY_MS)
             }
         }
     }
@@ -767,21 +811,26 @@ class MusicSyncEngine(
             smartEngine.processFrame(frame, currentSettings, trackPositionMs)
         }
 
-        _state.value = _state.value.copy(
-            spectrumBars = rawBars,
-            bassLevel = (frame.bassEnergy / 85f).coerceIn(0f, 1f),
-            midLevel = (frame.midEnergy / 80f).coerceIn(0f, 1f),
-            trebleLevel = (frame.highEnergy / 80f).coerceIn(0f, 1f),
-            detectedBpm = decision.detectedBpm,
-            beatConfidence = decision.beatConfidence,
-            energyPhase = decision.energyPhase,
-            activePattern = decision.activePattern,
-            beatInBar = decision.beatInBar,
-            beatFlashPulse = decision.beatFlashPulse,
-            lamp0Active = decision.ch0On,
-            lamp1Active = decision.ch1On,
-            normalizedEnergy = decision.normalizedEnergy
-        )
+        val now = SystemClock.elapsedRealtime()
+        val lampChanged = lampActive[0] != decision.ch0On || lampActive[1] != decision.ch1On
+        if (lampChanged || now - lastUiUpdateMs >= UI_UPDATE_INTERVAL_MS) {
+            lastUiUpdateMs = now
+            _state.value = _state.value.copy(
+                spectrumBars = rawBars,
+                bassLevel = (frame.bassEnergy / 85f).coerceIn(0f, 1f),
+                midLevel = (frame.midEnergy / 80f).coerceIn(0f, 1f),
+                trebleLevel = (frame.highEnergy / 80f).coerceIn(0f, 1f),
+                detectedBpm = decision.detectedBpm,
+                beatConfidence = decision.beatConfidence,
+                energyPhase = decision.energyPhase,
+                activePattern = decision.activePattern,
+                beatInBar = decision.beatInBar,
+                beatFlashPulse = decision.beatFlashPulse,
+                lamp0Active = decision.ch0On,
+                lamp1Active = decision.ch1On,
+                normalizedEnergy = decision.normalizedEnergy
+            )
+        }
 
         setLampsIfChanged(decision.ch0On, decision.ch1On)
     }
@@ -804,6 +853,7 @@ class MusicSyncEngine(
         prevWavLeft = 0f
         prevWavRight = 0f
         lampActive.fill(false)
+        lastUiUpdateMs = 0L
     }
 
     private fun startPositionTicker() {

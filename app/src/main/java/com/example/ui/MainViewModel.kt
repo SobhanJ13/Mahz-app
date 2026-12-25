@@ -80,6 +80,25 @@ data class BuilderState(
     val statusMessage: String? = null
 )
 
+sealed class MusicConflictAction {
+    data class RunEffect(val effect: LightEffect) : MusicConflictAction()
+    data object ToggleComposer : MusicConflictAction()
+    data object ToggleBuilderPreview : MusicConflictAction()
+    data class ToggleManualChannel(val channel: Int) : MusicConflictAction()
+    data object ToggleBothManual : MusicConflictAction()
+    data class PlayTrack(val index: Int) : MusicConflictAction()
+    data object ResumeMusic : MusicConflictAction()
+    data object PlayAllFromStart : MusicConflictAction()
+    data object PlayShuffleStart : MusicConflictAction()
+}
+
+data class PendingMusicConflict(
+    val actionLabel: String,
+    val trackTitle: String,
+    val action: MusicConflictAction,
+    val isEffectRunning: Boolean = false
+)
+
 data class MainUiState(
     val destination: AppDestination = AppDestination.SPLASH,
     val activeTab: MainTab = MainTab.EFFECTS,
@@ -106,6 +125,7 @@ data class MainUiState(
     val pendingSwapChannels: Boolean = false,
     val composerItems: List<EffectSequenceItem> = emptyList(),
     val showroomLight: ShowroomLightState = ShowroomLightState(),
+    val pendingMusicConflict: PendingMusicConflict? = null,
     val snackbarMessage: String? = null
 )
 
@@ -134,6 +154,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var musicSendJob: Job? = null
     private var speedSyncJob: Job? = null
     private var composerSeqId: Long = 1L
+    private val musicSendLock = Any()
+    private var musicSendRunning: Boolean = false
     @Volatile private var desiredMusicCh0: Boolean = false
     @Volatile private var desiredMusicCh1: Boolean = false
     @Volatile private var deviceFxLoopActive: Boolean = false
@@ -146,7 +168,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         context = appContext,
         scope = viewModelScope,
         onLampStateChanged = { c0, c1 -> handleMusicLamps(c0, c1) },
-        onTrackEnded = { playNextTrack(autoAdvance = true) }
+        onTrackEnded = { playNextTrack(autoAdvance = true) },
+        onError = { errMsg ->
+            cancelMusicSendJob()
+            _lampState.value = LampVisualState(lamp0On = false, lamp1On = false)
+            _uiState.update {
+                it.copy(
+                    lastCommandLog = errMsg,
+                    snackbarMessage = errMsg
+                )
+            }
+        }
     )
 
     private val analysisCache = TrackAnalysisCache(appContext)
@@ -814,24 +846,171 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(activeTab = tab) }
     }
 
-    // --- Effects & Manual Control ---
+    // --- Effects & Manual Control (with Music-vs-Effect conflict protection) ---
+
+    private fun cancelMusicSendJob() {
+        musicSendJob?.cancel()
+        musicSendJob = null
+        synchronized(musicSendLock) {
+            musicSendRunning = false
+            desiredMusicCh0 = false
+            desiredMusicCh1 = false
+        }
+        lastSentCh0 = null
+        lastSentCh1 = null
+    }
+
+    private fun requestMusicConflictOrRun(
+        actionLabel: String,
+        action: MusicConflictAction,
+        runNow: () -> Unit
+    ) {
+        if (!musicEngine.state.value.isPlaying) {
+            runNow()
+            return
+        }
+        if (_uiState.value.settings.autoStopMusicOnEffect) {
+            stopMusicThenRun(runNow)
+            return
+        }
+        val trackTitle = _uiState.value.playlist
+            .getOrNull(_uiState.value.activeTrackIndex)
+            ?.title
+            ?.trim()
+            .orEmpty()
+        _uiState.update {
+            it.copy(
+                pendingMusicConflict = PendingMusicConflict(
+                    actionLabel = actionLabel,
+                    trackTitle = trackTitle,
+                    action = action
+                )
+            )
+        }
+    }
+
+    private fun activeEffectConflictLabel(): String? {
+        if (musicEngine.state.value.isPlaying) return null
+        val s = _uiState.value
+        val activeName = s.activeEffectName
+        return when {
+            activeName == "__handshake__" -> null
+            activeName == "__composer__" -> "افکت ترکیبی"
+            activeName == "__preview__" -> "پیش‌نمایش سازنده"
+            activeName != null -> "افکت «$activeName»"
+            s.builder.isPreviewing -> "پیش‌نمایش سازنده"
+            _lampState.value.lamp0On || _lampState.value.lamp1On -> "چراغ‌های دستی"
+            else -> null
+        }
+    }
+
+    private fun requestEffectConflictOrRun(
+        requestedMusicLabel: String,
+        action: MusicConflictAction,
+        runNow: () -> Unit
+    ) {
+        val activeLabel = activeEffectConflictLabel()
+        if (activeLabel == null || _uiState.value.settings.autoStopMusicOnEffect) {
+            runNow()
+            return
+        }
+        _uiState.update {
+            it.copy(
+                pendingMusicConflict = PendingMusicConflict(
+                    actionLabel = requestedMusicLabel,
+                    trackTitle = activeLabel,
+                    action = action,
+                    isEffectRunning = true
+                )
+            )
+        }
+    }
+
+    fun confirmPendingMusicConflict(autoStopNextTime: Boolean) {
+        val pending = _uiState.value.pendingMusicConflict ?: return
+        _uiState.update { it.copy(pendingMusicConflict = null) }
+        if (autoStopNextTime) {
+            setAutoStopMusicOnEffect(true)
+        }
+        if (pending.isEffectRunning) {
+            executeConflictAction(pending.action)
+        } else {
+            stopMusicThenRun { executeConflictAction(pending.action) }
+        }
+    }
+
+    fun dismissPendingMusicConflict() {
+        _uiState.update { it.copy(pendingMusicConflict = null) }
+    }
+
+    fun setAutoStopMusicOnEffect(enabled: Boolean) {
+        _uiState.update {
+            it.copy(settings = it.settings.copy(autoStopMusicOnEffect = enabled))
+        }
+        viewModelScope.launch {
+            settingsRepo.setAutoStopMusicOnEffect(enabled)
+        }
+    }
+
+    private fun stopMusicThenRun(runAfter: () -> Unit) {
+        cancelMusicSendJob()
+        musicEngine.pause()
+        runAfter()
+    }
+
+    private fun executeConflictAction(action: MusicConflictAction) {
+        when (action) {
+            is MusicConflictAction.RunEffect -> runEffect(action.effect, isPreview = false, settledFromMusic = true)
+            MusicConflictAction.ToggleComposer -> restartComposerPlayback(settledFromMusic = true)
+            MusicConflictAction.ToggleBuilderPreview -> {
+                val steps = _uiState.value.builder.steps
+                runEffect(
+                    LightEffect(name = "__preview__", steps = steps),
+                    isPreview = true,
+                    settledFromMusic = true
+                )
+            }
+            is MusicConflictAction.ToggleManualChannel -> performToggleManualChannel(action.channel, settledFromMusic = true)
+            MusicConflictAction.ToggleBothManual -> performToggleBothManual(settledFromMusic = true)
+            is MusicConflictAction.PlayTrack -> performPlayTrackAt(action.index, settledFromEffect = true)
+            MusicConflictAction.ResumeMusic -> performToggleMusicPlayPause(settledFromEffect = true)
+            MusicConflictAction.PlayAllFromStart -> {
+                updateMusicSettings { it.copy(shuffle = false) }
+                if (_uiState.value.playlist.isNotEmpty()) performPlayTrackAt(0, settledFromEffect = true)
+            }
+            MusicConflictAction.PlayShuffleStart -> {
+                updateMusicSettings { it.copy(shuffle = true) }
+                val nextIdx = pickNextTrackIndex(forceShuffle = true) ?: return
+                performPlayTrackAt(nextIdx, settledFromEffect = true)
+            }
+        }
+    }
 
     fun toggleOrRunEffect(effect: LightEffect) {
         if (_uiState.value.activeEffectName == effect.name && !_uiState.value.builder.isPreviewing) {
             stopAllOutputs(sendToDevice = true)
             return
         }
-        runEffect(effect, isPreview = false)
+        requestMusicConflictOrRun(
+            actionLabel = "افکت «${effect.name}»",
+            action = MusicConflictAction.RunEffect(effect)
+        ) {
+            runEffect(effect, isPreview = false)
+        }
     }
 
-    private fun runEffect(effect: LightEffect, isPreview: Boolean) {
+    private fun runEffect(
+        effect: LightEffect,
+        isPreview: Boolean,
+        settledFromMusic: Boolean = false
+    ) {
+        val wasMusicActive = settledFromMusic || musicEngine.state.value.isPlaying
+        val hadActiveLoop = deviceFxLoopActive || wasMusicActive
         musicEngine.pause()
-        musicSendJob?.cancel()
+        cancelMusicSendJob()
         speedSyncJob?.cancel()
         composerPlayJob?.cancel()
         composerPlayJob = null
-        lastSentCh0 = null
-        lastSentCh1 = null
         effectJob?.cancel()
         effectJob = null
         _activeEffectPattern.value = null
@@ -846,7 +1025,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 activeEffectName = if (isPreview) "__preview__" else effect.name,
-                builder = it.builder.copy(isPreviewing = isPreview)
+                builder = it.builder.copy(isPreviewing = isPreview),
+                pendingMusicConflict = null
             )
         }
 
@@ -872,11 +1052,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             swapChannels = s.swapChannels
         )
         effectCommandJob = viewModelScope.launch {
-            var result = espClient.sendEffectCsvWithTiming(s.deviceIp, csv, s.bindWifi, false)
+            if (hadActiveLoop) {
+                // Brief settle so ESP-07 closes any previous music/effect TCP socket cleanly
+                delay(80L)
+                if (sessionId != effectSessionId) return@launch
+            }
+            var result = espClient.sendEffectCsvWithTiming(
+                s.deviceIp,
+                csv,
+                s.bindWifi,
+                false,
+                connectTimeoutMs = 650,
+                readTimeoutMs = 750
+            )
             if (!result.ok && sessionId == effectSessionId) {
-                delay(60L)
+                delay(140L)
                 if (sessionId == effectSessionId) {
-                    result = espClient.sendEffectCsvWithTiming(s.deviceIp, csv, s.bindWifi, false)
+                    result = espClient.sendEffectCsvWithTiming(
+                        s.deviceIp,
+                        csv,
+                        s.bindWifi,
+                        false,
+                        connectTimeoutMs = 750,
+                        readTimeoutMs = 850
+                    )
                 }
             }
             if (sessionId != effectSessionId) return@launch
@@ -969,16 +1168,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _activeEffectPattern.value = null
         speedSyncJob?.cancel()
         effectCommandJob?.cancel()
+        cancelMusicSendJob()
         musicEngine.pause()
-        musicSendJob?.cancel()
-        lastSentCh0 = null
-        lastSentCh1 = null
         deviceFxLoopActive = false
         _lampState.value = LampVisualState(lamp0On = false, lamp1On = false)
         _uiState.update {
             it.copy(
                 activeEffectName = null,
-                builder = it.builder.copy(isPreviewing = false)
+                builder = it.builder.copy(isPreviewing = false),
+                pendingMusicConflict = null
             )
         }
         if (sendToDevice) {
@@ -994,7 +1192,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleManualChannel(channel: Int) {
-        val wasFxActive = deviceFxLoopActive || _uiState.value.activeEffectName != null
+        val chLabel = if (channel == 0) _uiState.value.settings.channel0Name else _uiState.value.settings.channel1Name
+        requestMusicConflictOrRun(
+            actionLabel = "کنترل دستی $chLabel",
+            action = MusicConflictAction.ToggleManualChannel(channel)
+        ) {
+            performToggleManualChannel(channel)
+        }
+    }
+
+    private fun performToggleManualChannel(channel: Int, settledFromMusic: Boolean = false) {
+        val wasFxActive = settledFromMusic || deviceFxLoopActive || _uiState.value.activeEffectName != null
         effectSessionId++
         composerPlayJob?.cancel()
         composerPlayJob = null
@@ -1003,10 +1211,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _activeEffectPattern.value = null
         speedSyncJob?.cancel()
         effectCommandJob?.cancel()
+        cancelMusicSendJob()
         musicEngine.pause()
-        musicSendJob?.cancel()
-        lastSentCh0 = null
-        lastSentCh1 = null
 
         val curr = _lampState.value
         val new0 = if (channel == 0) !curr.lamp0On else curr.lamp0On
@@ -1015,13 +1221,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 activeEffectName = null,
-                builder = it.builder.copy(isPreviewing = false)
+                builder = it.builder.copy(isPreviewing = false),
+                pendingMusicConflict = null
             )
         }
 
         val s = _uiState.value
         if (wasFxActive) {
             effectCommandJob = viewModelScope.launch(Dispatchers.IO) {
+                if (settledFromMusic && !s.demoMode) {
+                    delay(80L)
+                }
                 val ok = when {
                     !new0 && !new1 -> {
                         deviceFxLoopActive = false
@@ -1071,7 +1281,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleBothManual() {
-        val wasEffectActive = deviceFxLoopActive || _uiState.value.activeEffectName != null
+        requestMusicConflictOrRun(
+            actionLabel = "روشن کردن هر دو کانال",
+            action = MusicConflictAction.ToggleBothManual
+        ) {
+            performToggleBothManual()
+        }
+    }
+
+    private fun performToggleBothManual(settledFromMusic: Boolean = false) {
+        val wasEffectActive = settledFromMusic || deviceFxLoopActive || _uiState.value.activeEffectName != null
         effectSessionId++
         composerPlayJob?.cancel()
         composerPlayJob = null
@@ -1080,10 +1299,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _activeEffectPattern.value = null
         speedSyncJob?.cancel()
         effectCommandJob?.cancel()
+        cancelMusicSendJob()
         musicEngine.pause()
-        musicSendJob?.cancel()
-        lastSentCh0 = null
-        lastSentCh1 = null
 
         val curr = _lampState.value
         val bothOn = !(curr.lamp0On && curr.lamp1On)
@@ -1092,11 +1309,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 activeEffectName = null,
-                builder = it.builder.copy(isPreviewing = false)
+                builder = it.builder.copy(isPreviewing = false),
+                pendingMusicConflict = null
             )
         }
         val s = _uiState.value
         effectCommandJob = viewModelScope.launch(Dispatchers.IO) {
+            if (settledFromMusic && !s.demoMode) {
+                delay(80L)
+            }
             val ok = espClient.setBothChannels(
                 ip = s.settings.deviceIp,
                 on = bothOn,
@@ -1247,10 +1468,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             stopAllOutputs(sendToDevice = true)
             return
         }
-        restartComposerPlayback()
+        if (_uiState.value.composerItems.isEmpty()) return
+        requestMusicConflictOrRun(
+            actionLabel = "افکت ترکیبی",
+            action = MusicConflictAction.ToggleComposer
+        ) {
+            restartComposerPlayback()
+        }
     }
 
-    private fun restartComposerPlayback() {
+    private fun restartComposerPlayback(settledFromMusic: Boolean = false) {
         val items = _uiState.value.composerItems
         if (items.isEmpty()) return
         val flattened = items.flatMap { item ->
@@ -1260,18 +1487,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (flattened.size <= 72) {
             runEffect(
                 LightEffect(name = "__composer__", steps = flattened),
-                isPreview = false
+                isPreview = false,
+                settledFromMusic = settledFromMusic
             )
             return
         }
 
         // For very large sequences (>72 steps), stream each segment cleanly to stay well within ESP-07 HTTP GET limits.
+        val hadActiveLoop = settledFromMusic || deviceFxLoopActive || musicEngine.state.value.isPlaying
         musicEngine.pause()
-        musicSendJob?.cancel()
+        cancelMusicSendJob()
         speedSyncJob?.cancel()
         composerPlayJob?.cancel()
-        lastSentCh0 = null
-        lastSentCh1 = null
         effectJob?.cancel()
         effectJob = null
         _activeEffectPattern.value = null
@@ -1282,11 +1509,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 activeEffectName = "__composer__",
-                builder = it.builder.copy(isPreviewing = false)
+                builder = it.builder.copy(isPreviewing = false),
+                pendingMusicConflict = null
             )
         }
 
         composerPlayJob = viewModelScope.launch {
+            if (hadActiveLoop && !_uiState.value.demoMode) {
+                delay(80L)
+            }
             var idx = 0
             while (isActive && sessionId == effectSessionId) {
                 val item = items[idx % items.size]
@@ -1438,11 +1669,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_uiState.value.builder.isPreviewing) {
             stopAllOutputs(sendToDevice = true)
         } else {
-            val steps = _uiState.value.builder.steps
-            runEffect(
-                LightEffect(name = "__preview__", steps = steps),
-                isPreview = true
-            )
+            requestMusicConflictOrRun(
+                actionLabel = "پیش‌نمایش سازنده",
+                action = MusicConflictAction.ToggleBuilderPreview
+            ) {
+                val steps = _uiState.value.builder.steps
+                runEffect(
+                    LightEffect(name = "__preview__", steps = steps),
+                    isPreview = true
+                )
+            }
         }
     }
 
@@ -1515,95 +1751,108 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun handleMusicLamps(c0: Boolean, c1: Boolean) {
         _activeEffectPattern.value = null
         _lampState.value = LampVisualState(lamp0On = c0, lamp1On = c1)
-        desiredMusicCh0 = c0
-        desiredMusicCh1 = c1
-        if (musicSendJob?.isActive == true) return
+        val shouldStart = synchronized(musicSendLock) {
+            desiredMusicCh0 = c0
+            desiredMusicCh1 = c1
+            if (!musicSendRunning) {
+                musicSendRunning = true
+                true
+            } else {
+                false
+            }
+        }
+        if (!shouldStart) return
+
         musicSendJob = viewModelScope.launch(Dispatchers.IO) {
-            while (isActive) {
-                val target0 = desiredMusicCh0
-                val target1 = desiredMusicCh1
-                val need0 = target0 != lastSentCh0
-                val need1 = target1 != lastSentCh1
-                if (!need0 && !need1) break
+            var consecutiveFailures = 0
+            try {
+                while (isActive) {
+                    val target0: Boolean
+                    val target1: Boolean
+                    val done = synchronized(musicSendLock) {
+                        target0 = desiredMusicCh0
+                        target1 = desiredMusicCh1
+                        if (target0 == lastSentCh0 && target1 == lastSentCh1) {
+                            musicSendRunning = false
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    if (done) break
 
-                // Prevent overwhelming the single-threaded ESP8266WebServer
-                val sinceLastMs = SystemClock.elapsedRealtime() - lastMusicCommandSentAtMs
-                if (sinceLastMs in 0L..44L) {
-                    delay(45L - sinceLastMs)
-                    continue
-                }
+                    val s = _uiState.value
+                    // Avoid flooding a disconnected ESP-07; keep 3D preview flashing smoothly.
+                    val nowMs = SystemClock.elapsedRealtime()
+                    if (!s.demoMode && !isDevicePairedOnline && espClient.consecutiveFailures >= 4 &&
+                        (nowMs - lastMusicCommandSentAtMs) < 1500L
+                    ) {
+                        synchronized(musicSendLock) { musicSendRunning = false }
+                        break
+                    }
 
-                val s = _uiState.value
-                val swap = s.settings.swapChannels
-                lastMusicCommandSentAtMs = SystemClock.elapsedRealtime()
+                    // Throttle to ~11.7 req/sec max to protect the single-threaded ESP8266WebServer.
+                    val sinceLastMs = nowMs - lastMusicCommandSentAtMs
+                    if (sinceLastMs in 0L..84L) {
+                        delay(85L - sinceLastMs)
+                        continue
+                    }
 
-                val ok = if (need0 && need1) {
+                    val swap = s.settings.swapChannels
+                    lastMusicCommandSentAtMs = SystemClock.elapsedRealtime()
                     val hw0 = if (if (swap) target1 else target0) 1 else 0
                     val hw1 = if (if (swap) target0 else target1) 1 else 0
+
+                    // Send atomic /stop when both are OFF and atomic /fx 1000 when either is ON
+                    // so ESP-07 /fx loop state never fights individual /set commands.
                     val sentOk = if (hw0 == 0 && hw1 == 0) {
-                        espClient.stop(
+                        val ok = espClient.stop(
                             s.settings.deviceIp,
                             s.settings.bindWifi,
                             s.demoMode,
-                            connectTimeoutMs = 350,
-                            readTimeoutMs = 350
+                            connectTimeoutMs = 450,
+                            readTimeoutMs = 450
                         )
+                        if (ok) deviceFxLoopActive = false
+                        ok
                     } else {
-                        espClient.sendEffectCsv(
+                        val ok = espClient.sendEffectCsv(
                             s.settings.deviceIp,
                             "1000\n$hw0,$hw1",
                             s.settings.bindWifi,
                             s.demoMode,
-                            connectTimeoutMs = 350,
-                            readTimeoutMs = 350
+                            connectTimeoutMs = 450,
+                            readTimeoutMs = 450
                         )
+                        if (ok) deviceFxLoopActive = true
+                        ok
                     }
-                    if (sentOk) {
-                        lastSentCh0 = target0
-                        lastSentCh1 = target1
-                    }
-                    sentOk
-                } else if (need0) {
-                    val hw0 = mapHardwareChannel(0, swap)
-                    val sentOk = espClient.setChannel(
-                        s.settings.deviceIp,
-                        hw0,
-                        target0,
-                        s.settings.bindWifi,
-                        s.demoMode,
-                        connectTimeoutMs = 350,
-                        readTimeoutMs = 350
-                    )
-                    if (sentOk) {
-                        lastSentCh0 = target0
-                    }
-                    sentOk
-                } else {
-                    val hw1 = mapHardwareChannel(1, swap)
-                    val sentOk = espClient.setChannel(
-                        s.settings.deviceIp,
-                        hw1,
-                        target1,
-                        s.settings.bindWifi,
-                        s.demoMode,
-                        connectTimeoutMs = 350,
-                        readTimeoutMs = 350
-                    )
-                    if (sentOk) {
-                        lastSentCh1 = target1
-                    }
-                    sentOk
-                }
 
-                if (!s.demoMode) {
-                    reportCommandOutcome(ok, if (ok) espClient.lastCommandLatencyMs else null)
-                    if (ok) {
-                        musicEngine.updateLookaheadLatencyMs(espClient.lastCommandLatencyMs, isDemo = false)
+                    if (sentOk) {
+                        lastSentCh0 = target0
+                        lastSentCh1 = target1
+                        consecutiveFailures = 0
                     } else {
-                        // Back off slightly on transient failure instead of spamming sockets
-                        delay(140L)
-                        if (!musicEngine.state.value.isPlaying) break
+                        consecutiveFailures++
                     }
+
+                    if (!s.demoMode) {
+                        reportCommandOutcome(sentOk, if (sentOk) espClient.lastCommandLatencyMs else null)
+                        if (sentOk) {
+                            musicEngine.updateLookaheadLatencyMs(espClient.lastCommandLatencyMs, isDemo = false)
+                        } else {
+                            if (!musicEngine.state.value.isPlaying || consecutiveFailures >= 5) {
+                                synchronized(musicSendLock) { musicSendRunning = false }
+                                break
+                            }
+                            val backoffMs = (200L * (1L shl (consecutiveFailures - 1).coerceAtMost(3))).coerceAtMost(1200L)
+                            delay(backoffMs)
+                        }
+                    }
+                }
+            } finally {
+                synchronized(musicSendLock) {
+                    musicSendRunning = false
                 }
             }
         }
@@ -1614,12 +1863,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (clean.isEmpty()) return
         viewModelScope.launch {
             val newId = playlistRepo.createPlaylist(clean)
+            cancelMusicSendJob()
             musicEngine.stop()
             _uiState.update {
                 it.copy(
                     activePlaylistId = newId,
                     activeTrackIndex = -1,
                     searchQuery = "",
+                    pendingMusicConflict = null,
                     snackbarMessage = "پلی‌لیست «$clean» ساخته شد"
                 )
             }
@@ -1629,13 +1880,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun selectPlaylist(playlistId: Long) {
         val target = _uiState.value.playlists.firstOrNull { it.id == playlistId } ?: return
         if (_uiState.value.activePlaylistId == playlistId) return
+        cancelMusicSendJob()
         musicEngine.stop()
         _uiState.update {
             it.copy(
                 activePlaylistId = playlistId,
                 playlist = target.tracks,
                 activeTrackIndex = -1,
-                searchQuery = ""
+                searchQuery = "",
+                pendingMusicConflict = null
             )
         }
     }
@@ -1652,6 +1905,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun deletePlaylist(playlistId: Long) {
         if (playlistId <= 0L) return
         if (_uiState.value.activePlaylistId == playlistId) {
+            cancelMusicSendJob()
             musicEngine.stop()
         }
         viewModelScope.launch {
@@ -1660,6 +1914,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 it.copy(
                     activePlaylistId = -1L,
                     activeTrackIndex = -1,
+                    pendingMusicConflict = null,
                     snackbarMessage = "پلی‌لیست حذف شد"
                 )
             }
@@ -1778,6 +2033,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             // Demo playlist: remove from in-memory demo list cleanly
             val updatedDemos = state.demoTracks.filterNot { it.id == track.id }
             if (state.activeTrackIndex == index) {
+                cancelMusicSendJob()
                 musicEngine.stop()
             }
             val newActiveIdx = when {
@@ -1792,6 +2048,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     playlists = merged,
                     playlist = updatedDemos,
                     activeTrackIndex = newActiveIdx,
+                    pendingMusicConflict = null,
                     snackbarMessage = "آهنگ «${track.title}» حذف شد"
                 )
             }
@@ -1800,6 +2057,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         val rowId = track.id.toLongOrNull() ?: return
         if (state.activeTrackIndex == index) {
+            cancelMusicSendJob()
             musicEngine.stop()
         }
         val newActiveIdx = when {
@@ -1837,8 +2095,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearActivePlaylist() {
         val state = _uiState.value
         if (state.activePlaylistId <= 0L) return
+        cancelMusicSendJob()
         musicEngine.stop()
-        _uiState.update { it.copy(activeTrackIndex = -1) }
+        _uiState.update { it.copy(activeTrackIndex = -1, pendingMusicConflict = null) }
         viewModelScope.launch {
             playlistRepo.clearPlaylist(state.activePlaylistId)
             _uiState.update { it.copy(snackbarMessage = "آهنگ‌های پلی‌لیست پاک شدند") }
@@ -1848,6 +2107,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun restoreDemoPlaylist() {
         viewModelScope.launch {
             val demos = DemoBeatGenerator.ensureDemoTracks(appContext)
+            cancelMusicSendJob()
             musicEngine.stop()
             _uiState.update { state ->
                 val merged = buildAllPlaylists(demos, state.playlists.filterNot { it.isDemoPlaylist })
@@ -1858,15 +2118,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     playlist = demos,
                     activeTrackIndex = -1,
                     searchQuery = "",
+                    pendingMusicConflict = null,
                     snackbarMessage = "بیت‌های آزمایشی ریتم بازگردانی شد"
                 )
             }
         }
     }
 
+    private fun pickNextTrackIndex(forceShuffle: Boolean = false): Int? {
+        val s = _uiState.value
+        val list = s.playlist
+        if (list.isEmpty()) return null
+        val ms = s.settings.musicSettings
+        return if ((forceShuffle || ms.shuffle) && list.size > 1) {
+            var r: Int
+            do { r = Random.nextInt(list.size) } while (r == s.activeTrackIndex)
+            r
+        } else {
+            val candidate = s.activeTrackIndex + 1
+            if (candidate >= list.size) {
+                if (ms.repeatAll) 0 else null
+            } else candidate
+        }
+    }
+
     fun playTrackAt(index: Int) {
         val list = _uiState.value.playlist
         if (index !in list.indices) return
+        val trackTitle = list[index].title.trim()
+        val label = if (trackTitle.isNotBlank()) "پخش آهنگ «$trackTitle»" else "پخش آهنگ"
+        requestEffectConflictOrRun(
+            requestedMusicLabel = label,
+            action = MusicConflictAction.PlayTrack(index)
+        ) {
+            performPlayTrackAt(index)
+        }
+    }
+
+    private fun performPlayTrackAt(index: Int, settledFromEffect: Boolean = false) {
+        val list = _uiState.value.playlist
+        if (index !in list.indices) return
+        val hadActiveOutput = settledFromEffect ||
+            deviceFxLoopActive ||
+            _lampState.value.lamp0On ||
+            _lampState.value.lamp1On
         effectSessionId++
         composerPlayJob?.cancel()
         composerPlayJob = null
@@ -1874,21 +2169,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         effectJob = null
         _activeEffectPattern.value = null
         speedSyncJob?.cancel()
-        if (deviceFxLoopActive) {
+        cancelMusicSendJob()
+        if (hadActiveOutput) {
             deviceFxLoopActive = false
+            lastMusicCommandSentAtMs = SystemClock.elapsedRealtime()
             val s = _uiState.value
             effectCommandJob?.cancel()
             effectCommandJob = viewModelScope.launch(Dispatchers.IO) {
                 espClient.stop(s.settings.deviceIp, s.settings.bindWifi, s.demoMode)
             }
         }
-        lastSentCh0 = null
-        lastSentCh1 = null
         _uiState.update {
             it.copy(
                 activeTrackIndex = index,
                 activeEffectName = null,
-                builder = it.builder.copy(isPreviewing = false)
+                builder = it.builder.copy(isPreviewing = false),
+                pendingMusicConflict = null
             )
         }
         val track = list[index]
@@ -1906,6 +2202,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         if (!musicEngine.state.value.isPlaying) {
+            val trackTitle = s.playlist.getOrNull(s.activeTrackIndex)?.title?.trim().orEmpty()
+            val label = if (trackTitle.isNotBlank()) "پخش آهنگ «$trackTitle»" else "ادامه پخش موزیک"
+            requestEffectConflictOrRun(
+                requestedMusicLabel = label,
+                action = MusicConflictAction.ResumeMusic
+            ) {
+                performToggleMusicPlayPause()
+            }
+        } else {
+            cancelMusicSendJob()
+            _uiState.update { it.copy(pendingMusicConflict = null) }
+            musicEngine.togglePlayPause()
+        }
+    }
+
+    private fun performToggleMusicPlayPause(settledFromEffect: Boolean = false) {
+        val s = _uiState.value
+        if (s.activeTrackIndex !in s.playlist.indices) {
+            if (s.playlist.isNotEmpty()) performPlayTrackAt(0, settledFromEffect = settledFromEffect)
+            return
+        }
+        val hadActiveOutput = settledFromEffect ||
+            deviceFxLoopActive ||
+            _lampState.value.lamp0On ||
+            _lampState.value.lamp1On
+        cancelMusicSendJob()
+        if (!musicEngine.state.value.isPlaying) {
             effectSessionId++
             composerPlayJob?.cancel()
             composerPlayJob = null
@@ -1913,37 +2236,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             effectJob = null
             _activeEffectPattern.value = null
             speedSyncJob?.cancel()
-            if (deviceFxLoopActive) {
+            if (hadActiveOutput) {
                 deviceFxLoopActive = false
+                lastMusicCommandSentAtMs = SystemClock.elapsedRealtime()
                 effectCommandJob?.cancel()
                 effectCommandJob = viewModelScope.launch(Dispatchers.IO) {
                     espClient.stop(s.settings.deviceIp, s.settings.bindWifi, s.demoMode)
                 }
             }
-            _uiState.update { it.copy(activeEffectName = null) }
+            _uiState.update {
+                it.copy(
+                    activeEffectName = null,
+                    builder = it.builder.copy(isPreviewing = false),
+                    pendingMusicConflict = null
+                )
+            }
+        } else {
+            _uiState.update { it.copy(pendingMusicConflict = null) }
         }
         musicEngine.togglePlayPause()
     }
 
     fun playNextTrack(autoAdvance: Boolean = false) {
-        val s = _uiState.value
-        val list = s.playlist
-        if (list.isEmpty()) return
-        val ms = s.settings.musicSettings
-        val nextIndex = if (ms.shuffle && list.size > 1) {
-            var r: Int
-            do { r = Random.nextInt(list.size) } while (r == s.activeTrackIndex)
-            r
-        } else {
-            val candidate = s.activeTrackIndex + 1
-            if (candidate >= list.size) {
-                if (ms.repeatAll) 0 else {
-                    if (autoAdvance) stopAllOutputs(sendToDevice = true)
-                    return
-                }
-            } else candidate
+        val nextIndex = pickNextTrackIndex()
+        if (nextIndex == null) {
+            if (autoAdvance) stopAllOutputs(sendToDevice = true)
+            return
         }
-        playTrackAt(nextIndex)
+        if (autoAdvance) {
+            performPlayTrackAt(nextIndex)
+        } else {
+            playTrackAt(nextIndex)
+        }
     }
 
     fun playPrevTrack() {
@@ -1963,13 +2287,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun playAllFromStart() {
-        updateMusicSettings { it.copy(shuffle = false) }
-        if (_uiState.value.playlist.isNotEmpty()) playTrackAt(0)
+        if (_uiState.value.playlist.isEmpty()) return
+        requestEffectConflictOrRun(
+            requestedMusicLabel = "پخش همه‌ی آهنگ‌ها",
+            action = MusicConflictAction.PlayAllFromStart
+        ) {
+            updateMusicSettings { it.copy(shuffle = false) }
+            performPlayTrackAt(0)
+        }
     }
 
     fun playShuffleStart() {
-        updateMusicSettings { it.copy(shuffle = true) }
-        playNextTrack(autoAdvance = false)
+        if (_uiState.value.playlist.isEmpty()) return
+        requestEffectConflictOrRun(
+            requestedMusicLabel = "پخش تصادفی آهنگ‌ها",
+            action = MusicConflictAction.PlayShuffleStart
+        ) {
+            updateMusicSettings { it.copy(shuffle = true) }
+            val nextIdx = pickNextTrackIndex(forceShuffle = true) ?: return@requestEffectConflictOrRun
+            performPlayTrackAt(nextIdx)
+        }
     }
 
     fun seekMusicTo(posMs: Long) {
@@ -2240,9 +2577,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             musicEngine.state.value.isPlaying -> {
-                musicSendJob?.cancel()
-                lastSentCh0 = null
-                lastSentCh1 = null
+                cancelMusicSendJob()
                 handleMusicLamps(currLamps.lamp0On, currLamps.lamp1On)
             }
             currLamps.lamp0On != currLamps.lamp1On -> {
@@ -2318,6 +2653,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         super.onCleared()
         effectJob?.cancel()
         pollingJob?.cancel()
+        cancelMusicSendJob()
         musicEngine.stop()
         espClient.release()
         KitBackgroundService.stop(appContext)
