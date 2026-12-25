@@ -35,7 +35,10 @@ data class StoredAppSettings(
     val carBodyColor: CarBodyColor = CarBodyColor.WHITE,
     val bikePaintId: String = "orig",
     val speedMultiplier: Float = 1.0f,
-    val musicSettings: MusicSettings = MusicSettings()
+    val musicSettings: MusicSettings = MusicSettings(),
+    val wifiSsid: String = "",
+    val wifiPassword: String = "",
+    val wifiMaxUsers: Int = 4
 )
 
 class SettingsRepository(private val context: Context) {
@@ -62,6 +65,9 @@ class SettingsRepository(private val context: Context) {
         val MUS_SWAP = booleanPreferencesKey("mus_swap")
         val MUS_SHUFFLE = booleanPreferencesKey("mus_shuffle")
         val MUS_REPEAT = booleanPreferencesKey("mus_repeat")
+        val WIFI_SSID = stringPreferencesKey("wifi_ap_ssid")
+        val WIFI_PASSWORD = stringPreferencesKey("wifi_ap_password")
+        val WIFI_MAX_USERS = intPreferencesKey("wifi_ap_max_users")
     }
 
     val settingsFlow: Flow<StoredAppSettings> = context.dataStore.data.map { prefs ->
@@ -98,7 +104,10 @@ class SettingsRepository(private val context: Context) {
                     shuffle = prefs[Keys.MUS_SHUFFLE] ?: false,
                     repeatAll = prefs[Keys.MUS_REPEAT] ?: true
                 )
-            }
+            },
+            wifiSsid = prefs[Keys.WIFI_SSID] ?: "",
+            wifiPassword = prefs[Keys.WIFI_PASSWORD] ?: "",
+            wifiMaxUsers = (prefs[Keys.WIFI_MAX_USERS] ?: 4).coerceIn(1, 8)
         )
     }
 
@@ -152,6 +161,20 @@ class SettingsRepository(private val context: Context) {
     suspend fun setBindWifi(bind: Boolean) {
         context.dataStore.edit { prefs ->
             prefs[Keys.BIND_WIFI] = bind
+        }
+    }
+
+    suspend fun setSwapChannels(swap: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.SWAP_CHANNELS] = swap
+        }
+    }
+
+    suspend fun saveWifiApSettings(ssid: String, password: String, maxUsers: Int) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.WIFI_SSID] = ssid.trim()
+            prefs[Keys.WIFI_PASSWORD] = password
+            prefs[Keys.WIFI_MAX_USERS] = maxUsers.coerceIn(1, 8)
         }
     }
 

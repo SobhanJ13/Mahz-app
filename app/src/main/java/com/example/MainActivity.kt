@@ -689,6 +689,8 @@ private fun MainDashboardContent(
                         onCameraChange = viewModel::setShowroomCamera,
                         onFlash = viewModel::triggerShowroomFlash,
                         onWelcomeShow = viewModel::triggerShowroomWelcomeShow,
+                        onSwapChannelsChange = viewModel::setSwapChannels,
+                        onSaveWifiApSettings = viewModel::saveWifiApSettings,
                         onUpdateVehicleAndChannels = viewModel::updateVehicleAndChannels,
                         onResetOnboarding = viewModel::resetSetup
                     )

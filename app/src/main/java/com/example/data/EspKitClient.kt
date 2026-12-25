@@ -29,6 +29,11 @@ data class EspCommandResult(
     val estimatedDeviceStartMs: Long
 )
 
+data class EspWifiConfigResult(
+    val ok: Boolean,
+    val statusCode: Int?
+)
+
 private data class FastGetResponse(
     val statusCode: Int,
     val estimatedDeviceExecMs: Long
@@ -365,5 +370,36 @@ class EspKitClient(context: Context) {
 
     suspend fun stop(ip: String, bindWifi: Boolean, demoMode: Boolean): Boolean {
         return sendFastPath(ip, "/stop", bindWifi, demoMode, connectTimeoutMs = 350, readTimeoutMs = 350)
+    }
+
+    suspend fun setWifiConfig(
+        ip: String,
+        ssid: String,
+        password: String,
+        maxUsers: Int,
+        bindWifi: Boolean,
+        demoMode: Boolean
+    ): EspWifiConfigResult {
+        if (demoMode) return EspWifiConfigResult(ok = true, statusCode = 200)
+        val encSsid = URLEncoder.encode(ssid.trim(), "UTF-8").replace("+", "%20")
+        val encPass = URLEncoder.encode(password, "UTF-8").replace("+", "%20")
+        val clampedMax = maxUsers.coerceIn(1, 8)
+        val path = "/wifi?ssid=$encSsid&pass=$encPass&max=$clampedMax"
+        return withContext(Dispatchers.IO) {
+            requestMutex.withLock {
+                lastRequestAtMs = SystemClock.elapsedRealtime()
+                val code = executeFastGet(
+                    ip = ip,
+                    path = path,
+                    bindWifi = bindWifi,
+                    connectTimeoutMs = 1000,
+                    readTimeoutMs = 1500
+                )
+                EspWifiConfigResult(
+                    ok = code != null && code in 200..299,
+                    statusCode = code
+                )
+            }
+        }
     }
 }

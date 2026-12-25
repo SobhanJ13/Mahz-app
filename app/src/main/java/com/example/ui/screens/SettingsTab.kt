@@ -21,18 +21,25 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Highlight
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NetworkPing
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.TwoWheeler
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -62,8 +69,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.border
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.IconButton
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import com.example.data.StoredAppSettings
 import com.example.model.BikeModel
 import com.example.model.CarBodyColor
@@ -110,16 +122,22 @@ fun SettingsTab(
     onCameraChange: ((ShowroomCamera) -> Unit)? = null,
     onFlash: (() -> Unit)? = null,
     onWelcomeShow: (() -> Unit)? = null,
+    onSwapChannelsChange: (Boolean) -> Unit = {},
+    onSaveWifiApSettings: (String, String, Int) -> Unit = { _, _, _ -> },
     onUpdateVehicleAndChannels: (VehicleType, String, String, Boolean, CarModel, BikeModel) -> Unit,
     onResetOnboarding: () -> Unit
 ) {
     var ipField by remember(settings.deviceIp) { mutableStateOf(settings.deviceIp) }
+    var wifiSsidField by remember(settings.wifiSsid) { mutableStateOf(settings.wifiSsid) }
+    var wifiPassField by remember(settings.wifiPassword) { mutableStateOf(settings.wifiPassword) }
+    var wifiMaxUsersChoice by remember(settings.wifiMaxUsers) { mutableStateOf(settings.wifiMaxUsers.coerceIn(1, 8)) }
+    var showWifiPassword by remember { mutableStateOf(false) }
+    var wifiSaveAttempted by remember { mutableStateOf(false) }
     var ch0Field by remember(settings.channel0Name) { mutableStateOf(settings.channel0Name) }
     var ch1Field by remember(settings.channel1Name) { mutableStateOf(settings.channel1Name) }
     var vehicleChoice by remember(settings.vehicleType) { mutableStateOf(settings.vehicleType) }
     var carChoice by remember(settings.carModel) { mutableStateOf(settings.carModel) }
     var bikeChoice by remember(settings.bikeModel) { mutableStateOf(settings.bikeModel) }
-    var swapChoice by remember(settings.swapChannels) { mutableStateOf(settings.swapChannels) }
     var showResetDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
@@ -258,6 +276,163 @@ fun SettingsTab(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+        }
+
+        // Wi-Fi AP Settings (SSID, Password, Max Connected Users)
+        item {
+            val ssidBytes = wifiSsidField.trim().toByteArray(Charsets.UTF_8).size
+            val passBytes = wifiPassField.toByteArray(Charsets.UTF_8).size
+            val ssidError = when {
+                wifiSaveAttempted && wifiSsidField.trim().isEmpty() -> "نام وای‌فای را وارد کنید"
+                ssidBytes > 32 -> "حداکثر ۳۲ بایت مجاز است"
+                else -> null
+            }
+            val passError = when {
+                wifiPassField.isNotEmpty() && wifiPassField.length < 8 -> "رمز عبور باید حداقل ۸ کاراکتر یا خالی باشد"
+                passBytes > 63 -> "حداکثر ۶۳ بایت مجاز است"
+                else -> null
+            }
+
+            CockpitCard(contentPadding = 14.dp) {
+                CockpitSectionTitle(
+                    title = "تنظیمات وای‌فای کیت",
+                    icon = Icons.Default.Wifi,
+                    tint = LedCyan
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+
+                OutlinedTextField(
+                    value = wifiSsidField,
+                    onValueChange = { wifiSsidField = it },
+                    label = { Text("نام وای‌فای (SSID)") },
+                    leadingIcon = {
+                        Icon(Icons.Default.Wifi, contentDescription = null)
+                    },
+                    isError = ssidError != null,
+                    supportingText = {
+                        Text(ssidError ?: "نام شبکه‌ای که کیت ایجاد می‌کند")
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("wifi_ssid_input")
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                OutlinedTextField(
+                    value = wifiPassField,
+                    onValueChange = { wifiPassField = it },
+                    label = { Text("رمز عبور وای‌فای") },
+                    leadingIcon = {
+                        Icon(Icons.Default.Lock, contentDescription = null)
+                    },
+                    trailingIcon = {
+                        IconButton(
+                            onClick = { showWifiPassword = !showWifiPassword },
+                            modifier = Modifier.testTag("wifi_password_visibility_toggle")
+                        ) {
+                            Icon(
+                                imageVector = if (showWifiPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = if (showWifiPassword) "مخفی کردن رمز عبور" else "نمایش رمز عبور"
+                            )
+                        }
+                    },
+                    visualTransformation = if (showWifiPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    isError = passError != null,
+                    supportingText = {
+                        Text(passError ?: "خالی = بدون رمز، یا حداقل ۸ کاراکتر")
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("wifi_password_input")
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Group,
+                            contentDescription = null,
+                            tint = LedCyan
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column {
+                            Text("تعداد کاربر مجاز", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                text = "حداکثر دستگاه متصل هم‌زمان (۱ تا ۸)",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = { if (wifiMaxUsersChoice > 1) wifiMaxUsersChoice-- },
+                                enabled = wifiMaxUsersChoice > 1,
+                                modifier = Modifier.testTag("wifi_max_users_decrease")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Remove,
+                                    contentDescription = "کاهش تعداد کاربر"
+                                )
+                            }
+                            Text(
+                                text = wifiMaxUsersChoice.toString(),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.width(28.dp)
+                            )
+                            IconButton(
+                                onClick = { if (wifiMaxUsersChoice < 8) wifiMaxUsersChoice++ },
+                                enabled = wifiMaxUsersChoice < 8,
+                                modifier = Modifier.testTag("wifi_max_users_increase")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = "افزایش تعداد کاربر"
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Button(
+                    onClick = {
+                        wifiSaveAttempted = true
+                        onSaveWifiApSettings(wifiSsidField, wifiPassField, wifiMaxUsersChoice)
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("save_wifi_ap_button")
+                ) {
+                    Text("ذخیره و ارسال تنظیمات وای‌فای", fontWeight = FontWeight.Bold)
+                }
             }
         }
 
@@ -525,7 +700,12 @@ fun SettingsTab(
                 OutlinedTextField(
                     value = ch0Field,
                     onValueChange = { ch0Field = it },
-                    label = { Text("نام کانال ۱ (آبی)") },
+                    label = {
+                        Text(
+                            if (settings.swapChannels) "نام کانال چپ (خروجی ۲ · آبی)"
+                            else "نام کانال چپ (خروجی ۱ · آبی)"
+                        )
+                    },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -534,7 +714,12 @@ fun SettingsTab(
                 OutlinedTextField(
                     value = ch1Field,
                     onValueChange = { ch1Field = it },
-                    label = { Text("نام کانال ۲ (کهربایی)") },
+                    label = {
+                        Text(
+                            if (settings.swapChannels) "نام کانال راست (خروجی ۱ · کهربایی)"
+                            else "نام کانال راست (خروجی ۲ · کهربایی)"
+                        )
+                    },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -546,34 +731,49 @@ fun SettingsTab(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onSwapChannelsChange(!settings.swapChannels) }
+                            .padding(vertical = 4.dp, horizontal = 2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             imageVector = Icons.Default.SwapHoriz,
                             contentDescription = null,
-                            tint = if (swapChoice) LedAmber else LedCyan
+                            tint = if (settings.swapChannels) LedAmber else LedCyan
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Column {
                             Text("جابه‌جایی چراغ چپ و راست", style = MaterialTheme.typography.bodyLarge)
                             Text(
-                                text = if (swapChoice) "خروجی ۲ برای چپ و خروجی ۱ برای راست"
+                                text = if (settings.swapChannels) "خروجی ۲ برای چپ و خروجی ۱ برای راست"
                                 else "اگر چراغ چپ و راست برعکس است فعال کنید",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
+                    Spacer(modifier = Modifier.width(8.dp))
                     Switch(
-                        checked = swapChoice,
-                        onCheckedChange = { swapChoice = it },
+                        checked = settings.swapChannels,
+                        onCheckedChange = onSwapChannelsChange,
                         modifier = Modifier.testTag("settings_swap_channels_switch")
                     )
                 }
                 Spacer(modifier = Modifier.height(12.dp))
                 Button(
-                    onClick = { onUpdateVehicleAndChannels(vehicleChoice, ch0Field, ch1Field, swapChoice, carChoice, bikeChoice) },
+                    onClick = {
+                        onUpdateVehicleAndChannels(
+                            vehicleChoice,
+                            ch0Field,
+                            ch1Field,
+                            settings.swapChannels,
+                            carChoice,
+                            bikeChoice
+                        )
+                    },
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
