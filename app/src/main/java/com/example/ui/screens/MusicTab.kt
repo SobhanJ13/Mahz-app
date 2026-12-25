@@ -88,6 +88,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.audio.MusicPlaybackState
+import com.example.audio.TrackAnalysisStatus
 import com.example.model.AudioTrackItem
 import com.example.model.MusicEnergyPhase
 import com.example.model.MusicPlaylist
@@ -110,6 +111,7 @@ fun MusicTab(
     activeTrackIndex: Int,
     searchQuery: String,
     playbackState: MusicPlaybackState,
+    analysisStatuses: Map<String, TrackAnalysisStatus> = emptyMap(),
     musicSettings: MusicSettings,
     hasAudioPermission: Boolean,
     onPermissionResult: (Boolean) -> Unit,
@@ -404,23 +406,32 @@ fun MusicTab(
                             active = playbackState.isPlaying && playbackState.lamp0Active,
                             activeColor = LedCyan
                         )
-                        Text(
-                            text = if (playbackState.isPlaying) {
+                        val activeStatus = playlist.getOrNull(activeTrackIndex)
+                            ?.let { analysisStatuses[it.uri.toString()] }
+                        val sourceLabel = when {
+                            playbackState.isPlaying && playbackState.usingPreAnalysis -> "پیش‌تحلیل دقیق"
+                            playbackState.isPlaying && activeStatus is TrackAnalysisStatus.Analyzing ->
+                                "در حال تحلیل (${(activeStatus.progress * 100f).toInt()}٪)"
+                            playbackState.isPlaying && playbackState.usingLiveVisualizer -> "تحلیل زنده FFT"
+                            playbackState.isPlaying -> {
                                 when {
                                     playbackState.lamp0Active && playbackState.lamp1Active -> "● جفت ●"
                                     playbackState.lamp0Active -> "◀ سمت چپ"
                                     playbackState.lamp1Active -> "سمت راست ▶"
                                     else -> "—"
                                 }
-                            } else {
-                                "آماده همگام‌سازی"
-                            },
+                            }
+                            else -> "آماده همگام‌سازی"
+                        }
+                        Text(
+                            text = sourceLabel,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,
-                            color = if (playbackState.isPlaying && (playbackState.lamp0Active || playbackState.lamp1Active)) {
-                                Color.White
-                            } else {
-                                Color(0xFF64748B)
+                            color = when {
+                                playbackState.isPlaying && playbackState.usingPreAnalysis -> StatusOnline
+                                playbackState.isPlaying && activeStatus is TrackAnalysisStatus.Analyzing -> LedAmber
+                                playbackState.isPlaying && (playbackState.lamp0Active || playbackState.lamp1Active) -> Color.White
+                                else -> Color(0xFF64748B)
                             }
                         )
                         LiveChannelPill(
@@ -943,6 +954,7 @@ fun MusicTab(
                             )
                         }
                         Spacer(modifier = Modifier.width(10.dp))
+                        val trackStatus = analysisStatuses[track.uri.toString()]
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = track.title,
@@ -951,11 +963,37 @@ fun MusicTab(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            if (track.isBuiltInDemo) {
+                            val metaText = when (trackStatus) {
+                                is TrackAnalysisStatus.Analyzing -> {
+                                    val pct = (trackStatus.progress * 100f).toInt().coerceIn(0, 100)
+                                    "در حال تحلیل ریتم… $pct٪"
+                                }
+                                is TrackAnalysisStatus.Queued -> "در صف تحلیل ریتم"
+                                is TrackAnalysisStatus.Ready -> buildString {
+                                    if (track.isBuiltInDemo) append("بیت تست · ")
+                                    if (trackStatus.bpm > 0) {
+                                        append("✓ ${trackStatus.bpm} BPM")
+                                    } else {
+                                        append("✓ تحلیل‌شده")
+                                    }
+                                    if (trackStatus.dropCount > 0) {
+                                        append(" · ${trackStatus.dropCount} دراپ")
+                                    }
+                                }
+                                else -> if (track.isBuiltInDemo) "بیت آماده تست" else null
+                            }
+                            if (metaText != null) {
                                 Text(
-                                    text = "بیت آماده تست",
+                                    text = metaText,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = LedCyan
+                                    color = when (trackStatus) {
+                                        is TrackAnalysisStatus.Analyzing -> LedAmber
+                                        is TrackAnalysisStatus.Ready -> StatusOnline
+                                        is TrackAnalysisStatus.Queued -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        else -> LedCyan
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }

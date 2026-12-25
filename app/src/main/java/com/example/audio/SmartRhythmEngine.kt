@@ -96,6 +96,7 @@ class SmartRhythmEngine {
     private var beatIndex = 0
     private var offbeatFiredThisBeat = false
     private var lastBeatFiredMs = -10_000L
+    private var phaseLocked = false
 
     // Adaptive energy & song section analysis
     private var peakEnergy = 18f
@@ -106,6 +107,11 @@ class SmartRhythmEngine {
     private var currentPhase = MusicEnergyPhase.QUIET
     private var dropHoldUntilMs = -10_000L
     private var lastDropAtMs = -10_000L
+
+    // Optional offline pre-analysis hints for exact beat lock & drop timing
+    private var hintBpm = 0
+    private var hintDropsMs: LongArray = LongArray(0)
+    private var lastHintedDropMs = -10_000L
 
     // Choreography sequencer state
     private var activePattern = ChoreoPattern.BOTH_AND_SPLIT
@@ -178,6 +184,7 @@ class SmartRhythmEngine {
         beatIndex = 0
         offbeatFiredThisBeat = false
         lastBeatFiredMs = -10_000L
+        phaseLocked = false
         peakEnergy = 18f
         beatEnvelope = 0f
         shortEnergy = 0f
@@ -186,6 +193,9 @@ class SmartRhythmEngine {
         currentPhase = MusicEnergyPhase.QUIET
         dropHoldUntilMs = -10_000L
         lastDropAtMs = -10_000L
+        hintBpm = 0
+        hintDropsMs = LongArray(0)
+        lastHintedDropMs = -10_000L
         activePattern = ChoreoPattern.BOTH_AND_SPLIT
         lastRotationBar = -1
         patternStepCounter = 0
@@ -199,9 +209,59 @@ class SmartRhythmEngine {
         beatFlashPulse = 0f
     }
 
+    /**
+     * Seeds the engine with offline pre-analyzed BPM and drop timestamps without falsely locking
+     * beat phase before the first real kick/snare arrives.
+     */
+    fun setTrackHints(bpm: Int, dropsMs: LongArray?) {
+        if (bpm in 75..165) {
+            hintBpm = bpm
+            estimatedBeatMs = 60_000f / bpm.toFloat()
+            beatConfidence = max(beatConfidence, 0.50f)
+        } else {
+            hintBpm = 0
+        }
+        hintDropsMs = dropsMs ?: LongArray(0)
+        lastHintedDropMs = -10_000L
+        phaseLocked = false
+    }
+
+    /**
+     * Lightweight high-frequency pulse flush used between slower audio callbacks (e.g., 20 Hz
+     * Android Visualizer FFT frames) so scheduled on/off transitions fire on the exact millisecond.
+     */
+    fun tickScheduledPulses(nowMs: Long, swapChannels: Boolean): SmartRhythmOutput? {
+        if (lastFrameMs < 0L) return null
+        val prev0 = lampCh0
+        val prev1 = lampCh1
+        resolveLampOutput(nowMs)
+        if (prev0 == lampCh0 && prev1 == lampCh1) return null
+
+        val out0 = if (swapChannels) lampCh1 else lampCh0
+        val out1 = if (swapChannels) lampCh0 else lampCh1
+        val displayBpm = if (beatConfidence >= 0.2f || strongOnsetTimesMs.size >= 3) {
+            (60_000f / estimatedBeatMs).roundToInt().coerceIn(75, 165)
+        } else {
+            0
+        }
+        return SmartRhythmOutput(
+            ch0On = out0,
+            ch1On = out1,
+            detectedBpm = displayBpm,
+            beatConfidence = beatConfidence,
+            energyPhase = currentPhase,
+            activePattern = activePattern,
+            beatInBar = beatIndex % 4,
+            beatFlashPulse = beatFlashPulse.coerceIn(0f, 1f),
+            dropTriggered = false,
+            normalizedEnergy = beatEnvelope.coerceIn(0f, 1f)
+        )
+    }
+
     fun processFrame(
         frame: AudioFrameFeatures,
-        settings: MusicSettings
+        settings: MusicSettings,
+        trackPositionMs: Long = -1L
     ): SmartRhythmOutput {
         val now = frame.timestampMs
         val dtMs = if (lastFrameMs < 0L) 16L else (now - lastFrameMs).coerceIn(1L, 120L)
@@ -227,19 +287,19 @@ class SmartRhythmEngine {
         }
         val normEnergy = (rawTotal / peakEnergy).coerceIn(0f, 1.25f)
 
-        // Beat-aware energy envelope holds punch across inter-kick gaps (~420ms release)
-        // so heavy bass/kick grooves don't falsely read as low-energy breakdowns.
+        // Beat-aware energy envelope holds punch across inter-kick gaps (~320ms release)
+        // while tracking drops and breakdowns snappily with minimal lag.
         if (normEnergy > beatEnvelope) {
             beatEnvelope = normEnergy
         } else {
-            val envDecay = (dtMs / 460f).coerceIn(0.01f, 0.25f)
+            val envDecay = (dtMs / 320f).coerceIn(0.015f, 0.30f)
             beatEnvelope = (beatEnvelope - envDecay).coerceAtLeast(normEnergy)
         }
 
         // Update energy EMAs from the musical envelope
-        val aShort = (dtMs / 650f).coerceIn(0.01f, 0.25f)
-        val aMed = (dtMs / 3400f).coerceIn(0.004f, 0.12f)
-        val aBase = (dtMs / 10000f).coerceIn(0.001f, 0.05f)
+        val aShort = (dtMs / 380f).coerceIn(0.015f, 0.30f)
+        val aMed = (dtMs / 2600f).coerceIn(0.005f, 0.14f)
+        val aBase = (dtMs / 8500f).coerceIn(0.001f, 0.06f)
         shortEnergy += (beatEnvelope - shortEnergy) * aShort
         mediumEnergy += (beatEnvelope - mediumEnergy) * aMed
         if (baselineEnergy <= 0.001f && beatEnvelope > 0.05f) {
@@ -306,7 +366,7 @@ class SmartRhythmEngine {
         }
 
         // 3. Classify musical energy section (Quiet / Breakdown / Groove / Build-up / Drop)
-        val dropTriggered = updateEnergySection(now, normEnergy, kickHit)
+        val dropTriggered = updateEnergySection(now, normEnergy, kickHit, trackPositionMs)
 
         // 4. Stereo Direct Mode (optional mode for L/R separated tracks)
         if (mode == RhythmEngineMode.STEREO_LR) {
@@ -371,7 +431,7 @@ class SmartRhythmEngine {
         lastTimeMs: Long,
         refractoryMs: Long
     ): Boolean {
-        val triggered = if (history.size >= 6 && energyOk && nowMs - lastTimeMs >= refractoryMs) {
+        val triggered = if (history.size >= 4 && energyOk && nowMs - lastTimeMs >= refractoryMs) {
             var sum = 0f
             for (v in history) sum += v
             val avg = sum / history.size
@@ -382,7 +442,7 @@ class SmartRhythmEngine {
             }
             val sd = sqrt(sq / history.size)
             val threshold = avg + kFactor * sd + floorMin
-            value > threshold && value >= prev * 0.96f
+            value > threshold && value >= prev * 0.90f
         } else {
             false
         }
@@ -453,7 +513,18 @@ class SmartRhythmEngine {
             }
         }
         if (sumW > 0f) {
-            val targetBeatMs = (sumVal / sumW).coerceIn(363f, 800f)
+            val rawTarget = (sumVal / sumW).coerceIn(363f, 800f)
+            // Keep tempo anchored lightly to pre-analyzed global BPM to prevent mid-track octave drift
+            val targetBeatMs = if (hintBpm in 75..165) {
+                val hintBeat = 60_000f / hintBpm.toFloat()
+                if (abs(rawTarget - hintBeat) <= 65f) {
+                    hintBeat * 0.55f + rawTarget * 0.45f
+                } else {
+                    hintBeat
+                }
+            } else {
+                rawTarget
+            }
             val smoothAlpha = if (beatConfidence < 0.35f) 0.42f else 0.16f
             estimatedBeatMs = estimatedBeatMs * (1f - smoothAlpha) + targetBeatMs * smoothAlpha
             val rawConf = (bestWeight / (candidates.size * 0.62f)).coerceIn(0f, 1f)
@@ -469,7 +540,12 @@ class SmartRhythmEngine {
         return if (v in 363f..800f) v else null
     }
 
-    private fun updateEnergySection(nowMs: Long, normEnergy: Float, kickHit: Boolean): Boolean {
+    private fun updateEnergySection(
+        nowMs: Long,
+        normEnergy: Float,
+        kickHit: Boolean,
+        trackPositionMs: Long
+    ): Boolean {
         val timeSinceBeat = nowMs - lastStrongOnsetMs
         val subDensity = recentSubOnsetsMs.size / 2.2f // onsets per second
         val slope = shortEnergy - mediumEnergy
@@ -483,8 +559,23 @@ class SmartRhythmEngine {
             return false
         }
 
-        // Detect dramatic drop / chorus hit
+        // Exact offline-detected drop timestamp check when pre-analysis map is active
         val canTriggerDrop = nowMs - lastDropAtMs > (estimatedBeatMs * 6f).toLong().coerceAtLeast(2600L)
+        if (canTriggerDrop && trackPositionMs >= 0L && hintDropsMs.isNotEmpty()) {
+            for (dropMs in hintDropsMs) {
+                if (dropMs == lastHintedDropMs) continue
+                if (trackPositionMs in (dropMs - 90L)..(dropMs + 180L)) {
+                    lastHintedDropMs = dropMs
+                    lastDropAtMs = nowMs
+                    dropHoldUntilMs = nowMs + (estimatedBeatMs * 7.5f).toLong().coerceAtLeast(2800L)
+                    currentPhase = MusicEnergyPhase.DROP
+                    return true
+                }
+                if (dropMs > trackPositionMs + 200L) break
+            }
+        }
+
+        // Detect dramatic drop / chorus hit
         val surgeFromBuild = currentPhase == MusicEnergyPhase.BUILDUP && kickHit && shortEnergy > mediumEnergy * 1.10f
         val suddenImpact = kickHit &&
             shortEnergy > mediumEnergy * 1.24f &&
@@ -532,30 +623,45 @@ class SmartRhythmEngine {
         // On a sudden DROP downbeat, snap the PLL phase & bar to beat 1 for massive impact!
         if (dropTriggered) {
             beatPhase = 0f
+            phaseLocked = true
             beatIndex = (beatIndex / 4 + 1) * 4 // snap to fresh bar downbeat
             offbeatFiredThisBeat = false
             fireBeat = true
         } else if (strongOnset) {
-            // Pull PLL phase gently toward the actual kick/snare arrival
-            val nearStart = beatPhase <= 0.30f
-            val nearEnd = beatPhase >= 0.70f
-            val minBeatGapMs = (estimatedBeatMs * 0.58f).toLong().coerceAtLeast(220L)
+            val minBeatGapMs = (estimatedBeatMs * 0.56f).toLong().coerceAtLeast(210L)
+            val canFireNow = now - lastBeatFiredMs >= minBeatGapMs
+            val nearStart = beatPhase <= 0.34f
+            val nearEnd = beatPhase >= 0.66f
 
-            if (nearEnd && now - lastBeatFiredMs >= minBeatGapMs) {
-                // Real drum landed just slightly ahead of PLL -> fire immediately on the drum!
+            if (!phaseLocked && canFireNow) {
+                // First real kick/snare locks the PLL straight onto the beat with zero startup delay!
                 beatPhase = 0f
+                phaseLocked = true
                 beatIndex++
                 offbeatFiredThisBeat = false
                 fireBeat = true
-            } else if (nearStart && now - lastBeatFiredMs >= minBeatGapMs) {
+            } else if (kickHit && canFireNow && now - lastBeatFiredMs >= (estimatedBeatMs * 0.72f).toLong()) {
+                // Real kick overrides any PLL drift immediately so lights never lag behind the drum
+                beatPhase = 0f
+                phaseLocked = true
+                beatIndex++
+                offbeatFiredThisBeat = false
+                fireBeat = true
+            } else if (nearEnd && canFireNow) {
+                // Real drum landed just slightly ahead of PLL -> fire immediately on the drum!
+                beatPhase = 0f
+                phaseLocked = true
+                beatIndex++
+                offbeatFiredThisBeat = false
+                fireBeat = true
+            } else if (nearStart && canFireNow) {
                 // Real drum just arrived right on the beat window
                 beatPhase = 0f
-                if (now - lastBeatFiredMs > (estimatedBeatMs * 0.65f).toLong()) {
-                    beatIndex++
-                    offbeatFiredThisBeat = false
-                    fireBeat = true
-                }
-            } else if (beatConfidence < 0.35f && now - lastBeatFiredMs >= minBeatGapMs) {
+                phaseLocked = true
+                beatIndex++
+                offbeatFiredThisBeat = false
+                fireBeat = true
+            } else if (beatConfidence < 0.35f && canFireNow) {
                 // Still discovering BPM: lock straight onto the real beat!
                 beatPhase = 0f
                 beatIndex++
@@ -563,7 +669,10 @@ class SmartRhythmEngine {
                 fireBeat = true
             } else if (nearStart) {
                 // Slight phase correction without double-firing
-                beatPhase *= 0.45f
+                beatPhase *= 0.35f
+            } else if (beatPhase in 0.34f..0.66f && kickHit) {
+                // Gently pull phase toward the real kick even in mid-beat syncopation
+                beatPhase *= 0.75f
             }
         }
 
@@ -572,7 +681,7 @@ class SmartRhythmEngine {
             beatPhase -= 1.0f
             val recentAudioActive = (now - lastStrongOnsetMs) < (estimatedBeatMs * 3.5f).toLong() ||
                 normEnergy > 0.20f
-            if (recentAudioActive && beatConfidence >= 0.28f && currentPhase != MusicEnergyPhase.QUIET) {
+            if (recentAudioActive && phaseLocked && beatConfidence >= 0.28f && currentPhase != MusicEnergyPhase.QUIET) {
                 beatIndex++
                 offbeatFiredThisBeat = false
                 fireBeat = true

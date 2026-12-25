@@ -609,6 +609,7 @@ private fun MainDashboardContent(
                         onSpeedChange = viewModel::setSpeedMultiplier,
                         onAddComposerItem = viewModel::addComposerItem,
                         onUpdateComposerItemRepeat = viewModel::updateComposerItemRepeat,
+                        onCycleComposerItemSpeed = viewModel::cycleComposerItemSpeed,
                         onMoveComposerItem = viewModel::moveComposerItem,
                         onRemoveComposerItem = viewModel::removeComposerItem,
                         onClearComposer = viewModel::clearComposer,
@@ -632,6 +633,7 @@ private fun MainDashboardContent(
 
                     MainTab.MUSIC -> {
                         val playbackState by viewModel.musicEngine.state.collectAsStateWithLifecycle()
+                        val analysisStatuses by viewModel.trackAnalysisStatuses.collectAsStateWithLifecycle()
                         MusicTab(
                             playlists = uiState.playlists,
                             activePlaylistId = uiState.activePlaylistId,
@@ -639,6 +641,7 @@ private fun MainDashboardContent(
                             activeTrackIndex = uiState.activeTrackIndex,
                             searchQuery = uiState.searchQuery,
                             playbackState = playbackState,
+                            analysisStatuses = analysisStatuses,
                             musicSettings = uiState.settings.musicSettings,
                             hasAudioPermission = viewModel.musicEngine.hasAudioPermission(),
                             onPermissionResult = viewModel::onAudioPermissionResult,

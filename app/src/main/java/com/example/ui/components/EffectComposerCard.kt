@@ -1,5 +1,13 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -15,6 +23,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -46,6 +55,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -56,10 +66,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.model.EffectSequenceItem
 import com.example.model.LightEffect
 import com.example.ui.screens.MiniTimelineStrip
@@ -82,6 +97,7 @@ fun EffectComposerCard(
     isPlayingComposer: Boolean,
     onAddItem: (LightEffect, Int) -> Unit,
     onUpdateItemRepeat: (Long, Int) -> Unit,
+    onCycleItemSpeed: (Long) -> Unit,
     onMoveItem: (Int, Int) -> Unit,
     onRemoveItem: (Long) -> Unit,
     onClearAll: () -> Unit,
@@ -97,7 +113,8 @@ fun EffectComposerCard(
     }
     val previewSteps = remember(composerItems) {
         composerItems.flatMap { item ->
-            List(item.safeRepeat) { item.effect.steps }.flatten()
+            val steps = item.scaledSteps
+            List(item.safeRepeat) { steps }.flatten()
         }
     }
 
@@ -265,6 +282,7 @@ fun EffectComposerCard(
                         canMoveDown = index < composerItems.lastIndex,
                         onDecreaseRepeat = { onUpdateItemRepeat(item.uid, -1) },
                         onIncreaseRepeat = { onUpdateItemRepeat(item.uid, +1) },
+                        onCycleSpeed = { onCycleItemSpeed(item.uid) },
                         onMoveUp = { onMoveItem(index, -1) },
                         onMoveDown = { onMoveItem(index, +1) },
                         onRemove = { onRemoveItem(item.uid) }
@@ -363,6 +381,7 @@ private fun SequenceItemRow(
     canMoveDown: Boolean,
     onDecreaseRepeat: () -> Unit,
     onIncreaseRepeat: () -> Unit,
+    onCycleSpeed: () -> Unit,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
     onRemove: () -> Unit
@@ -376,13 +395,13 @@ private fun SequenceItemRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 7.dp),
+                .padding(horizontal = 8.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(24.dp)
+                    .size(22.dp)
                     .clip(CircleShape)
                     .background(LedCyan.copy(alpha = 0.2f)),
                 contentAlignment = Alignment.Center
@@ -405,18 +424,26 @@ private fun SequenceItemRow(
                 Text(
                     text = "${item.safeRepeat} بار تکرار · ${formatDurationCompact(item.totalDurationMs)}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
+            ItemSpeedCycleChip(
+                speed = item.safeSpeed,
+                onClick = onCycleSpeed,
+                modifier = Modifier.testTag("composer_item_speed_$index")
+            )
+
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                horizontalArrangement = Arrangement.spacedBy(1.dp)
             ) {
                 IconButton(
                     onClick = onDecreaseRepeat,
                     enabled = item.safeRepeat > 1,
-                    modifier = Modifier.size(30.dp)
+                    modifier = Modifier.size(26.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Remove,
@@ -432,7 +459,7 @@ private fun SequenceItemRow(
                 IconButton(
                     onClick = onIncreaseRepeat,
                     enabled = item.safeRepeat < 20,
-                    modifier = Modifier.size(30.dp)
+                    modifier = Modifier.size(26.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Add,
@@ -446,7 +473,7 @@ private fun SequenceItemRow(
                 IconButton(
                     onClick = onMoveUp,
                     enabled = canMoveUp,
-                    modifier = Modifier.size(28.dp)
+                    modifier = Modifier.size(26.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.ArrowUpward,
@@ -457,7 +484,7 @@ private fun SequenceItemRow(
                 IconButton(
                     onClick = onMoveDown,
                     enabled = canMoveDown,
-                    modifier = Modifier.size(28.dp)
+                    modifier = Modifier.size(26.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.ArrowDownward,
@@ -469,7 +496,7 @@ private fun SequenceItemRow(
 
             IconButton(
                 onClick = onRemove,
-                modifier = Modifier.size(30.dp)
+                modifier = Modifier.size(26.dp)
             ) {
                 Icon(
                     imageVector = Icons.Default.Close,
@@ -477,6 +504,88 @@ private fun SequenceItemRow(
                     tint = StatusOffline,
                     modifier = Modifier.size(16.dp)
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ItemSpeedCycleChip(
+    speed: Float,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val label = EffectSequenceItem.formatSpeedLabel(speed)
+    val accentColor = when {
+        speed < 0.75f -> MaterialTheme.colorScheme.tertiary
+        speed < 1.25f -> MaterialTheme.colorScheme.onSurfaceVariant
+        speed < 1.75f -> LedCyan
+        else -> LedAmber
+    }
+    val isDefault = speed in 0.95f..1.05f
+    val targetBg = if (isDefault) {
+        MaterialTheme.colorScheme.surface.copy(alpha = 0.6f)
+    } else {
+        accentColor.copy(alpha = 0.18f)
+    }
+    val targetBorder = if (isDefault) {
+        MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+    } else {
+        accentColor.copy(alpha = 0.75f)
+    }
+    val bgColor by animateColorAsState(
+        targetValue = targetBg,
+        animationSpec = tween(160),
+        label = "itemSpeedBg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = targetBorder,
+        animationSpec = tween(160),
+        label = "itemSpeedBorder"
+    )
+    val textColor by animateColorAsState(
+        targetValue = accentColor,
+        animationSpec = tween(160),
+        label = "itemSpeedText"
+    )
+
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Surface(
+            modifier = modifier
+                .widthIn(min = 38.dp)
+                .height(26.dp)
+                .clip(RoundedCornerShape(99.dp))
+                .clickable(onClick = onClick)
+                .semantics {
+                    contentDescription = "سرعت $label، برای تغییر لمس کنید"
+                },
+            shape = RoundedCornerShape(99.dp),
+            color = bgColor,
+            border = BorderStroke(1.dp, borderColor)
+        ) {
+            Box(
+                modifier = Modifier.padding(horizontal = 7.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                AnimatedContent(
+                    targetState = label,
+                    transitionSpec = {
+                        (fadeIn(tween(130)) + scaleIn(initialScale = 0.78f, animationSpec = tween(130)))
+                            .togetherWith(
+                                fadeOut(tween(100)) + scaleOut(targetScale = 0.78f, animationSpec = tween(100))
+                            )
+                    },
+                    label = "itemSpeedLabel"
+                ) { targetLabel ->
+                    Text(
+                        text = targetLabel,
+                        fontSize = 10.5.sp,
+                        lineHeight = 12.sp,
+                        fontWeight = if (isDefault) FontWeight.SemiBold else FontWeight.ExtraBold,
+                        color = textColor,
+                        maxLines = 1
+                    )
+                }
             }
         }
     }

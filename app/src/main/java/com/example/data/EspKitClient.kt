@@ -52,6 +52,10 @@ class EspKitClient(context: Context) {
         private set
 
     @Volatile
+    var lastCommandLatencyMs: Long? = null
+        private set
+
+    @Volatile
     private var cachedWifiNetwork: Network? = null
 
     fun isWifiConnected(): Boolean = findWifiNetwork() != null
@@ -115,39 +119,22 @@ class EspKitClient(context: Context) {
                 val sentAt = SystemClock.elapsedRealtime()
                 out.write(payload)
                 out.flush()
-                val reader = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.US_ASCII))
+                val input = s.getInputStream()
+                val reader = BufferedReader(InputStreamReader(input, Charsets.US_ASCII))
                 val statusLine = reader.readLine() ?: return null
                 val ackAt = SystemClock.elapsedRealtime()
-                val estimatedExecMs = sentAt + ((ackAt - sentAt) / 2L)
+                val rttMs = (ackAt - sentAt).coerceAtLeast(1L)
+                val prevRtt = lastCommandLatencyMs
+                lastCommandLatencyMs = if (prevRtt == null) rttMs else ((prevRtt * 3L + rttMs) / 4L).coerceAtLeast(1L)
+                val estimatedExecMs = sentAt + (rttMs / 2L)
                 // Parse "HTTP/1.1 200 OK" -> 200
                 val code = statusLine.split(' ').getOrNull(1)?.toIntOrNull() ?: return null
-                // Drain headers & exact Content-Length body without blocking on a 100ms timeout
+                // Drain only already-buffered bytes without blocking on ESP-07 Connection: close stalls
                 runCatching {
-                    s.soTimeout = 35
-                    var contentLength = -1
-                    var headerCount = 0
-                    while (headerCount < 24) {
-                        val line = reader.readLine() ?: break
-                        if (line.isEmpty()) break
-                        headerCount++
-                        if (line.startsWith("content-length:", ignoreCase = true)) {
-                            contentLength = line.substringAfter(':').trim().toIntOrNull() ?: -1
-                        }
-                    }
-                    if (contentLength > 0) {
-                        val toRead = contentLength.coerceAtMost(512)
-                        val buf = CharArray(toRead)
-                        var readTotal = 0
-                        while (readTotal < toRead) {
-                            val n = reader.read(buf, readTotal, toRead - readTotal)
-                            if (n <= 0) break
-                            readTotal += n
-                        }
-                    } else if (contentLength < 0) {
-                        // Unknown length: do a single short non-blocking-style drain attempt
-                        s.soTimeout = 20
-                        val buf = CharArray(128)
-                        reader.read(buf, 0, buf.size)
+                    val avail = input.available()
+                    if (avail > 0) {
+                        val buf = ByteArray(avail.coerceAtMost(512))
+                        input.read(buf, 0, buf.size)
                     }
                 }
                 FastGetResponse(statusCode = code, estimatedDeviceExecMs = estimatedExecMs)
@@ -252,10 +239,12 @@ class EspKitClient(context: Context) {
         channel: Int,
         on: Boolean,
         bindWifi: Boolean,
-        demoMode: Boolean
+        demoMode: Boolean,
+        connectTimeoutMs: Int = 450,
+        readTimeoutMs: Int = 450
     ): Boolean {
         val v = if (on) 1 else 0
-        return sendFastPath(ip, "/set?c=$channel&v=$v", bindWifi, demoMode, connectTimeoutMs = 450, readTimeoutMs = 450)
+        return sendFastPath(ip, "/set?c=$channel&v=$v", bindWifi, demoMode, connectTimeoutMs = connectTimeoutMs, readTimeoutMs = readTimeoutMs)
     }
 
     suspend fun setBothChannels(
@@ -337,7 +326,9 @@ class EspKitClient(context: Context) {
         ip: String,
         csv: String,
         bindWifi: Boolean,
-        demoMode: Boolean
+        demoMode: Boolean,
+        connectTimeoutMs: Int = 450,
+        readTimeoutMs: Int = 500
     ): EspCommandResult {
         if (demoMode) {
             return EspCommandResult(ok = true, estimatedDeviceStartMs = SystemClock.elapsedRealtime())
@@ -350,8 +341,8 @@ class EspKitClient(context: Context) {
                     ip = ip,
                     path = "/fx?d=$encoded",
                     bindWifi = bindWifi,
-                    connectTimeoutMs = 450,
-                    readTimeoutMs = 500
+                    connectTimeoutMs = connectTimeoutMs,
+                    readTimeoutMs = readTimeoutMs
                 )
                 EspCommandResult(
                     ok = response != null && response.statusCode in 200..299,
@@ -365,11 +356,19 @@ class EspKitClient(context: Context) {
         ip: String,
         csv: String,
         bindWifi: Boolean,
-        demoMode: Boolean
-    ): Boolean = sendEffectCsvWithTiming(ip, csv, bindWifi, demoMode).ok
+        demoMode: Boolean,
+        connectTimeoutMs: Int = 450,
+        readTimeoutMs: Int = 500
+    ): Boolean = sendEffectCsvWithTiming(ip, csv, bindWifi, demoMode, connectTimeoutMs, readTimeoutMs).ok
 
-    suspend fun stop(ip: String, bindWifi: Boolean, demoMode: Boolean): Boolean {
-        return sendFastPath(ip, "/stop", bindWifi, demoMode, connectTimeoutMs = 350, readTimeoutMs = 350)
+    suspend fun stop(
+        ip: String,
+        bindWifi: Boolean,
+        demoMode: Boolean,
+        connectTimeoutMs: Int = 350,
+        readTimeoutMs: Int = 350
+    ): Boolean {
+        return sendFastPath(ip, "/stop", bindWifi, demoMode, connectTimeoutMs = connectTimeoutMs, readTimeoutMs = readTimeoutMs)
     }
 
     suspend fun setWifiConfig(

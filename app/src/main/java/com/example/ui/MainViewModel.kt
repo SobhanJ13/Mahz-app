@@ -11,6 +11,9 @@ import androidx.lifecycle.viewModelScope
 import com.example.audio.DemoBeatGenerator
 import com.example.audio.MusicPlaybackState
 import com.example.audio.MusicSyncEngine
+import com.example.audio.TrackAnalysisCache
+import com.example.audio.TrackAnalysisQueue
+import com.example.audio.TrackAnalysisStatus
 import com.example.data.EffectsRepository
 import com.example.data.EspKitClient
 import com.example.data.KitDatabase
@@ -142,6 +145,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         onTrackEnded = { playNextTrack(autoAdvance = true) }
     )
 
+    private val analysisCache = TrackAnalysisCache(appContext)
+    private val analysisQueue = TrackAnalysisQueue(
+        context = appContext,
+        cache = analysisCache,
+        scope = viewModelScope,
+        onAnalysisReady = { uriStr, map ->
+            viewModelScope.launch(Dispatchers.Main) {
+                musicEngine.attachAnalysisMapIfMatches(uriStr, map)
+            }
+        }
+    )
+    val trackAnalysisStatuses: StateFlow<Map<String, TrackAnalysisStatus>> = analysisQueue.statuses
+
     init {
         observePersistence()
         preloadDemoTracks()
@@ -190,6 +206,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         activeTrackIndex = safeIndex
                     )
                 }
+                val allSavedTracks = savedLists.flatMap { it.tracks }
+                analysisQueue.seedFromCache(allSavedTracks)
             }
         }
     }
@@ -220,6 +238,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     playlist = activeTracks
                 )
             }
+            analysisQueue.seedFromCache(demos)
+            analysisQueue.enqueue(demos, prioritizeFirst = false)
         }
     }
 
@@ -280,6 +300,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             destination = autoRoute
                         )
                     }
+                    musicEngine.updateLookaheadLatencyMs(result.latencyMs, isDemo = _uiState.value.demoMode)
                     if (justConnected) {
                         triggerConnectionHandshakeIfNeeded()
                     }
@@ -310,6 +331,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 else "عدم پاسخ از ${result.endpoint}"
             )
         }
+        musicEngine.updateLookaheadLatencyMs(result.latencyMs, isDemo = _uiState.value.demoMode)
         if (justConnected) {
             triggerConnectionHandshakeIfNeeded()
         }
@@ -414,6 +436,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun enableDemoMode() {
         isDevicePairedOnline = false
+        musicEngine.updateLookaheadLatencyMs(null, isDemo = true)
         _uiState.update { curr ->
             val nextDest = if (curr.destination == AppDestination.CONNECT) {
                 if (curr.settings.onboardingDone) AppDestination.MAIN else AppDestination.VEHICLE_PICK
@@ -1015,6 +1038,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun cycleComposerItemSpeed(uid: Long) {
+        _uiState.update { state ->
+            val updated = state.composerItems.map { item ->
+                if (item.uid == uid) {
+                    item.copy(speedMultiplier = EffectSequenceItem.nextSpeed(item.safeSpeed))
+                } else item
+            }
+            state.copy(composerItems = updated)
+        }
+        if (_uiState.value.activeEffectName == "__composer__") {
+            restartComposerPlayback()
+        }
+    }
+
     fun moveComposerItem(index: Int, delta: Int) {
         val list = _uiState.value.composerItems
         val target = index + delta
@@ -1060,7 +1097,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val items = _uiState.value.composerItems
         if (items.isEmpty()) return
         val flattened = items.flatMap { item ->
-            List(item.safeRepeat) { item.effect.steps }.flatten()
+            val steps = item.scaledSteps
+            List(item.safeRepeat) { steps }.flatten()
         }
         if (flattened.size <= 72) {
             runEffect(
@@ -1095,7 +1133,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             var idx = 0
             while (isActive && sessionId == effectSessionId) {
                 val item = items[idx % items.size]
-                val steps = item.effect.steps.ifEmpty { listOf(EffectStep(true, true, 500)) }
+                val steps = item.scaledSteps.ifEmpty { listOf(EffectStep(true, true, 500)) }
                 val s = _uiState.value.settings
                 val demo = _uiState.value.demoMode
                 val originMs = if (demo) {
@@ -1125,7 +1163,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 _uiState.update {
-                    it.copy(lastCommandLog = "اجرای ترکیبی: ${item.effect.name} (${item.safeRepeat}×) ✓")
+                    val speedSuffix = if (kotlin.math.abs(item.safeSpeed - 1f) < 0.01f) ""
+                    else " · ${EffectSequenceItem.formatSpeedLabel(item.safeSpeed)}"
+                    it.copy(lastCommandLog = "اجرای ترکیبی: ${item.effect.name} (${item.safeRepeat}×$speedSuffix) ✓")
                 }
                 startEffectPreviewLoop(steps, appliedSpeed, originMs)
 
@@ -1147,7 +1187,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (duplicatePreset || duplicateCustom) return false
 
         val combinedSteps = state.composerItems.flatMap { item ->
-            List(item.safeRepeat) { item.effect.steps }.flatten()
+            val steps = item.scaledSteps
+            List(item.safeRepeat) { steps }.flatten()
         }
         viewModelScope.launch {
             effectsRepo.saveEffect(
@@ -1333,23 +1374,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val hw0 = if (if (swap) target1 else target0) 1 else 0
                     val hw1 = if (if (swap) target0 else target1) 1 else 0
                     if (hw0 == 0 && hw1 == 0) {
-                        espClient.stop(s.settings.deviceIp, s.settings.bindWifi, s.demoMode)
+                        espClient.stop(
+                            s.settings.deviceIp,
+                            s.settings.bindWifi,
+                            s.demoMode,
+                            connectTimeoutMs = 180,
+                            readTimeoutMs = 180
+                        )
                     } else {
                         espClient.sendEffectCsv(
                             s.settings.deviceIp,
                             "1000\n$hw0,$hw1",
                             s.settings.bindWifi,
-                            s.demoMode
+                            s.demoMode,
+                            connectTimeoutMs = 180,
+                            readTimeoutMs = 180
                         )
                     }
                 } else if (need0) {
                     lastSentCh0 = target0
                     val hw0 = mapHardwareChannel(0, swap)
-                    espClient.setChannel(s.settings.deviceIp, hw0, target0, s.settings.bindWifi, s.demoMode)
+                    espClient.setChannel(
+                        s.settings.deviceIp,
+                        hw0,
+                        target0,
+                        s.settings.bindWifi,
+                        s.demoMode,
+                        connectTimeoutMs = 180,
+                        readTimeoutMs = 180
+                    )
                 } else {
                     lastSentCh1 = target1
                     val hw1 = mapHardwareChannel(1, swap)
-                    espClient.setChannel(s.settings.deviceIp, hw1, target1, s.settings.bindWifi, s.demoMode)
+                    espClient.setChannel(
+                        s.settings.deviceIp,
+                        hw1,
+                        target1,
+                        s.settings.bindWifi,
+                        s.demoMode,
+                        connectTimeoutMs = 180,
+                        readTimeoutMs = 180
+                    )
+                }
+                if (!s.demoMode) {
+                    musicEngine.updateLookaheadLatencyMs(espClient.lastCommandLatencyMs, isDemo = false)
                 }
             }
         }
@@ -1438,12 +1506,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 uri.toString() to name.substringBeforeLast('.')
             }.sortedBy { it.second }
             playlistRepo.addTracks(targetId, pairs)
+            val queuedItems = pairs.mapIndexed { idx, (uriStr, title) ->
+                AudioTrackItem(
+                    id = "pending_${System.currentTimeMillis()}_$idx",
+                    title = title,
+                    uri = Uri.parse(uriStr),
+                    isBuiltInDemo = false
+                )
+            }
+            analysisQueue.enqueue(queuedItems, prioritizeFirst = true)
             withContext(Dispatchers.Main) {
                 _uiState.update {
                     it.copy(
                         activePlaylistId = targetId,
                         searchQuery = "",
-                        snackbarMessage = "${pairs.size} آهنگ به پلی‌لیست اضافه شد"
+                        snackbarMessage = "${pairs.size} آهنگ اضافه شد — تحلیل ریتم در پس‌زمینه شروع شد"
                     )
                 }
             }
@@ -1486,12 +1563,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 val targetId = ensureTargetUserPlaylistId(folderTitle)
                 playlistRepo.addTracks(targetId, sorted)
+                val queuedItems = sorted.mapIndexed { idx, (uriStr, title) ->
+                    AudioTrackItem(
+                        id = "pending_dir_${System.currentTimeMillis()}_$idx",
+                        title = title,
+                        uri = Uri.parse(uriStr),
+                        isBuiltInDemo = false
+                    )
+                }
+                analysisQueue.enqueue(queuedItems, prioritizeFirst = true)
                 withContext(Dispatchers.Main) {
                     _uiState.update {
                         it.copy(
                             activePlaylistId = targetId,
                             searchQuery = "",
-                            snackbarMessage = "${sorted.size} آهنگ از پوشه اضافه شد"
+                            snackbarMessage = "${sorted.size} آهنگ از پوشه اضافه شد — تحلیل ریتم در پس‌زمینه شروع شد"
                         )
                     }
                 }
@@ -1619,7 +1705,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 builder = it.builder.copy(isPreviewing = false)
             )
         }
-        musicEngine.playTrack(list[index])
+        val track = list[index]
+        val cachedMap = analysisCache.getMemoryCached(track.uri.toString())
+        musicEngine.playTrack(track, preAnalyzedMap = cachedMap)
+        if (cachedMap == null) {
+            analysisQueue.prioritize(track)
+        }
     }
 
     fun toggleMusicPlayPause() {

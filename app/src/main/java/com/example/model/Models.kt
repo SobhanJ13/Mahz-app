@@ -195,10 +195,42 @@ data class LightEffect(
 data class EffectSequenceItem(
     val uid: Long,
     val effect: LightEffect,
-    val repeatCount: Int = 1
+    val repeatCount: Int = 1,
+    val speedMultiplier: Float = 1f
 ) {
     val safeRepeat: Int get() = repeatCount.coerceIn(1, 20)
-    val totalDurationMs: Int get() = effect.totalDurationMs * safeRepeat
+    val safeSpeed: Float get() = speedMultiplier.coerceIn(0.5f, 2.0f)
+    val scaledSteps: List<EffectStep>
+        get() = if (kotlin.math.abs(safeSpeed - 1f) < 0.01f) {
+            effect.steps
+        } else {
+            effect.steps.map { step ->
+                step.copy(durationMs = step.scaledDurationMs(safeSpeed))
+            }
+        }
+    val singleDurationMs: Int
+        get() = scaledSteps.sumOf { it.clampedDuration() }
+    val totalDurationMs: Int get() = singleDurationMs * safeRepeat
+
+    companion object {
+        fun nextSpeed(current: Float): Float {
+            return when {
+                current < 0.75f -> 1.0f
+                current < 1.25f -> 1.5f
+                current < 1.75f -> 2.0f
+                else -> 0.5f
+            }
+        }
+
+        fun formatSpeedLabel(speed: Float): String {
+            return when {
+                kotlin.math.abs(speed - 0.5f) < 0.05f -> "0.5×"
+                kotlin.math.abs(speed - 1.5f) < 0.05f -> "1.5×"
+                kotlin.math.abs(speed - 2.0f) < 0.05f -> "2×"
+                else -> "1×"
+            }
+        }
+    }
 }
 
 enum class RhythmEngineMode(

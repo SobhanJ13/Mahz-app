@@ -1026,11 +1026,15 @@ function updateLights(now, dt) {
   const targetTail = state.brakeOn ? 1.0 : (mode > 0 ? 0.56 : 0.0);
 
   const kit = evalKitLamps(now);
-  const sigRate = kit.fast ? 52 : 26;
   state.lvHead = approach(state.lvHead, targetHead, 12, 10, dt);
   state.lvTail = approach(state.lvTail, targetTail, 18, 12, dt);
-  state.lvSigL = approach(state.lvSigL, kit.l ? 1 : 0, sigRate, sigRate, dt);
-  state.lvSigR = approach(state.lvSigR, kit.r ? 1 : 0, sigRate, sigRate, dt);
+  if (kit.fast) {
+    state.lvSigL = kit.l ? 1 : 0;
+    state.lvSigR = kit.r ? 1 : 0;
+  } else {
+    state.lvSigL = approach(state.lvSigL, kit.l ? 1 : 0, 180, 130, dt);
+    state.lvSigR = approach(state.lvSigR, kit.r ? 1 : 0, 180, 130, dt);
+  }
 
   headMat.opacity = mode === 0 ? 0 : (mode === 1 ? 0.72 : 1.0) * Math.min(1, state.lvHead * 1.15);
   haloHeadMat.opacity = [0, 0.28, 0.62, 0.68][mode] || 0;

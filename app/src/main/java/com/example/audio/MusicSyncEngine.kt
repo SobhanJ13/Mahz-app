@@ -37,6 +37,7 @@ data class MusicPlaybackState(
     val midLevel: Float = 0f,
     val trebleLevel: Float = 0f,
     val usingLiveVisualizer: Boolean = false,
+    val usingPreAnalysis: Boolean = false,
     val detectedBpm: Int = 0,
     val beatConfidence: Float = 0f,
     val energyPhase: MusicEnergyPhase = MusicEnergyPhase.QUIET,
@@ -58,6 +59,7 @@ class MusicSyncEngine(
     private var visualizer: Visualizer? = null
     private var tickerJob: Job? = null
     private var wavEnvelopeJob: Job? = null
+    private var pulseFlushJob: Job? = null
 
     private var currentSettings = MusicSettings()
     private var currentTrack: AudioTrackItem? = null
@@ -66,6 +68,7 @@ class MusicSyncEngine(
     val state: StateFlow<MusicPlaybackState> = _state.asStateFlow()
 
     private val smartEngine = SmartRhythmEngine()
+    private val smartLock = Any()
 
     // FFT & WAV previous frame tracking for clean transient flux calculation
     private var prevSpectrum = FloatArray(512)
@@ -84,8 +87,94 @@ class MusicSyncEngine(
     @Volatile
     private var wavChannels: Int = 2
 
+    // Pre-analyzed offline audio map & dynamic ESP-07 Wi-Fi latency lookahead
+    @Volatile
+    private var activeAnalysisMap: TrackAnalysisMap? = null
+    @Volatile
+    private var activeTrackUriStr: String? = null
+    @Volatile
+    private var lookaheadOffsetMs: Long = 0L
+
+    // High-resolution monotonic clock anchor to eliminate coarse MediaPlayer.currentPosition steps
+    @Volatile
+    private var clockAnchorTrackMs: Long = 0L
+    @Volatile
+    private var clockAnchorElapsedMs: Long = -1L
+
     fun updateSettings(settings: MusicSettings) {
         currentSettings = settings
+    }
+
+    /**
+     * Adjusts how far ahead the pre-analyzed map looks so physical ESP-07 lamps hit on the speaker
+     * beat. In demo mode (local preview only), offset is 0ms so lights match the phone audio tightly.
+     */
+    fun updateLookaheadLatencyMs(latencyMs: Long?, isDemo: Boolean = false) {
+        lookaheadOffsetMs = when {
+            isDemo -> 0L
+            latencyMs != null && latencyMs > 0L -> (latencyMs / 2L + 8L).coerceIn(14L, 95L)
+            else -> 18L
+        }
+    }
+
+    private fun resetClockAnchor(positionMs: Long = 0L) {
+        clockAnchorTrackMs = positionMs.coerceAtLeast(0L)
+        clockAnchorElapsedMs = SystemClock.elapsedRealtime()
+    }
+
+    private fun sampleSmoothPositionMs(mp: MediaPlayer): Long {
+        val reportedMs = runCatching { mp.currentPosition.toLong() }.getOrDefault(0L)
+        val now = SystemClock.elapsedRealtime()
+        val anchorElapsed = clockAnchorElapsedMs
+        if (anchorElapsed < 0L) {
+            clockAnchorTrackMs = reportedMs
+            clockAnchorElapsedMs = now
+            return reportedMs
+        }
+        val predictedMs = clockAnchorTrackMs + (now - anchorElapsed).coerceAtLeast(0L)
+        val driftMs = reportedMs - predictedMs
+        return if (abs(driftMs) > 35L) {
+            // Re-anchor cleanly on seek, buffer stall, or startup
+            clockAnchorTrackMs = reportedMs
+            clockAnchorElapsedMs = now
+            reportedMs
+        } else {
+            // Gently pull monotonic clock toward MediaPlayer without jittery backwards jumps
+            val corrected = predictedMs + (driftMs / 4L)
+            clockAnchorTrackMs = corrected.coerceAtLeast(0L)
+            clockAnchorElapsedMs = now
+            clockAnchorTrackMs
+        }
+    }
+
+    /**
+     * Seamlessly upgrades the currently playing track onto its offline pre-analyzed map
+     * without interrupting audio playback.
+     */
+    fun attachAnalysisMapIfMatches(uriString: String, map: TrackAnalysisMap) {
+        if (activeTrackUriStr != uriString) return
+        activeAnalysisMap = map
+        val mp = mediaPlayer ?: return
+        synchronized(smartLock) {
+            smartEngine.setTrackHints(map.globalBpm, map.dropTimesMs)
+        }
+        if (_state.value.usingPreAnalysis) return
+
+        // Release redundant live visualizer so playback switches cleanly to exact timeline
+        pulseFlushJob?.cancel()
+        pulseFlushJob = null
+        runCatching {
+            visualizer?.enabled = false
+            visualizer?.release()
+        }
+        visualizer = null
+        _state.value = _state.value.copy(
+            usingLiveVisualizer = false,
+            usingPreAnalysis = true
+        )
+        if (mp.isPlaying) {
+            startPreAnalysisLoop()
+        }
     }
 
     fun hasAudioPermission(): Boolean {
@@ -95,10 +184,17 @@ class MusicSyncEngine(
         ) == PackageManager.PERMISSION_GRANTED
     }
 
-    fun playTrack(track: AudioTrackItem) {
+    fun playTrack(track: AudioTrackItem, preAnalyzedMap: TrackAnalysisMap? = null) {
         stopInternal(resetLamps = false)
         currentTrack = track
+        activeTrackUriStr = track.uri.toString()
+        activeAnalysisMap = preAnalyzedMap
         resetAnalysisBuffers()
+        if (preAnalyzedMap != null) {
+            synchronized(smartLock) {
+                smartEngine.setTrackHints(preAnalyzedMap.globalBpm, preAnalyzedMap.dropTimesMs)
+            }
+        }
 
         val player = MediaPlayer()
         mediaPlayer = player
@@ -110,10 +206,16 @@ class MusicSyncEngine(
                 _state.value = _state.value.copy(
                     durationMs = dur,
                     currentPositionMs = 0L,
-                    isPlaying = true
+                    isPlaying = true,
+                    usingPreAnalysis = activeAnalysisMap != null
                 )
+                resetClockAnchor(0L)
                 mp.start()
-                attachAnalysis(mp, track.uri)
+                if (activeAnalysisMap != null) {
+                    startPreAnalysisLoop()
+                } else {
+                    attachAnalysis(mp, track.uri)
+                }
                 startPositionTicker()
             }
             player.setOnCompletionListener {
@@ -138,6 +240,7 @@ class MusicSyncEngine(
             if (mp.isPlaying) {
                 mp.pause()
                 visualizer?.enabled = false
+                clockAnchorElapsedMs = -1L
                 _state.value = _state.value.copy(
                     isPlaying = false,
                     spectrumBars = List(24) { 0f },
@@ -151,6 +254,7 @@ class MusicSyncEngine(
                 )
                 setLampsIfChanged(false, false, forceEmit = true)
             } else {
+                resetClockAnchor(runCatching { mp.currentPosition.toLong() }.getOrDefault(0L))
                 mp.start()
                 visualizer?.enabled = true
                 _state.value = _state.value.copy(isPlaying = true)
@@ -164,6 +268,7 @@ class MusicSyncEngine(
             if (mp.isPlaying) {
                 mp.pause()
                 visualizer?.enabled = false
+                clockAnchorElapsedMs = -1L
                 _state.value = _state.value.copy(
                     isPlaying = false,
                     spectrumBars = List(24) { 0f },
@@ -183,7 +288,13 @@ class MusicSyncEngine(
     fun seekTo(positionMs: Long) {
         runCatching {
             mediaPlayer?.seekTo(positionMs.toInt())
+            resetClockAnchor(positionMs)
             resetAnalysisBuffers()
+            activeAnalysisMap?.let { map ->
+                synchronized(smartLock) {
+                    smartEngine.setTrackHints(map.globalBpm, map.dropTimesMs)
+                }
+            }
             _state.value = _state.value.copy(currentPositionMs = positionMs)
         }
     }
@@ -193,7 +304,7 @@ class MusicSyncEngine(
     fun refreshVisualizerPermissionIfPlaying() {
         val mp = mediaPlayer ?: return
         val uri = currentTrack?.uri ?: return
-        if (mp.isPlaying && !_state.value.usingLiveVisualizer && hasAudioPermission()) {
+        if (mp.isPlaying && activeAnalysisMap == null && !_state.value.usingLiveVisualizer && hasAudioPermission()) {
             attachAnalysis(mp, uri)
         }
     }
@@ -207,7 +318,10 @@ class MusicSyncEngine(
         tickerJob = null
         wavEnvelopeJob?.cancel()
         wavEnvelopeJob = null
+        pulseFlushJob?.cancel()
+        pulseFlushJob = null
         wavPcmSamples = null
+        clockAnchorElapsedMs = -1L
 
         runCatching {
             visualizer?.enabled = false
@@ -220,11 +334,72 @@ class MusicSyncEngine(
             mediaPlayer?.release()
         }
         mediaPlayer = null
+        activeAnalysisMap = null
+        activeTrackUriStr = null
 
         resetAnalysisBuffers()
         _state.value = MusicPlaybackState()
         if (resetLamps) {
             setLampsIfChanged(false, false, forceEmit = true)
+        }
+    }
+
+    private fun startPreAnalysisLoop() {
+        pulseFlushJob?.cancel()
+        pulseFlushJob = null
+        wavEnvelopeJob?.cancel()
+        wavEnvelopeJob = scope.launch(Dispatchers.Default) {
+            while (isActive) {
+                val mp = mediaPlayer
+                val map = activeAnalysisMap
+                if (mp != null && map != null && _state.value.isPlaying) {
+                    val posMs = sampleSmoothPositionMs(mp)
+                    val targetPosMs = posMs + lookaheadOffsetMs
+                    val frame = map.sampleAt(targetPosMs, SystemClock.elapsedRealtime())
+                    if (frame != null) {
+                        val bars = buildSimulatedBars(
+                            frame.bassEnergy,
+                            frame.midEnergy,
+                            frame.highEnergy,
+                            frame.leftEnergy,
+                            frame.rightEnergy
+                        )
+                        applySmartDecision(frame, bars, trackPositionMs = targetPosMs)
+                    }
+                }
+                delay(8L)
+            }
+        }
+    }
+
+    private fun startVisualizerPulseLoop() {
+        pulseFlushJob?.cancel()
+        pulseFlushJob = scope.launch(Dispatchers.Default) {
+            while (isActive) {
+                if (_state.value.isPlaying && _state.value.usingLiveVisualizer) {
+                    val decision = synchronized(smartLock) {
+                        smartEngine.tickScheduledPulses(
+                            nowMs = SystemClock.elapsedRealtime(),
+                            swapChannels = currentSettings.swapChannels
+                        )
+                    }
+                    if (decision != null) {
+                        _state.value = _state.value.copy(
+                            detectedBpm = decision.detectedBpm,
+                            beatConfidence = decision.beatConfidence,
+                            energyPhase = decision.energyPhase,
+                            activePattern = decision.activePattern,
+                            beatInBar = decision.beatInBar,
+                            beatFlashPulse = decision.beatFlashPulse,
+                            lamp0Active = decision.ch0On,
+                            lamp1Active = decision.ch1On,
+                            normalizedEnergy = decision.normalizedEnergy
+                        )
+                        setLampsIfChanged(decision.ch0On, decision.ch1On)
+                    }
+                }
+                delay(8L)
+            }
         }
     }
 
@@ -270,13 +445,17 @@ class MusicSyncEngine(
 
         _state.value = _state.value.copy(usingLiveVisualizer = visualizerOk)
 
-        if (!visualizerOk) {
+        if (visualizerOk) {
+            startVisualizerPulseLoop()
+        } else {
             // Zero-permission 3-band PCM / rhythmic choreography analyzer synced to MediaPlayer position
             startFallbackAnalyzer(uri)
         }
     }
 
     private fun startFallbackAnalyzer(uri: Uri) {
+        pulseFlushJob?.cancel()
+        pulseFlushJob = null
         wavEnvelopeJob?.cancel()
         wavEnvelopeJob = scope.launch(Dispatchers.Default) {
             val loadedWav = loadWavIfPossible(uri)
@@ -289,17 +468,16 @@ class MusicSyncEngine(
             while (isActive) {
                 val mp = mediaPlayer
                 if (mp != null && _state.value.isPlaying) {
-                    val posMs = runCatching { mp.currentPosition.toLong() }.getOrDefault(0L)
+                    val posMs = sampleSmoothPositionMs(mp)
                     val samples = wavPcmSamples
                     if (samples != null && samples.isNotEmpty()) {
-                        // +18ms lookahead compensates for Wi-Fi round-trip so lights match the speaker
-                        analyzeWavWindow(posMs + 18L, samples, wavSampleRate, wavChannels)
+                        analyzeWavWindow(posMs + lookaheadOffsetMs, samples, wavSampleRate, wavChannels)
                     } else {
                         // Musical multi-section fallback when RECORD_AUDIO is denied on compressed tracks
-                        analyzeDynamicFallbackFrame(posMs)
+                        analyzeDynamicFallbackFrame(posMs + lookaheadOffsetMs)
                     }
                 }
-                delay(16L)
+                delay(8L)
             }
         }
     }
@@ -549,9 +727,15 @@ class MusicSyncEngine(
         applySmartDecision(frame, bars)
     }
 
-    private fun applySmartDecision(frame: AudioFrameFeatures, rawBars: List<Float>) {
+    private fun applySmartDecision(
+        frame: AudioFrameFeatures,
+        rawBars: List<Float>,
+        trackPositionMs: Long = -1L
+    ) {
         if (!_state.value.isPlaying) return
-        val decision = smartEngine.processFrame(frame, currentSettings)
+        val decision = synchronized(smartLock) {
+            smartEngine.processFrame(frame, currentSettings, trackPositionMs)
+        }
 
         _state.value = _state.value.copy(
             spectrumBars = rawBars,
@@ -580,7 +764,9 @@ class MusicSyncEngine(
     }
 
     private fun resetAnalysisBuffers() {
-        smartEngine.reset()
+        synchronized(smartLock) {
+            smartEngine.reset()
+        }
         prevSpectrum.fill(0f)
         prevWavBass = 0f
         prevWavMid = 0f
