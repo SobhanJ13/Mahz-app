@@ -1,5 +1,5 @@
 {
-  "name": "کنترل کیت Mahz",
+  "name": "شکارچی جاده",
   "description": "Mahz - برای خاص بودن | کنترل کیت روشنایی خودرو و موتور (ESP-07) با افکت‌های آماده، شخصی‌سازی و ریتم موزیک",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
