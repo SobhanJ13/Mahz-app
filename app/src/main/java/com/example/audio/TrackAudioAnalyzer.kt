@@ -7,6 +7,8 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
 import android.os.Build
+import android.os.ParcelFileDescriptor
+import android.util.Log
 import com.example.model.MusicSettings
 import com.example.model.RhythmEngineMode
 import kotlinx.coroutines.currentCoroutineContext
@@ -115,7 +117,7 @@ object TrackAudioAnalyzer {
 
         fun toAnalysisMap(durationMs: Long): TrackAnalysisMap? {
             val n = totalList.size
-            if (n < 8) return null
+            if (n < 4) return null
 
             val bassE = bassList.toFloatArray()
             val midE = midList.toFloatArray()
@@ -123,6 +125,23 @@ object TrackAudioAnalyzer {
             val leftE = leftList.toFloatArray()
             val rightE = rightList.toFloatArray()
             val totalE = totalList.toFloatArray()
+
+            // Dynamically normalize quiet real-world tracks (e.g., alarms/MP3s) so beat detection
+            // matches the dynamic range of full-scale demo beats without clipping loud songs.
+            val sortedTotal = totalE.copyOf()
+            sortedTotal.sort()
+            val p95 = sortedTotal[((n - 1) * 0.95f).toInt().coerceIn(0, n - 1)]
+            if (p95 in 1.5f..55f) {
+                val gain = (72f / p95).coerceIn(1f, 4.5f)
+                for (i in 0 until n) {
+                    bassE[i] *= gain
+                    midE[i] *= gain
+                    highE[i] *= gain
+                    leftE[i] *= gain
+                    rightE[i] *= gain
+                    totalE[i] *= gain
+                }
+            }
 
             val bassFlux = FloatArray(n)
             val midFlux = FloatArray(n)
@@ -230,14 +249,46 @@ object TrackAudioAnalyzer {
         if (file.length() <= 44L || file.length() > 45L * 1024L * 1024L) return null
         return runCatching {
             RandomAccessFile(file, "r").use { raf ->
-                val header = ByteArray(44)
+                val header = ByteArray(12)
                 raf.readFully(header)
-                val bb = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN)
-                val channels = bb.getShort(22).toInt().coerceIn(1, 2)
-                val sampleRate = bb.getInt(24).coerceIn(8000, 48000)
-                val totalDataBytes = (raf.length() - 44L).coerceAtLeast(0L)
-                val frameBytes = channels * 2
-                val totalFrames = totalDataBytes / frameBytes
+                val riffMagic = String(header, 0, 4, Charsets.US_ASCII)
+                val waveMagic = String(header, 8, 4, Charsets.US_ASCII)
+                if (riffMagic != "RIFF" || waveMagic != "WAVE") return@use null
+
+                var channels = 2
+                var sampleRate = 44100
+                var bitsPerSample = 16
+                var dataOffset = -1L
+                var dataSize = 0L
+
+                val chunkHdr = ByteArray(8)
+                while (raf.filePointer + 8L <= raf.length()) {
+                    raf.readFully(chunkHdr)
+                    val id = String(chunkHdr, 0, 4, Charsets.US_ASCII)
+                    val size = ByteBuffer.wrap(chunkHdr, 4, 4).order(ByteOrder.LITTLE_ENDIAN).int.toLong() and 0xFFFFFFFFL
+                    if (id == "fmt " && size >= 16L) {
+                        val fmtBytes = ByteArray(minOf(size.toInt(), 64))
+                        raf.readFully(fmtBytes)
+                        val fb = ByteBuffer.wrap(fmtBytes).order(ByteOrder.LITTLE_ENDIAN)
+                        channels = fb.getShort(2).toInt().coerceIn(1, 2)
+                        sampleRate = fb.getInt(4).coerceIn(8000, 96000)
+                        bitsPerSample = fb.getShort(14).toInt()
+                        if (size > fmtBytes.size) raf.seek(raf.filePointer + (size - fmtBytes.size))
+                    } else if (id == "data") {
+                        dataOffset = raf.filePointer
+                        dataSize = size.coerceAtMost(raf.length() - dataOffset)
+                        break
+                    } else {
+                        val padded = size + (size and 1L)
+                        raf.seek((raf.filePointer + padded).coerceAtMost(raf.length()))
+                    }
+                }
+                if (dataOffset < 0L || dataSize <= 0L || (bitsPerSample != 8 && bitsPerSample != 16)) return@use null
+
+                raf.seek(dataOffset)
+                val bytesPerSample = bitsPerSample / 8
+                val frameBytes = channels * bytesPerSample
+                val totalFrames = dataSize / frameBytes
                 val durationMs = (totalFrames * 1000L) / sampleRate
                 if (durationMs > MAX_TRACK_DURATION_MS) return@use null
 
@@ -246,25 +297,36 @@ object TrackAudioAnalyzer {
                 var readTotal = 0L
                 var lastProgressEmit = 0f
 
-                while (true) {
+                while (readTotal < dataSize) {
                     currentCoroutineContext().ensureActive()
-                    val nRead = raf.read(chunkBytes)
+                    val toRead = minOf(chunkBytes.size.toLong(), dataSize - readTotal).toInt()
+                    val nRead = raf.read(chunkBytes, 0, toRead)
                     if (nRead <= 0) break
                     val usableBytes = (nRead / frameBytes) * frameBytes
-                    val shortBuf = ByteBuffer.wrap(chunkBytes, 0, usableBytes)
-                        .order(ByteOrder.LITTLE_ENDIAN)
-                        .asShortBuffer()
-                    val sampleCount = shortBuf.remaining()
-                    var i = 0
-                    while (i + channels - 1 < sampleCount) {
-                        val l = shortBuf.get(i) / 32768f
-                        val r = if (channels > 1) shortBuf.get(i + 1) / 32768f else l
-                        acc.pushFrame(l, r)
-                        i += channels
+                    if (bitsPerSample == 16) {
+                        val shortBuf = ByteBuffer.wrap(chunkBytes, 0, usableBytes)
+                            .order(ByteOrder.LITTLE_ENDIAN)
+                            .asShortBuffer()
+                        val sampleCount = shortBuf.remaining()
+                        var i = 0
+                        while (i + channels - 1 < sampleCount) {
+                            val l = shortBuf.get(i) / 32768f
+                            val r = if (channels > 1) shortBuf.get(i + 1) / 32768f else l
+                            acc.pushFrame(l, r)
+                            i += channels
+                        }
+                    } else {
+                        var i = 0
+                        while (i + channels - 1 < usableBytes) {
+                            val l = ((chunkBytes[i].toInt() and 0xFF) - 128) / 128f
+                            val r = if (channels > 1) ((chunkBytes[i + 1].toInt() and 0xFF) - 128) / 128f else l
+                            acc.pushFrame(l, r)
+                            i += channels
+                        }
                     }
                     readTotal += nRead
-                    if (totalDataBytes > 0L) {
-                        val p = (readTotal.toFloat() / totalDataBytes.toFloat()).coerceIn(0f, 0.98f)
+                    if (dataSize > 0L) {
+                        val p = (readTotal.toFloat() / dataSize.toFloat()).coerceIn(0f, 0.98f)
                         if (p - lastProgressEmit >= 0.04f) {
                             lastProgressEmit = p
                             onProgress(p)
@@ -275,6 +337,8 @@ object TrackAudioAnalyzer {
                 onProgress(1f)
                 acc.toAnalysisMap(durationMs)
             }
+        }.onFailure { err ->
+            Log.w("TrackAudioAnalyzer", "WAV decode failed for ${file.name}", err)
         }.getOrNull()
     }
 
@@ -285,8 +349,21 @@ object TrackAudioAnalyzer {
     ): TrackAnalysisMap? {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
+        var pfd: ParcelFileDescriptor? = null
         return try {
-            extractor.setDataSource(context, uri, null)
+            try {
+                extractor.setDataSource(context, uri, null)
+            } catch (primaryErr: Throwable) {
+                Log.w("TrackAudioAnalyzer", "Primary setDataSource failed for $uri, trying FD fallback", primaryErr)
+                pfd = context.contentResolver.openFileDescriptor(uri, "r")
+                    ?: throw primaryErr
+                val statSize = pfd.statSize
+                if (statSize > 0L) {
+                    extractor.setDataSource(pfd.fileDescriptor, 0L, statSize)
+                } else {
+                    extractor.setDataSource(pfd.fileDescriptor)
+                }
+            }
             var audioTrackIndex = -1
             var selectedFormat: MediaFormat? = null
             var mime = ""
@@ -320,7 +397,7 @@ object TrackAudioAnalyzer {
             } else {
                 2
             }
-            var isFloatPcm = false
+            var pcmEncoding = AudioFormat.ENCODING_PCM_16BIT
 
             extractor.selectTrack(audioTrackIndex)
             codec = MediaCodec.createDecoderByType(mime)
@@ -381,25 +458,38 @@ object TrackAudioAnalyzer {
                             outBuf.limit(info.offset + info.size)
                             val chunk = outBuf.slice().order(ByteOrder.LITTLE_ENDIAN)
 
-                            if (isFloatPcm) {
-                                val fb = chunk.asFloatBuffer()
-                                val total = fb.remaining()
-                                var i = 0
-                                while (i + channelCount - 1 < total) {
-                                    val l = fb.get(i).coerceIn(-1f, 1f)
-                                    val r = if (channelCount > 1) fb.get(i + 1).coerceIn(-1f, 1f) else l
-                                    acc.pushFrame(l, r)
-                                    i += channelCount
+                            when (pcmEncoding) {
+                                AudioFormat.ENCODING_PCM_FLOAT -> {
+                                    val fb = chunk.asFloatBuffer()
+                                    val total = fb.remaining()
+                                    var i = 0
+                                    while (i + channelCount - 1 < total) {
+                                        val l = fb.get(i).coerceIn(-1f, 1f)
+                                        val r = if (channelCount > 1) fb.get(i + 1).coerceIn(-1f, 1f) else l
+                                        acc.pushFrame(l, r)
+                                        i += channelCount
+                                    }
                                 }
-                            } else {
-                                val sb = chunk.asShortBuffer()
-                                val total = sb.remaining()
-                                var i = 0
-                                while (i + channelCount - 1 < total) {
-                                    val l = sb.get(i) / 32768f
-                                    val r = if (channelCount > 1) sb.get(i + 1) / 32768f else l
-                                    acc.pushFrame(l, r)
-                                    i += channelCount
+                                AudioFormat.ENCODING_PCM_8BIT -> {
+                                    val total = chunk.remaining()
+                                    var i = 0
+                                    while (i + channelCount - 1 < total) {
+                                        val l = ((chunk.get(i).toInt() and 0xFF) - 128) / 128f
+                                        val r = if (channelCount > 1) ((chunk.get(i + 1).toInt() and 0xFF) - 128) / 128f else l
+                                        acc.pushFrame(l, r)
+                                        i += channelCount
+                                    }
+                                }
+                                else -> {
+                                    val sb = chunk.asShortBuffer()
+                                    val total = sb.remaining()
+                                    var i = 0
+                                    while (i + channelCount - 1 < total) {
+                                        val l = sb.get(i) / 32768f
+                                        val r = if (channelCount > 1) sb.get(i + 1) / 32768f else l
+                                        acc.pushFrame(l, r)
+                                        i += channelCount
+                                    }
                                 }
                             }
 
@@ -418,21 +508,18 @@ object TrackAudioAnalyzer {
                     }
                     outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                         val newFmt = codec.outputFormat
+                        if (newFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                            channelCount = newFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 8)
+                        }
                         if (newFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
                             val newSr = newFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceIn(8000, 96000)
-                            val newCh = if (newFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
-                                newFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 8)
-                            } else channelCount
                             if (newSr != sampleRate && acc.totalList.isEmpty()) {
                                 sampleRate = newSr
-                                channelCount = newCh
                                 acc = BucketAccumulator(sampleRate, channelCount.coerceIn(1, 2))
-                            } else {
-                                channelCount = newCh
                             }
                         }
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && newFmt.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
-                            isFloatPcm = newFmt.getInteger(MediaFormat.KEY_PCM_ENCODING) == AudioFormat.ENCODING_PCM_FLOAT
+                            pcmEncoding = newFmt.getInteger(MediaFormat.KEY_PCM_ENCODING)
                         }
                     }
                 }
@@ -443,12 +530,14 @@ object TrackAudioAnalyzer {
             acc.toAnalysisMap(durationMs)
         } catch (t: kotlinx.coroutines.CancellationException) {
             throw t
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w("TrackAudioAnalyzer", "MediaCodec decode failed for $uri", t)
             null
         } finally {
             runCatching { codec?.stop() }
             runCatching { codec?.release() }
             runCatching { extractor.release() }
+            runCatching { pfd?.close() }
         }
     }
 }

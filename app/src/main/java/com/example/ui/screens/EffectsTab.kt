@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -77,6 +78,7 @@ import com.example.ui.LampVisualState
 import com.example.ui.components.CockpitCard
 import com.example.ui.components.CockpitSectionTitle
 import com.example.ui.components.EffectComposerCard
+import com.example.ui.components.PulsingDot
 import com.example.ui.theme.LedAmber
 import com.example.ui.theme.LedCyan
 import com.example.ui.theme.LocalCockpitTokens
@@ -209,10 +211,82 @@ fun EffectsTab(
             }
         }
 
+        // Active Effect Status Banner (clearly shows what is playing + one-tap Stop)
+        val hasRealActiveEffect = activeEffectName != null &&
+            activeEffectName != "__handshake__" &&
+            activeEffectName != "__preview__"
+        if (hasRealActiveEffect) {
+            item {
+                val activeLabel = if (activeEffectName == "__composer__") {
+                    "افکت ترکیبی"
+                } else {
+                    activeEffectName.orEmpty()
+                }
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = LedAmber.copy(alpha = 0.14f),
+                    border = BorderStroke(1.2.dp, LedAmber.copy(alpha = 0.7f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("active_effect_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            PulsingDot(color = LedAmber, animate = true, size = 8.dp)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "در حال اجرا",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = LedAmber
+                                )
+                                Text(
+                                    text = activeLabel,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            onClick = onStopAll,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = StatusOffline,
+                                contentColor = Color.White
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("banner_stop_effect_button")
+                        ) {
+                            Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("توقف", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+
         // Effect Speed Selector (matching compact pill bar design)
         item {
             SpeedControlBar(
                 speedMultiplier = speedMultiplier,
+                isEffectRunning = hasRealActiveEffect,
                 onSpeedChange = onSpeedChange
             )
         }
@@ -649,6 +723,7 @@ private val speedPresets = listOf(
 @Composable
 private fun SpeedControlBar(
     speedMultiplier: Float,
+    isEffectRunning: Boolean = false,
     onSpeedChange: (Float) -> Unit
 ) {
     val tokens = LocalCockpitTokens.current
@@ -670,15 +745,24 @@ private fun SpeedControlBar(
                 Icon(
                     imageVector = Icons.Default.Speed,
                     contentDescription = "سرعت افکت",
-                    tint = MaterialTheme.colorScheme.onSurface,
+                    tint = if (isEffectRunning) LedAmber else MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.size(22.dp)
                 )
-                Text(
-                    text = "سرعت",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+                Column {
+                    Text(
+                        text = "سرعت",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (isEffectRunning) {
+                        Text(
+                            text = "اعمال زنده",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = LedAmber
+                        )
+                    }
+                }
             }
 
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -795,13 +879,40 @@ private fun EffectCard(
                 Spacer(modifier = Modifier.width(12.dp))
 
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = effect.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = effect.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (isActive) {
+                            Surface(
+                                shape = RoundedCornerShape(99.dp),
+                                color = accent.copy(alpha = 0.22f),
+                                border = BorderStroke(1.dp, accent.copy(alpha = 0.7f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    PulsingDot(color = accent, animate = true, size = 5.dp)
+                                    Text(
+                                        text = "در حال اجرا",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = accent,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
                     if (!effect.subtitle.isNullOrBlank()) {
                         Text(
                             text = effect.subtitle,

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -70,6 +71,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.border
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.IconButton
 import androidx.compose.ui.semantics.contentDescription
@@ -88,6 +91,7 @@ import com.example.model.ShowroomLightState
 import com.example.model.ThemeMode
 import com.example.model.TurnSignalColor
 import com.example.model.VehicleType
+import com.example.ui.WifiSaveState
 import com.example.ui.components.CockpitCard
 import com.example.ui.components.CockpitSectionTitle
 import com.example.ui.components.PulsingDot
@@ -125,6 +129,8 @@ fun SettingsTab(
     onWelcomeShow: (() -> Unit)? = null,
     onSwapChannelsChange: (Boolean) -> Unit = {},
     onAutoStopMusicChange: (Boolean) -> Unit = {},
+    wifiSaveState: WifiSaveState = WifiSaveState.Idle,
+    onClearWifiSaveState: () -> Unit = {},
     onSaveWifiApSettings: (String, String, Int) -> Unit = { _, _, _ -> },
     onUpdateVehicleAndChannels: (VehicleType, String, String, Boolean, CarModel, BikeModel) -> Unit,
     onResetOnboarding: () -> Unit
@@ -306,14 +312,17 @@ fun SettingsTab(
 
                 OutlinedTextField(
                     value = wifiSsidField,
-                    onValueChange = { wifiSsidField = it },
+                    onValueChange = {
+                        wifiSsidField = it
+                        onClearWifiSaveState()
+                    },
                     label = { Text("نام وای‌فای (SSID)") },
                     leadingIcon = {
                         Icon(Icons.Default.Wifi, contentDescription = null)
                     },
                     isError = ssidError != null,
                     supportingText = {
-                        Text(ssidError ?: "نام شبکه‌ای که کیت ایجاد می‌کند")
+                        Text(ssidError ?: "نام شبکه‌ای که کیت ایجاد می‌کند (۱ تا ۳۲ بایت)")
                     },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
@@ -326,7 +335,10 @@ fun SettingsTab(
 
                 OutlinedTextField(
                     value = wifiPassField,
-                    onValueChange = { wifiPassField = it },
+                    onValueChange = {
+                        wifiPassField = it
+                        onClearWifiSaveState()
+                    },
                     label = { Text("رمز عبور وای‌فای") },
                     leadingIcon = {
                         Icon(Icons.Default.Lock, contentDescription = null)
@@ -389,9 +401,16 @@ fun SettingsTab(
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             IconButton(
-                                onClick = { if (wifiMaxUsersChoice > 1) wifiMaxUsersChoice-- },
+                                onClick = {
+                                    if (wifiMaxUsersChoice > 1) {
+                                        wifiMaxUsersChoice--
+                                        onClearWifiSaveState()
+                                    }
+                                },
                                 enabled = wifiMaxUsersChoice > 1,
-                                modifier = Modifier.testTag("wifi_max_users_decrease")
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("wifi_max_users_decrease")
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Remove,
@@ -407,9 +426,16 @@ fun SettingsTab(
                                 modifier = Modifier.width(28.dp)
                             )
                             IconButton(
-                                onClick = { if (wifiMaxUsersChoice < 8) wifiMaxUsersChoice++ },
+                                onClick = {
+                                    if (wifiMaxUsersChoice < 8) {
+                                        wifiMaxUsersChoice++
+                                        onClearWifiSaveState()
+                                    }
+                                },
                                 enabled = wifiMaxUsersChoice < 8,
-                                modifier = Modifier.testTag("wifi_max_users_increase")
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("wifi_max_users_increase")
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Add,
@@ -422,29 +448,112 @@ fun SettingsTab(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
+                val isSavingWifi = wifiSaveState is WifiSaveState.Saving
                 Button(
                     onClick = {
                         wifiSaveAttempted = true
                         onSaveWifiApSettings(wifiSsidField, wifiPassField, wifiMaxUsersChoice)
                     },
+                    enabled = !isSavingWifi,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .minimumInteractiveComponentSize()
                         .testTag("save_wifi_ap_button")
                 ) {
-                    Text("ذخیره و ارسال تنظیمات وای‌فای", fontWeight = FontWeight.Bold)
+                    if (isSavingWifi) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("در حال ذخیره و ارسال…", fontWeight = FontWeight.Bold)
+                    } else {
+                        Text("ذخیره و ارسال تنظیمات وای‌فای", fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                AnimatedVisibility(visible = wifiSaveState is WifiSaveState.Success || wifiSaveState is WifiSaveState.Error) {
+                    val isOk = wifiSaveState is WifiSaveState.Success
+                    val msg = when (wifiSaveState) {
+                        is WifiSaveState.Success -> wifiSaveState.message
+                        is WifiSaveState.Error -> wifiSaveState.message
+                        else -> ""
+                    }
+                    val accent = if (isOk) StatusOnline else StatusOffline
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = accent.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, accent.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 10.dp)
+                            .testTag("wifi_save_status_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isOk) Icons.Default.Check else Icons.Default.ErrorOutline,
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = msg,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
                 }
             }
         }
 
         // Vehicle & Channels Editor
         item {
-            CockpitCard(contentPadding = 14.dp) {
+            val hasPendingVehicleChanges = vehicleChoice != settings.vehicleType ||
+                (vehicleChoice == VehicleType.CAR && carChoice != settings.carModel) ||
+                (vehicleChoice == VehicleType.BIKE && bikeChoice != settings.bikeModel) ||
+                ch0Field.trim() != settings.channel0Name ||
+                ch1Field.trim() != settings.channel1Name
+            val pendingModelLabel = when (vehicleChoice) {
+                VehicleType.CAR -> carChoice.labelFa
+                VehicleType.BIKE -> bikeChoice.labelFa
+            }
+            val savedModelLabel = when (settings.vehicleType) {
+                VehicleType.CAR -> settings.carModel.labelFa
+                VehicleType.BIKE -> settings.bikeModel.labelFa
+            }
+
+            CockpitCard(
+                accentGlow = if (hasPendingVehicleChanges) LedAmber else null,
+                borderColor = if (hasPendingVehicleChanges) LedAmber.copy(alpha = 0.75f) else MaterialTheme.colorScheme.outline,
+                contentPadding = 14.dp
+            ) {
                 CockpitSectionTitle(
                     title = "تنظیمات وسیله و کانال‌ها",
                     icon = Icons.Default.DirectionsCar,
-                    tint = LedAmber
+                    tint = LedAmber,
+                    trailing = {
+                        if (hasPendingVehicleChanges) {
+                            Surface(
+                                shape = RoundedCornerShape(99.dp),
+                                color = LedAmber.copy(alpha = 0.18f),
+                                border = BorderStroke(1.dp, LedAmber.copy(alpha = 0.6f))
+                            ) {
+                                Text(
+                                    text = "ذخیره نشده",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = LedAmber,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
                 )
                 Spacer(modifier = Modifier.height(10.dp))
 
@@ -764,25 +873,84 @@ fun SettingsTab(
                         modifier = Modifier.testTag("settings_swap_channels_switch")
                     )
                 }
+                AnimatedVisibility(visible = hasPendingVehicleChanges) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = LedAmber.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, LedAmber.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 12.dp)
+                            .testTag("vehicle_pending_banner")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "مدل فعلی نمایشگر: $savedModelLabel ← انتخاب جدید: $pendingModelLabel",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = LedAmber
+                            )
+                            Text(
+                                text = "تا پیش از زدن «تأیید و ذخیره»، کل برنامه همچنان مدل قبلی را نمایش می‌دهد.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
                 Spacer(modifier = Modifier.height(12.dp))
-                Button(
-                    onClick = {
-                        onUpdateVehicleAndChannels(
-                            vehicleChoice,
-                            ch0Field,
-                            ch1Field,
-                            settings.swapChannels,
-                            carChoice,
-                            bikeChoice
-                        )
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .minimumInteractiveComponentSize()
-                        .testTag("save_vehicle_settings_button")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("به‌روزرسانی مشخصات", fontWeight = FontWeight.Bold)
+                    Button(
+                        onClick = {
+                            onUpdateVehicleAndChannels(
+                                vehicleChoice,
+                                ch0Field,
+                                ch1Field,
+                                settings.swapChannels,
+                                carChoice,
+                                bikeChoice
+                            )
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (hasPendingVehicleChanges) LedAmber else MaterialTheme.colorScheme.primary,
+                            contentColor = if (hasPendingVehicleChanges) Color(0xFF1A1002) else MaterialTheme.colorScheme.onPrimary
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("save_vehicle_settings_button")
+                    ) {
+                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (hasPendingVehicleChanges) "تأیید و ذخیره تغییرات" else "ذخیره مشخصات",
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    if (hasPendingVehicleChanges) {
+                        OutlinedButton(
+                            onClick = {
+                                vehicleChoice = settings.vehicleType
+                                carChoice = settings.carModel
+                                bikeChoice = settings.bikeModel
+                                ch0Field = settings.channel0Name
+                                ch1Field = settings.channel1Name
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("cancel_vehicle_settings_button")
+                        ) {
+                            Text("انصراف", fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             }
         }

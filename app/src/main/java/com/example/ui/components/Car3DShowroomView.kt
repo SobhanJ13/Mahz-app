@@ -1,10 +1,13 @@
 package com.example.ui.components
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.graphics.Color as AndroidColor
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.LruCache
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -16,9 +19,16 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.EaseInOut
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,8 +53,13 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -57,17 +72,90 @@ import com.example.model.CarModel
 import com.example.model.ShowroomLightState
 import com.example.model.TurnSignalColor
 import com.example.ui.ActiveEffectPattern
+import com.example.ui.theme.LedAmber
 import com.example.ui.theme.LedCyan
 import com.example.ui.theme.StatusOffline
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
 import java.util.zip.GZIPInputStream
 
 private const val SHOWROOM_HOST = "appassets.androidplatform.net"
 private const val SHOWROOM_ENTRY_URL = "https://$SHOWROOM_HOST/assets/showroom/index.html"
 private const val BIKE_SHOWROOM_ENTRY_URL = "https://$SHOWROOM_HOST/assets/showroom/bikes.html"
+
+/**
+ * In-memory LRU cache for Three.js scripts, HTML, and active GLB models so
+ * the 3D showroom renders dramatically faster without repeatedly reading or
+ * decompressing APK assets.
+ */
+object ShowroomAssetCache {
+    // 14 MB cap (enough for Three.js bundle + 2-3 active vehicle models)
+    private const val MAX_CACHE_BYTES = 14 * 1024 * 1024
+    private const val MAX_SINGLE_ITEM_BYTES = 6 * 1024 * 1024
+
+    private val cache = object : LruCache<String, ByteArray>(MAX_CACHE_BYTES) {
+        override fun sizeOf(key: String, value: ByteArray): Int = value.size
+    }
+
+    private val commonScripts = listOf(
+        "showroom/index.html",
+        "showroom/three/three.min.js",
+        "showroom/three/GLTFLoader.js",
+        "showroom/three/OrbitControls.js",
+        "showroom/three/meshopt_decoder.js",
+        "showroom/three/UnrealBloomPass.js",
+        "showroom/three/EffectComposer.js",
+        "showroom/three/RenderPass.js",
+        "showroom/three/ShaderPass.js",
+        "showroom/three/LuminosityHighPassShader.js",
+        "showroom/three/CopyShader.js"
+    )
+
+    fun readBytes(context: Context, assetPath: String): ByteArray? {
+        cache.get(assetPath)?.let { return it }
+        val appCtx = context.applicationContext
+        val bytes = runCatching {
+            if (assetPath.equals("showroom/models/sh150.bin", ignoreCase = true)) {
+                runCatching {
+                    appCtx.assets.open("showroom/models/sh150.bin").use { it.readBytes() }
+                }.getOrElse {
+                    appCtx.assets.open("showroom/models/sh150.bin.gz").use { raw ->
+                        GZIPInputStream(raw.buffered(32768)).use { it.readBytes() }
+                    }
+                }
+            } else {
+                appCtx.assets.open(assetPath).use { it.readBytes() }
+            }
+        }.getOrNull() ?: return null
+        if (bytes.size <= MAX_SINGLE_ITEM_BYTES) {
+            cache.put(assetPath, bytes)
+        }
+        return bytes
+    }
+
+    fun preload(
+        context: Context,
+        isCar: Boolean,
+        carModel: CarModel,
+        bikeModel: BikeModel
+    ) {
+        val appCtx = context.applicationContext
+        val entry = if (isCar) "showroom/index.html" else "showroom/bikes.html"
+        readBytes(appCtx, entry)
+        commonScripts.forEach { if (it != "showroom/index.html") readBytes(appCtx, it) }
+        if (isCar) {
+            readBytes(appCtx, "showroom/models/${carModel.glbKey}.glb")
+        } else {
+            val bikeKey = bikeModel.glbKey
+            if (bikeKey.equals("sh150", ignoreCase = true)) {
+                readBytes(appCtx, "showroom/models/sh150.bin")
+            } else if (bikeKey.isNotBlank()) {
+                readBytes(appCtx, "showroom/models/$bikeKey.glb")
+            }
+        }
+    }
+}
 
 private class ShowroomJsBridge(
     private val mainHandler: Handler,
@@ -112,6 +200,7 @@ fun Car3DShowroomView(
     key(SHOWROOM_ENTRY_URL) {
         ShowroomWebView(
             entryUrl = SHOWROOM_ENTRY_URL,
+            isBike = false,
             modelKey = carModel.glbKey,
             paintKey = bodyColor.id,
             hasFog = carModel.hasFog,
@@ -142,6 +231,7 @@ fun Bike3DShowroomView(
     key(BIKE_SHOWROOM_ENTRY_URL) {
         ShowroomWebView(
             entryUrl = BIKE_SHOWROOM_ENTRY_URL,
+            isBike = true,
             modelKey = modelKey,
             paintKey = paintKey.ifBlank { "orig" },
             hasFog = false,
@@ -160,6 +250,7 @@ fun Bike3DShowroomView(
 @Composable
 private fun ShowroomWebView(
     entryUrl: String,
+    isBike: Boolean,
     modelKey: String,
     paintKey: String,
     hasFog: Boolean,
@@ -185,6 +276,17 @@ private fun ShowroomWebView(
     val latestLamp0 by rememberUpdatedState(lamp0On)
     val latestLamp1 by rememberUpdatedState(lamp1On)
     val latestAutoRotate by rememberUpdatedState(showroomLight.autoRotate)
+
+    // Build initial URL with query params so the WebView starts fetching the GLB immediately
+    val initialUrl = remember(entryUrl) {
+        Uri.parse(entryUrl).buildUpon()
+            .appendQueryParameter("model", modelKey)
+            .appendQueryParameter("paint", paintKey)
+            .appendQueryParameter("signalColor", signalColor.id)
+            .appendQueryParameter("env", showroomLight.env.id)
+            .build()
+            .toString()
+    }
 
     Box(
         modifier = modifier.background(Color(0xFF050810)),
@@ -214,7 +316,7 @@ private fun ShowroomWebView(
                         allowContentAccess = false
                         useWideViewPort = true
                         loadWithOverviewMode = true
-                        cacheMode = WebSettings.LOAD_DEFAULT
+                        cacheMode = WebSettings.LOAD_CACHE_ELSE_NETWORK
                     }
 
                     setOnTouchListener { v, event ->
@@ -266,19 +368,8 @@ private fun ShowroomWebView(
                             val assetPath = rawPath.removePrefix("/assets/")
                             if (assetPath.contains("..")) return null
 
-                            return runCatching {
-                                val stream = if (assetPath.equals("showroom/models/sh150.bin", ignoreCase = true)) {
-                                    runCatching {
-                                        BufferedInputStream(appCtx.assets.open("showroom/models/sh150.bin"), 65536)
-                                    }.getOrElse {
-                                        BufferedInputStream(
-                                            GZIPInputStream(BufferedInputStream(appCtx.assets.open("showroom/models/sh150.bin.gz"), 32768)),
-                                            65536
-                                        )
-                                    }
-                                } else {
-                                    BufferedInputStream(appCtx.assets.open(assetPath), 65536)
-                                }
+                            val bytes = ShowroomAssetCache.readBytes(appCtx, assetPath)
+                            return if (bytes != null) {
                                 val mime = guessAssetMimeType(assetPath)
                                 val encoding = if (isTextMimeType(mime)) "UTF-8" else null
                                 val headers = mapOf(
@@ -291,9 +382,9 @@ private fun ShowroomWebView(
                                     200,
                                     "OK",
                                     headers,
-                                    stream
+                                    ByteArrayInputStream(bytes)
                                 )
-                            }.getOrElse {
+                            } else {
                                 WebResourceResponse(
                                     "text/plain",
                                     "UTF-8",
@@ -306,48 +397,29 @@ private fun ShowroomWebView(
                         }
                     }
 
-                    loadUrl(entryUrl)
+                    loadUrl(initialUrl)
                     webViewRef = this
                 }
             }
         )
 
+        // Sleek animated showroom skeleton while the 3D scene/model initializes
         AnimatedVisibility(
             visible = isModelLoading && errorMessage == null,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp)
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(340)),
+            modifier = Modifier.fillMaxSize()
         ) {
-            Surface(
-                shape = RoundedCornerShape(99.dp),
-                color = Color(0xD60C121E),
-                border = BorderStroke(1.dp, LedCyan.copy(alpha = 0.45f))
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(14.dp),
-                        strokeWidth = 2.dp,
-                        color = LedCyan
-                    )
-                    Text(
-                        text = "در حال بارگذاری مدل سه‌بعدی…",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFFE2E8F0),
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            }
+            ShowroomLoadingSkeleton(isBike = isBike)
         }
 
         AnimatedVisibility(
             visible = !errorMessage.isNullOrBlank(),
             enter = fadeIn(),
             exit = fadeOut(),
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp)
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 10.dp)
         ) {
             Surface(
                 shape = RoundedCornerShape(99.dp),
@@ -405,7 +477,13 @@ private fun ShowroomWebView(
         webView.evaluateJavascript("window.mahzApplyState($payload);", null)
     }
 
-    LaunchedEffect(engineReady, activeEffectPattern?.id) {
+    LaunchedEffect(
+        engineReady,
+        activeEffectPattern?.id,
+        activeEffectPattern?.speedMultiplier,
+        activeEffectPattern?.originElapsedMs,
+        activeEffectPattern?.steps
+    ) {
         val webView = webViewRef ?: return@LaunchedEffect
         if (!engineReady) return@LaunchedEffect
         val pat = activeEffectPattern
@@ -483,6 +561,172 @@ private fun ShowroomWebView(
                 destroy()
             }
             webViewRef = null
+        }
+    }
+}
+
+@Composable
+private fun ShowroomLoadingSkeleton(isBike: Boolean) {
+    val transition = rememberInfiniteTransition(label = "showroomSkeleton")
+    val pulse by transition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.9f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1150, easing = EaseInOut),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "skeletonPulse"
+    )
+    val sweep by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1800, easing = EaseInOut),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "skeletonSweep"
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color(0xFF0A1220), Color(0xFF060A13), Color(0xFF050810))
+                )
+            )
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val cx = size.width * 0.5f
+            val floorY = size.height * 0.71f
+            val ringW = size.width * 0.76f
+            val ringH = size.height * 0.22f
+
+            // Ambient showroom horizon glow
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        LedCyan.copy(alpha = 0.14f * pulse),
+                        LedAmber.copy(alpha = 0.05f * pulse),
+                        Color.Transparent
+                    ),
+                    center = Offset(cx, size.height * 0.52f),
+                    radius = size.maxDimension * 0.48f
+                ),
+                radius = size.maxDimension * 0.48f,
+                center = Offset(cx, size.height * 0.52f)
+            )
+
+            // Turntable ellipse ring
+            drawOval(
+                color = LedCyan.copy(alpha = 0.26f * pulse),
+                topLeft = Offset(cx - ringW / 2f, floorY - ringH / 2f),
+                size = Size(ringW, ringH),
+                style = Stroke(width = 1.6.dp.toPx())
+            )
+            drawOval(
+                color = Color(0xFF1E2B42).copy(alpha = 0.35f),
+                topLeft = Offset(cx - ringW * 0.36f, floorY - ringH * 0.32f),
+                size = Size(ringW * 0.72f, ringH * 0.64f)
+            )
+
+            // Subtle vehicle rear silhouette placeholder
+            if (!isBike) {
+                val bodyW = size.width * 0.44f
+                val bodyH = size.height * 0.24f
+                val left = cx - bodyW / 2f
+                val top = floorY - bodyH * 1.15f
+                val path = Path().apply {
+                    moveTo(left + bodyW * 0.04f, top + bodyH * 0.96f)
+                    lineTo(left + bodyW * 0.02f, top + bodyH * 0.52f)
+                    lineTo(left + bodyW * 0.14f, top + bodyH * 0.38f)
+                    lineTo(left + bodyW * 0.24f, top + bodyH * 0.06f)
+                    lineTo(left + bodyW * 0.76f, top + bodyH * 0.06f)
+                    lineTo(left + bodyW * 0.86f, top + bodyH * 0.38f)
+                    lineTo(left + bodyW * 0.98f, top + bodyH * 0.52f)
+                    lineTo(left + bodyW * 0.96f, top + bodyH * 0.96f)
+                    close()
+                }
+                drawPath(
+                    path = path,
+                    color = Color(0xFF131D30).copy(alpha = 0.72f)
+                )
+                drawPath(
+                    path = path,
+                    color = LedCyan.copy(alpha = 0.22f * pulse),
+                    style = Stroke(width = 1.3.dp.toPx())
+                )
+                // Taillight shimmer bars
+                val lampW = bodyW * 0.20f
+                val lampH = bodyH * 0.13f
+                val lampY = top + bodyH * 0.50f
+                drawRoundRect(
+                    color = StatusOffline.copy(alpha = 0.22f + 0.28f * pulse),
+                    topLeft = Offset(left + bodyW * 0.08f, lampY),
+                    size = Size(lampW, lampH),
+                    cornerRadius = CornerRadius(6f, 6f)
+                )
+                drawRoundRect(
+                    color = StatusOffline.copy(alpha = 0.22f + 0.28f * pulse),
+                    topLeft = Offset(left + bodyW * 0.72f, lampY),
+                    size = Size(lampW, lampH),
+                    cornerRadius = CornerRadius(6f, 6f)
+                )
+            } else {
+                val bikeW = size.width * 0.18f
+                val bikeH = size.height * 0.32f
+                drawRoundRect(
+                    color = Color(0xFF131D30).copy(alpha = 0.75f),
+                    topLeft = Offset(cx - bikeW / 2f, floorY - bikeH * 0.92f),
+                    size = Size(bikeW, bikeH * 0.85f),
+                    cornerRadius = CornerRadius(24f, 24f)
+                )
+                drawRoundRect(
+                    color = LedAmber.copy(alpha = 0.28f * pulse),
+                    topLeft = Offset(cx - bikeW / 2f, floorY - bikeH * 0.92f),
+                    size = Size(bikeW, bikeH * 0.85f),
+                    cornerRadius = CornerRadius(24f, 24f),
+                    style = Stroke(width = 1.4.dp.toPx())
+                )
+            }
+
+            // Soft horizontal scan shimmer
+            val shimmerX = size.width * (0.15f + 0.70f * sweep)
+            drawLine(
+                brush = Brush.verticalGradient(
+                    colors = listOf(Color.Transparent, LedCyan.copy(alpha = 0.18f), Color.Transparent)
+                ),
+                start = Offset(shimmerX, size.height * 0.18f),
+                end = Offset(shimmerX, floorY + ringH * 0.3f),
+                strokeWidth = 28.dp.toPx()
+            )
+        }
+
+        Surface(
+            shape = RoundedCornerShape(99.dp),
+            color = Color(0xD90C121E),
+            border = BorderStroke(1.dp, LedCyan.copy(alpha = 0.42f)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 12.dp)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(14.dp),
+                    strokeWidth = 2.dp,
+                    color = LedCyan
+                )
+                Text(
+                    text = "در حال آماده‌سازی نمایشگر سه‌بعدی…",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFFE2E8F0),
+                    fontWeight = FontWeight.Medium
+                )
+            }
         }
     }
 }

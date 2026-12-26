@@ -128,13 +128,32 @@ fun EffectComposerCard(
         CockpitSectionTitle(
             title = "ساخت افکت ترکیبی",
             icon = Icons.Default.AutoAwesomeMotion,
-            tint = LedCyan,
+            tint = if (isPlayingComposer) LedAmber else LedCyan,
             trailing = {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    if (composerItems.isNotEmpty()) {
+                    if (isPlayingComposer) {
+                        Surface(
+                            shape = RoundedCornerShape(99.dp),
+                            color = LedAmber.copy(alpha = 0.20f),
+                            border = BorderStroke(1.dp, LedAmber.copy(alpha = 0.65f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                PulsingDot(color = LedAmber, animate = true, size = 6.dp)
+                                Text(
+                                    text = "در حال اجرا",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = LedAmber
+                                )
+                            }
+                        }
+                    } else if (composerItems.isNotEmpty()) {
                         Surface(
                             shape = RoundedCornerShape(99.dp),
                             color = LedCyan.copy(alpha = 0.16f)
@@ -144,19 +163,6 @@ fun EffectComposerCard(
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = LedCyan,
                                 modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = onClearAll,
-                            modifier = Modifier
-                                .size(34.dp)
-                                .testTag("composer_clear_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.DeleteSweep,
-                                contentDescription = "پاک کردن ترکیب",
-                                tint = StatusOffline,
-                                modifier = Modifier.size(19.dp)
                             )
                         }
                     } else {
@@ -172,9 +178,32 @@ fun EffectComposerCard(
                             )
                         }
                     }
+                    if (composerItems.isNotEmpty()) {
+                        IconButton(
+                            onClick = onClearAll,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("composer_clear_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.DeleteSweep,
+                                contentDescription = "پاک کردن ترکیب",
+                                tint = StatusOffline,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
                 }
             }
         )
+        if (isPlayingComposer && composerItems.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "تغییر سرعت، تکرار یا ترتیب بخش‌ها به‌صورت زنده روی کیت اعمال می‌شود.",
+                style = MaterialTheme.typography.labelSmall,
+                color = LedAmber.copy(alpha = 0.9f)
+            )
+        }
 
         Spacer(modifier = Modifier.height(10.dp))
 
@@ -392,118 +421,148 @@ private fun SequenceItemRow(
         contentColor = MaterialTheme.colorScheme.onSurface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 4.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(22.dp)
-                    .clip(CircleShape)
-                    .background(LedCyan.copy(alpha = 0.2f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "${index + 1}",
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                    color = LedCyan
-                )
-            }
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = item.effect.name,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "${item.safeRepeat} بار تکرار · ${formatDurationCompact(item.totalDurationMs)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            ItemSpeedCycleChip(
-                speed = item.safeSpeed,
-                onClick = onCycleSpeed,
-                modifier = Modifier.testTag("composer_item_speed_$index")
-            )
-
+            // Top row: step badge, name/summary, delete button
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(1.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                IconButton(
-                    onClick = onDecreaseRepeat,
-                    enabled = item.safeRepeat > 1,
-                    modifier = Modifier.size(26.dp)
+                Box(
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .background(LedCyan.copy(alpha = 0.2f)),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Remove,
-                        contentDescription = "کم کردن تکرار",
-                        modifier = Modifier.size(15.dp)
+                    Text(
+                        text = "${index + 1}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = LedCyan
                     )
                 }
-                Text(
-                    text = "${item.safeRepeat}×",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                    color = LedAmber
-                )
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = item.effect.name,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${item.safeRepeat} بار تکرار · ${formatDurationCompact(item.totalDurationMs)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
                 IconButton(
-                    onClick = onIncreaseRepeat,
-                    enabled = item.safeRepeat < 20,
-                    modifier = Modifier.size(26.dp)
+                    onClick = onRemove,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("composer_item_remove_$index")
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Add,
-                        contentDescription = "زیاد کردن تکرار",
-                        modifier = Modifier.size(15.dp)
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "حذف از ترکیب",
+                        tint = StatusOffline,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
 
-            if (canMoveUp || canMoveDown) {
-                IconButton(
-                    onClick = onMoveUp,
-                    enabled = canMoveUp,
-                    modifier = Modifier.size(26.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.ArrowUpward,
-                        contentDescription = "انتقال به بالا",
-                        modifier = Modifier.size(15.dp)
-                    )
-                }
-                IconButton(
-                    onClick = onMoveDown,
-                    enabled = canMoveDown,
-                    modifier = Modifier.size(26.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.ArrowDownward,
-                        contentDescription = "انتقال به پایین",
-                        modifier = Modifier.size(15.dp)
-                    )
-                }
-            }
-
-            IconButton(
-                onClick = onRemove,
-                modifier = Modifier.size(26.dp)
+            // Bottom row: speed chip, repeat stepper, reorder arrows (all spacious touch targets)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Icon(
-                    imageVector = Icons.Default.Close,
-                    contentDescription = "حذف از ترکیب",
-                    tint = StatusOffline,
-                    modifier = Modifier.size(16.dp)
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ItemSpeedCycleChip(
+                        speed = item.safeSpeed,
+                        onClick = onCycleSpeed,
+                        modifier = Modifier.testTag("composer_item_speed_$index")
+                    )
+
+                    Surface(
+                        shape = RoundedCornerShape(99.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = onDecreaseRepeat,
+                                enabled = item.safeRepeat > 1,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("composer_item_repeat_minus_$index")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Remove,
+                                    contentDescription = "کم کردن تکرار",
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            Text(
+                                text = "${item.safeRepeat}×",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = LedAmber
+                            )
+                            IconButton(
+                                onClick = onIncreaseRepeat,
+                                enabled = item.safeRepeat < 20,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("composer_item_repeat_plus_$index")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = "زیاد کردن تکرار",
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (canMoveUp || canMoveDown) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = onMoveUp,
+                            enabled = canMoveUp,
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ArrowUpward,
+                                contentDescription = "انتقال به بالا",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = onMoveDown,
+                            enabled = canMoveDown,
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ArrowDownward,
+                                contentDescription = "انتقال به پایین",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -552,8 +611,9 @@ private fun ItemSpeedCycleChip(
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Surface(
             modifier = modifier
-                .widthIn(min = 38.dp)
-                .height(26.dp)
+                .minimumInteractiveComponentSize()
+                .widthIn(min = 44.dp)
+                .height(30.dp)
                 .clip(RoundedCornerShape(99.dp))
                 .clickable(onClick = onClick)
                 .semantics {

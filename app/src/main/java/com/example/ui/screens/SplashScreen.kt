@@ -154,7 +154,7 @@ fun SplashScreen(onSkip: () -> Unit) {
         val logoLetterSpacing = if (isWide) 12.sp else 9.sp
         val maxDividerWidth = (maxWidth - 64.dp).coerceAtMost(280.dp)
 
-        // Pulsing dual-tone radial glow orb behind the brand centerpiece
+        // Pulsing dual-tone radial glow orb + soft logo halo behind the brand centerpiece (unclipped)
         Canvas(modifier = Modifier.fillMaxSize()) {
             val baseOrbRadius = 190.dp.toPx() * orbScale
             drawCircle(
@@ -171,6 +171,25 @@ fun SplashScreen(onSkip: () -> Unit) {
                 radius = baseOrbRadius,
                 center = center
             )
+            // Soft cyan atmospheric halo centered behind the MAHZ wordmark
+            val logoHaloAlpha = logoProgress.value
+            if (logoHaloAlpha > 0.01f) {
+                val haloCenter = Offset(center.x, center.y - 26.dp.toPx())
+                val haloRadius = 175.dp.toPx()
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colorStops = arrayOf(
+                            0.00f to FinaleLogoShadowCyan.copy(alpha = 0.22f * logoHaloAlpha),
+                            0.50f to FinaleNeonBlue.copy(alpha = 0.08f * logoHaloAlpha),
+                            1.00f to Color.Transparent
+                        ),
+                        center = haloCenter,
+                        radius = haloRadius
+                    ),
+                    radius = haloRadius,
+                    center = haloCenter
+                )
+            }
         }
 
         // Centered brand showcase matching the HTML Grand Finale slide
@@ -191,24 +210,10 @@ fun SplashScreen(onSkip: () -> Unit) {
                         .graphicsLayer {
                             val p = logoProgress.value
                             alpha = p
-                            translationY = (1f - p) * 30.dp.toPx()
-                            val scale = 0.85f + (0.15f * p)
+                            translationY = (1f - p) * 28.dp.toPx()
+                            val scale = 0.88f + (0.12f * p)
                             scaleX = scale
                             scaleY = scale
-                        }
-                        .drawBehind {
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(
-                                        FinaleLogoShadowCyan.copy(alpha = 0.20f * logoProgress.value),
-                                        Color.Transparent
-                                    ),
-                                    center = center,
-                                    radius = size.maxDimension * 0.72f
-                                ),
-                                radius = size.maxDimension * 0.72f,
-                                center = center
-                            )
                         },
                     style = TextStyle(
                         fontFamily = VazirmatnFontFamily,
@@ -224,11 +229,6 @@ fun SplashScreen(onSkip: () -> Unit) {
                             ),
                             start = Offset.Zero,
                             end = Offset(600f, 320f)
-                        ),
-                        shadow = Shadow(
-                            color = FinaleLogoShadowCyan.copy(alpha = 0.35f),
-                            offset = Offset(0f, 10f),
-                            blurRadius = 40f
                         )
                     )
                 )
@@ -294,18 +294,13 @@ fun SplashScreen(onSkip: () -> Unit) {
                 modifier = Modifier.graphicsLayer {
                     val p = sloganProgress.value
                     alpha = p
-                    translationY = (1f - p) * 20.dp.toPx()
+                    translationY = (1f - p) * 18.dp.toPx()
                 },
                 style = TextStyle(
                     fontFamily = VazirmatnFontFamily,
                     fontWeight = FontWeight.Light,
                     fontSize = if (isWide) 28.sp else 24.sp,
-                    color = FinaleSloganWhite,
-                    shadow = Shadow(
-                        color = Color.White.copy(alpha = 0.30f),
-                        offset = Offset.Zero,
-                        blurRadius = 24f
-                    )
+                    color = FinaleSloganWhite
                 )
             )
         }

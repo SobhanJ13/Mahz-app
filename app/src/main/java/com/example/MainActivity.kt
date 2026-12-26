@@ -803,6 +803,8 @@ private fun MainDashboardContent(
                         onWelcomeShow = viewModel::triggerShowroomWelcomeShow,
                         onSwapChannelsChange = viewModel::setSwapChannels,
                         onAutoStopMusicChange = viewModel::setAutoStopMusicOnEffect,
+                        wifiSaveState = uiState.wifiSaveState,
+                        onClearWifiSaveState = viewModel::clearWifiSaveState,
                         onSaveWifiApSettings = viewModel::saveWifiApSettings,
                         onUpdateVehicleAndChannels = viewModel::updateVehicleAndChannels,
                         onResetOnboarding = viewModel::resetSetup

@@ -39,7 +39,9 @@ data class EspCommandResult(
 
 data class EspWifiConfigResult(
     val ok: Boolean,
-    val statusCode: Int?
+    val statusCode: Int?,
+    val errorMessage: String? = null,
+    val savedLocallyOnly: Boolean = false
 )
 
 private data class FastGetResponse(
@@ -587,6 +589,58 @@ class EspKitClient(context: Context) {
         return sendFastPath(ip, "/stop", bindWifi, demoMode, connectTimeoutMs = connectTimeoutMs, readTimeoutMs = readTimeoutMs)
     }
 
+    private fun executeFormPost(
+        ip: String,
+        path: String,
+        body: String,
+        bindWifi: Boolean,
+        connectTimeoutMs: Int,
+        readTimeoutMs: Int
+    ): Int? {
+        val (host, port) = parseHostPort(ip)
+        val cleanPath = if (path.startsWith("/")) path else "/$path"
+        val bodyBytes = body.toByteArray(Charsets.UTF_8)
+        val header = buildString {
+            append("POST $cleanPath HTTP/1.1\r\n")
+            append("Host: $host\r\n")
+            append("Content-Type: application/x-www-form-urlencoded\r\n")
+            append("Content-Length: ${bodyBytes.size}\r\n")
+            append("Connection: close\r\n\r\n")
+        }.toByteArray(Charsets.US_ASCII)
+
+        fun trySocket(socketFactory: SocketFactory?): Int? {
+            val socket = socketFactory?.createSocket() ?: Socket()
+            return socket.use { s ->
+                s.tcpNoDelay = true
+                s.soTimeout = readTimeoutMs
+                s.connect(InetSocketAddress(host, port), connectTimeoutMs)
+                val out = s.getOutputStream()
+                out.write(header)
+                out.write(bodyBytes)
+                out.flush()
+                val reader = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.US_ASCII), 512)
+                val statusLine = reader.readLine() ?: return null
+                statusLine.split(' ').getOrNull(1)?.toIntOrNull()
+            }
+        }
+
+        return if (bindWifi) {
+            val candidates = findAllWifiNetworks()
+            var code: Int? = null
+            for (wifiNet in candidates) {
+                val res = runCatching { trySocket(wifiNet.socketFactory) }.getOrNull()
+                if (res != null) {
+                    cachedWifiNetwork = wifiNet
+                    code = res
+                    break
+                }
+            }
+            code
+        } else {
+            runCatching { trySocket(null) }.getOrNull()
+        }
+    }
+
     suspend fun setWifiConfig(
         ip: String,
         ssid: String,
@@ -595,24 +649,60 @@ class EspKitClient(context: Context) {
         bindWifi: Boolean,
         demoMode: Boolean
     ): EspWifiConfigResult {
-        if (demoMode) return EspWifiConfigResult(ok = true, statusCode = 200)
-        val encSsid = URLEncoder.encode(ssid.trim(), "UTF-8").replace("+", "%20")
+        if (demoMode) {
+            return EspWifiConfigResult(ok = true, statusCode = 200)
+        }
+        val cleanSsid = ssid.trim()
+        val encSsid = URLEncoder.encode(cleanSsid, "UTF-8").replace("+", "%20")
         val encPass = URLEncoder.encode(password, "UTF-8").replace("+", "%20")
         val clampedMax = maxUsers.coerceIn(1, 8)
-        val path = "/wifi?ssid=$encSsid&pass=$encPass&max=$clampedMax"
+        val query = "ssid=$encSsid&pass=$encPass&max=$clampedMax"
+        val primaryPath = "/wifi?$query"
         return withContext(Dispatchers.IO) {
             requestMutex.withLock {
                 lastRequestAtMs = SystemClock.elapsedRealtime()
-                val code = executeFastGet(
+                var code = executeFastGet(
                     ip = ip,
-                    path = path,
+                    path = primaryPath,
                     bindWifi = bindWifi,
-                    connectTimeoutMs = 1000,
-                    readTimeoutMs = 1500
+                    connectTimeoutMs = 2000,
+                    readTimeoutMs = 3500
                 )
+                // Some ESP-07 firmware builds expect POST /wifi or GET /setwifi
+                if (code == 405) {
+                    code = executeFormPost(
+                        ip = ip,
+                        path = "/wifi",
+                        body = query,
+                        bindWifi = bindWifi,
+                        connectTimeoutMs = 2000,
+                        readTimeoutMs = 3500
+                    )
+                } else if (code == 404) {
+                    val altCode = executeFastGet(
+                        ip = ip,
+                        path = "/setwifi?$query",
+                        bindWifi = bindWifi,
+                        connectTimeoutMs = 1500,
+                        readTimeoutMs = 2500
+                    )
+                    if (altCode != null && altCode in 200..299) {
+                        code = altCode
+                    }
+                }
+                val errMsg = when {
+                    code != null && code in 200..299 -> null
+                    code == 404 -> "فریمور کیت از مسیر تنظیم وای‌فای (/wifi) پشتیبانی نمی‌کند"
+                    code == 400 -> "کیت مقادیر وای‌فای ارسالی را نامعتبر اعلام کرد (خطای ۴۰۰)"
+                    code != null -> "خطای پاسخ از کیت (کد $code)"
+                    !isWifiConnected() -> "وای‌فای گوشی به شبکه کیت متصل نیست"
+                    else -> lastErrorReason ?: "عدم پاسخ از کیت هنگام ارسال تنظیمات وای‌فای"
+                }
                 EspWifiConfigResult(
                     ok = code != null && code in 200..299,
-                    statusCode = code
+                    statusCode = code,
+                    errorMessage = errMsg,
+                    savedLocallyOnly = code == null || code !in 200..299
                 )
             }
         }

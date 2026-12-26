@@ -9,6 +9,7 @@ import android.media.audiofx.Visualizer
 import android.net.Uri
 import android.os.PowerManager
 import android.os.SystemClock
+import android.util.Log
 import androidx.core.content.ContextCompat
 import com.example.model.AudioTrackItem
 import com.example.model.ChoreoPattern
@@ -107,6 +108,9 @@ class MusicSyncEngine(
 
     @Volatile
     private var lastFftCallbackMs: Long = 0L
+
+    @Volatile
+    private var lastNonZeroFftMs: Long = 0L
 
     @Volatile
     private var lastUiUpdateMs: Long = 0L
@@ -415,14 +419,25 @@ class MusicSyncEngine(
 
     private fun startVisualizerPulseLoop(uri: Uri) {
         pulseFlushJob?.cancel()
-        lastFftCallbackMs = SystemClock.elapsedRealtime()
+        val startNow = SystemClock.elapsedRealtime()
+        lastFftCallbackMs = startNow
+        lastNonZeroFftMs = startNow
         pulseFlushJob = scope.launch(Dispatchers.Default) {
             while (isActive) {
                 try {
                     if (_state.value.isPlaying && _state.value.usingLiveVisualizer) {
                         val now = SystemClock.elapsedRealtime()
                         val stalledMs = now - lastFftCallbackMs
-                        if (stalledMs > 1200L) {
+                        val silentMs = now - lastNonZeroFftMs
+                        if (stalledMs > 1200L || silentMs > 1100L) {
+                            // Some Android ROMs (e.g., MIUI/HyperOS) emit all-zero FFT frames or stall callbacks.
+                            // Switch smoothly to PCM/dynamic analyzer until offline TrackAnalysisMap attaches.
+                            if (!_state.value.usingPreAnalysis && silentMs > 1100L && stalledMs <= 1200L) {
+                                Log.i("MusicSyncEngine", "Visualizer FFT appears silent for ${silentMs}ms; switching to fallback analyzer")
+                                _state.value = _state.value.copy(usingLiveVisualizer = false)
+                                startFallbackAnalyzer(uri)
+                                return@launch
+                            }
                             val mp = mediaPlayer
                             if (mp != null) {
                                 val posMs = sampleSmoothPositionMs(mp)
@@ -773,6 +788,10 @@ class MusicSyncEngine(
         val midAvg = bandAvg(midRange)
         val highAvg = bandAvg(highRange)
         val totalEnergy = bassAvg * 0.45f + midAvg * 0.35f + highAvg * 0.20f
+
+        if (totalEnergy > 1.2f) {
+            lastNonZeroFftMs = SystemClock.elapsedRealtime()
+        }
 
         // Build 24 visual spectrum bars covering musically active spectrum
         val bars = List(24) { idx ->

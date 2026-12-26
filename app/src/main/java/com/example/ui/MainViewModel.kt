@@ -40,6 +40,7 @@ import com.example.model.ThemeMode
 import com.example.model.TurnSignalColor
 import com.example.model.VehicleType
 import com.example.service.KitBackgroundService
+import com.example.ui.components.ShowroomAssetCache
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -99,6 +100,13 @@ data class PendingMusicConflict(
     val isEffectRunning: Boolean = false
 )
 
+sealed class WifiSaveState {
+    data object Idle : WifiSaveState()
+    data object Saving : WifiSaveState()
+    data class Success(val message: String) : WifiSaveState()
+    data class Error(val message: String) : WifiSaveState()
+}
+
 data class MainUiState(
     val destination: AppDestination = AppDestination.SPLASH,
     val activeTab: MainTab = MainTab.EFFECTS,
@@ -126,6 +134,7 @@ data class MainUiState(
     val composerItems: List<EffectSequenceItem> = emptyList(),
     val showroomLight: ShowroomLightState = ShowroomLightState(),
     val pendingMusicConflict: PendingMusicConflict? = null,
+    val wifiSaveState: WifiSaveState = WifiSaveState.Idle,
     val snackbarMessage: String? = null
 )
 
@@ -150,6 +159,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var effectJob: Job? = null
     private var effectCommandJob: Job? = null
     private var composerPlayJob: Job? = null
+    private var composerRestartJob: Job? = null
+    private var builderPreviewRestartJob: Job? = null
     private var pollingJob: Job? = null
     private var musicSendJob: Job? = null
     private var speedSyncJob: Job? = null
@@ -159,6 +170,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     @Volatile private var desiredMusicCh0: Boolean = false
     @Volatile private var desiredMusicCh1: Boolean = false
     @Volatile private var deviceFxLoopActive: Boolean = false
+    @Volatile private var hasPlayedInitialHandshake: Boolean = false
     private var isDevicePairedOnline: Boolean = false
     private var effectSessionId: Long = 0L
     private var lastSentCh0: Boolean? = null
@@ -302,7 +314,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val s = _uiState.value
         if (s.demoMode || musicEngine.state.value.isPlaying) return
         val activeName = s.activeEffectName ?: return
-        if (activeName == "__handshake__" || activeName == "__preview__" || activeName == "__composer__") return
+        if (activeName == "__handshake__" || activeName == "__preview__") return
+        if (activeName == "__composer__") {
+            if (s.composerItems.isNotEmpty()) {
+                restartComposerPlayback()
+            }
+            return
+        }
         val effect = (PresetEffects.builtIn + s.customEffects).firstOrNull { it.name == activeName } ?: return
         val steps = effect.steps.ifEmpty { return }
         val sessionId = effectSessionId
@@ -361,6 +379,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 val allSavedTracks = savedLists.flatMap { it.tracks }
                 analysisQueue.seedFromCache(allSavedTracks)
+                // Ensure real songs from saved playlists (e.g. Alarms) are queued for offline beat analysis
+                if (allSavedTracks.isNotEmpty()) {
+                    analysisQueue.enqueue(allSavedTracks, prioritizeFirst = false)
+                }
             }
         }
     }
@@ -399,8 +421,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun runSplashAndInitialProbe() {
         viewModelScope.launch {
             val stored = settingsRepo.settingsFlow.first()
+            if (!stored.lastActiveEffectName.isNullOrBlank()) {
+                // Remember that an effect was running before the app was closed/reclaimed
+                hasPlayedInitialHandshake = true
+                if (_uiState.value.activeEffectName == null) {
+                    _uiState.update { it.copy(activeEffectName = stored.lastActiveEffectName) }
+                }
+            }
+            // Preload Three.js & active 3D model bytes into RAM during the splash animation
+            launch(Dispatchers.IO) {
+                ShowroomAssetCache.preload(
+                    context = appContext,
+                    isCar = stored.vehicleType == VehicleType.CAR,
+                    carModel = stored.carModel,
+                    bikeModel = stored.bikeModel
+                )
+            }
             val pingJob = launch { probeDevice(stored.deviceIp, stored.bindWifi) }
-            delay(2700L)
+            delay(2500L)
             pingJob.join()
             finishSplash()
         }
@@ -504,13 +542,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      */
     private fun triggerConnectionHandshakeIfNeeded() {
         val s = _uiState.value
-        if (s.demoMode) return
+        if (s.demoMode || hasPlayedInitialHandshake) return
         val busy = s.activeEffectName != null ||
+            !s.settings.lastActiveEffectName.isNullOrBlank() ||
             musicEngine.state.value.isPlaying ||
             deviceFxLoopActive ||
             _lampState.value.lamp0On ||
             _lampState.value.lamp1On
-        if (busy) return
+        if (busy) {
+            hasPlayedInitialHandshake = true
+            return
+        }
+        hasPlayedInitialHandshake = true
 
         val sessionId = ++effectSessionId
         val handshakeSteps = listOf(
@@ -1031,9 +1074,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val appliedSpeed = _uiState.value.settings.speedMultiplier.coerceIn(0.25f, 3.0f)
         val displayLabel = if (effect.name == "__composer__") "افکت ترکیبی" else "افکت «${effect.name}»"
 
+        val nextActiveName = if (isPreview) "__preview__" else effect.name
+        if (!isPreview && effect.name != "__handshake__") {
+            hasPlayedInitialHandshake = true
+            viewModelScope.launch { settingsRepo.setLastActiveEffectName(effect.name) }
+        }
         _uiState.update {
             it.copy(
-                activeEffectName = if (isPreview) "__preview__" else effect.name,
+                activeEffectName = nextActiveName,
                 builder = it.builder.copy(isPreviewing = isPreview),
                 pendingMusicConflict = null
             )
@@ -1179,6 +1227,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         effectCommandJob?.cancel()
         cancelMusicSendJob()
         musicEngine.pause()
+        composerRestartJob?.cancel()
+        builderPreviewRestartJob?.cancel()
         deviceFxLoopActive = false
         _lampState.value = LampVisualState(lamp0On = false, lamp1On = false)
         _uiState.update {
@@ -1188,6 +1238,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 pendingMusicConflict = null
             )
         }
+        viewModelScope.launch { settingsRepo.setLastActiveEffectName(null) }
         if (sendToDevice) {
             val s = _uiState.value
             effectCommandJob = viewModelScope.launch(Dispatchers.IO) {
@@ -1358,7 +1409,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(settings = it.settings.copy(speedMultiplier = clamped)) }
         speedSyncJob?.cancel()
         speedSyncJob = viewModelScope.launch {
-            delay(60L)
+            delay(80L)
             settingsRepo.setSpeedMultiplier(clamped)
             val activeName = _uiState.value.activeEffectName ?: return@launch
             if (activeName == "__handshake__") return@launch
@@ -1374,21 +1425,51 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } ?: return@launch
 
             val steps = activeEffect.steps.ifEmpty { listOf(EffectStep(true, true, 500)) }
-            val sessionId = effectSessionId
             val s = _uiState.value
             if (s.demoMode) {
                 startEffectPreviewLoop(steps, clamped, SystemClock.elapsedRealtime())
+                _uiState.update {
+                    it.copy(lastCommandLog = "سرعت افکت زنده روی ${EffectSequenceItem.formatSpeedLabel(clamped)} تنظیم شد ✓")
+                }
             } else {
-                val result = espClient.sendEffectCsvWithTiming(
+                effectCommandJob?.cancel()
+                val sessionId = ++effectSessionId
+                val csv = activeEffect.copy(steps = steps).toCsv(clamped, swapChannels = s.settings.swapChannels)
+                if (deviceFxLoopActive) {
+                    delay(70L)
+                    if (sessionId != effectSessionId) return@launch
+                }
+                var result = espClient.sendEffectCsvWithTiming(
                     s.settings.deviceIp,
-                    activeEffect.copy(steps = steps).toCsv(clamped, swapChannels = s.settings.swapChannels),
+                    csv,
                     s.settings.bindWifi,
-                    false
+                    false,
+                    connectTimeoutMs = 650,
+                    readTimeoutMs = 750
                 )
+                if (!result.ok && sessionId == effectSessionId) {
+                    delay(120L)
+                    result = espClient.sendEffectCsvWithTiming(
+                        s.settings.deviceIp,
+                        csv,
+                        s.settings.bindWifi,
+                        false,
+                        connectTimeoutMs = 750,
+                        readTimeoutMs = 850
+                    )
+                }
                 if (sessionId == effectSessionId) {
                     reportCommandOutcome(result.ok, if (result.ok) espClient.lastCommandLatencyMs else null)
                     if (result.ok) {
+                        deviceFxLoopActive = true
                         startEffectPreviewLoop(steps, clamped, result.estimatedDeviceStartMs)
+                        _uiState.update {
+                            it.copy(lastCommandLog = "سرعت افکت روی کیت به‌روز شد (${EffectSequenceItem.formatSpeedLabel(clamped)}) ✓")
+                        }
+                    } else {
+                        _uiState.update {
+                            it.copy(lastCommandLog = "خطا در ارسال سرعت جدید به کیت ✗")
+                        }
                     }
                 }
             }
@@ -1396,6 +1477,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // --- Effect Composer (Select Effect + Repeat Count) ---
+
+    private fun scheduleComposerRestart() {
+        composerRestartJob?.cancel()
+        composerRestartJob = viewModelScope.launch {
+            delay(130L)
+            if (_uiState.value.activeEffectName == "__composer__") {
+                if (_uiState.value.composerItems.isEmpty()) {
+                    stopAllOutputs(sendToDevice = true)
+                } else {
+                    restartComposerPlayback()
+                }
+            }
+        }
+    }
+
+    private fun scheduleBuilderPreviewRestart() {
+        if (!_uiState.value.builder.isPreviewing) return
+        builderPreviewRestartJob?.cancel()
+        builderPreviewRestartJob = viewModelScope.launch {
+            delay(130L)
+            val state = _uiState.value
+            if (state.builder.isPreviewing && state.builder.steps.isNotEmpty()) {
+                runEffect(
+                    LightEffect(name = "__preview__", steps = state.builder.steps),
+                    isPreview = true
+                )
+            }
+        }
+    }
 
     fun addComposerItem(effect: LightEffect, repeatCount: Int) {
         val newItem = EffectSequenceItem(
@@ -1407,7 +1517,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             state.copy(composerItems = state.composerItems + newItem)
         }
         if (_uiState.value.activeEffectName == "__composer__") {
-            restartComposerPlayback()
+            scheduleComposerRestart()
         }
     }
 
@@ -1421,7 +1531,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             state.copy(composerItems = updated)
         }
         if (_uiState.value.activeEffectName == "__composer__") {
-            restartComposerPlayback()
+            scheduleComposerRestart()
         }
     }
 
@@ -1435,7 +1545,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             state.copy(composerItems = updated)
         }
         if (_uiState.value.activeEffectName == "__composer__") {
-            restartComposerPlayback()
+            scheduleComposerRestart()
         }
     }
 
@@ -1448,7 +1558,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         mutable.add(target, item)
         _uiState.update { it.copy(composerItems = mutable) }
         if (_uiState.value.activeEffectName == "__composer__") {
-            restartComposerPlayback()
+            scheduleComposerRestart()
         }
     }
 
@@ -1460,7 +1570,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (_uiState.value.composerItems.isEmpty()) {
                 stopAllOutputs(sendToDevice = true)
             } else {
-                restartComposerPlayback()
+                scheduleComposerRestart()
             }
         }
     }
@@ -1620,6 +1730,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             state.copy(builder = state.builder.copy(steps = steps, statusMessage = null))
         }
+        scheduleBuilderPreviewRestart()
     }
 
     fun updateBuilderStepDuration(index: Int, durationMs: Int) {
@@ -1630,6 +1741,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             state.copy(builder = state.builder.copy(steps = steps))
         }
+        scheduleBuilderPreviewRestart()
     }
 
     fun addBuilderStep() {
@@ -1638,6 +1750,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val newStep = EffectStep(ch0 = !last.ch0, ch1 = !last.ch1, durationMs = 400)
             state.copy(builder = state.builder.copy(steps = state.builder.steps + newStep))
         }
+        scheduleBuilderPreviewRestart()
     }
 
     fun duplicateBuilderStep(index: Int) {
@@ -1648,6 +1761,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             state.copy(builder = state.builder.copy(steps = steps))
         }
+        scheduleBuilderPreviewRestart()
     }
 
     fun removeBuilderStep(index: Int) {
@@ -1657,6 +1771,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (index in steps.indices) steps.removeAt(index)
             state.copy(builder = state.builder.copy(steps = steps))
         }
+        scheduleBuilderPreviewRestart()
     }
 
     fun loadEffectIntoBuilder(effect: LightEffect) {
@@ -2219,11 +2334,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 pendingMusicConflict = null
             )
         }
+        hasPlayedInitialHandshake = true
         val track = list[index]
-        val cachedMap = analysisCache.getMemoryCached(track.uri.toString())
-        musicEngine.playTrack(track, preAnalyzedMap = cachedMap)
-        if (cachedMap == null) {
-            analysisQueue.prioritize(track)
+        val uriStr = track.uri.toString()
+        val memCached = analysisCache.getMemoryCached(uriStr)
+        musicEngine.playTrack(track, preAnalyzedMap = memCached)
+        if (memCached == null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                val diskCached = analysisCache.load(uriStr)
+                if (diskCached != null) {
+                    withContext(Dispatchers.Main) {
+                        musicEngine.attachAnalysisMapIfMatches(uriStr, diskCached)
+                    }
+                } else {
+                    analysisQueue.prioritize(track)
+                }
+            }
         }
     }
 
@@ -2382,30 +2508,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun clearWifiSaveState() {
+        _uiState.update { it.copy(wifiSaveState = WifiSaveState.Idle) }
+    }
+
     fun saveWifiApSettings(ssid: String, password: String, maxUsers: Int) {
         val cleanSsid = ssid.trim()
         val clampedMax = maxUsers.coerceIn(1, 8)
-        when {
-            cleanSsid.isEmpty() -> {
-                _uiState.update { it.copy(snackbarMessage = "نام وای‌فای نمی‌تواند خالی باشد") }
-                return
+        val validationError = when {
+            cleanSsid.isEmpty() -> "نام وای‌فای نمی‌تواند خالی باشد"
+            cleanSsid.toByteArray(Charsets.UTF_8).size > 32 -> "نام وای‌فای نباید بیشتر از ۳۲ بایت باشد"
+            password.isNotEmpty() && password.length < 8 -> "رمز عبور باید حداقل ۸ کاراکتر باشد یا کاملاً خالی بماند"
+            password.toByteArray(Charsets.UTF_8).size > 63 -> "رمز عبور نباید بیشتر از ۶۳ بایت باشد"
+            else -> null
+        }
+        if (validationError != null) {
+            _uiState.update {
+                it.copy(
+                    wifiSaveState = WifiSaveState.Error(validationError),
+                    snackbarMessage = validationError
+                )
             }
-            cleanSsid.toByteArray(Charsets.UTF_8).size > 32 -> {
-                _uiState.update { it.copy(snackbarMessage = "نام وای‌فای نباید بیشتر از ۳۲ بایت باشد") }
-                return
-            }
-            password.isNotEmpty() && password.length < 8 -> {
-                _uiState.update { it.copy(snackbarMessage = "رمز عبور باید حداقل ۸ کاراکتر باشد یا خالی بماند") }
-                return
-            }
-            password.toByteArray(Charsets.UTF_8).size > 63 -> {
-                _uiState.update { it.copy(snackbarMessage = "رمز عبور نباید بیشتر از ۶۳ بایت باشد") }
-                return
-            }
+            return
         }
 
         _uiState.update {
             it.copy(
+                wifiSaveState = WifiSaveState.Saving,
                 settings = it.settings.copy(
                     wifiSsid = cleanSsid,
                     wifiPassword = password,
@@ -2424,14 +2553,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 bindWifi = s.settings.bindWifi,
                 demoMode = s.demoMode
             )
+            val isSuccess = s.demoMode || result.ok
             val message = when {
                 s.demoMode -> "تنظیمات وای‌فای ذخیره شد (حالت آزمایشی)"
-                result.ok -> "تنظیمات وای‌فای روی کیت ذخیره و ارسال شد ✓"
-                result.statusCode == 404 -> "در برنامه ذخیره شد؛ فریمور کیت از مسیر /wifi پشتیبانی نمی‌کند"
-                else -> "در برنامه ذخیره شد؛ ارسال به کیت ناموفق بود (عدم پاسخ)"
+                result.ok -> "تنظیمات وای‌فای ذخیره و روی کیت اعمال شد ✓"
+                else -> "در برنامه ذخیره شد، اما ارسال به کیت ناموفق بود: ${result.errorMessage ?: "عدم پاسخ از کیت"}"
             }
             _uiState.update {
                 it.copy(
+                    wifiSaveState = if (isSuccess) WifiSaveState.Success(message) else WifiSaveState.Error(message),
                     lastCommandLog = message,
                     snackbarMessage = message
                 )
@@ -2661,19 +2791,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         carModel: CarModel = _uiState.value.settings.carModel,
         bikeModel: BikeModel = _uiState.value.settings.bikeModel
     ) {
+        val cleanCh0 = ch0.trim().ifBlank { "کانال ۱" }
+        val cleanCh1 = ch1.trim().ifBlank { "کانال ۲" }
         val oldSwap = _uiState.value.settings.swapChannels
+        // Optimistically commit to UI state so the preview label & 3D model update immediately on confirm
+        _uiState.update {
+            it.copy(
+                settings = it.settings.copy(
+                    vehicleType = vehicle,
+                    carModel = carModel,
+                    bikeModel = bikeModel,
+                    channel0Name = cleanCh0,
+                    channel1Name = cleanCh1,
+                    swapChannels = swapChannels
+                ),
+                pendingVehicle = vehicle,
+                pendingCarModel = carModel,
+                pendingBikeModel = bikeModel,
+                pendingSwapChannels = swapChannels
+            )
+        }
         if (oldSwap != swapChannels) {
-            _uiState.update {
-                it.copy(
-                    settings = it.settings.copy(swapChannels = swapChannels),
-                    pendingSwapChannels = swapChannels
-                )
-            }
             applySwapChangeToActiveOutput(oldSwap = oldSwap, newSwap = swapChannels)
         }
+        viewModelScope.launch(Dispatchers.IO) {
+            ShowroomAssetCache.preload(
+                context = appContext,
+                isCar = vehicle == VehicleType.CAR,
+                carModel = carModel,
+                bikeModel = bikeModel
+            )
+        }
         viewModelScope.launch {
-            settingsRepo.saveOnboarding(vehicle, ch0, ch1, swapChannels, carModel, bikeModel)
-            _uiState.update { it.copy(snackbarMessage = "مشخصات وسیله و کانال‌ها ذخیره شد") }
+            settingsRepo.saveOnboarding(vehicle, cleanCh0, cleanCh1, swapChannels, carModel, bikeModel)
+            _uiState.update { it.copy(snackbarMessage = "مشخصات وسیله و کانال‌ها تأیید و ذخیره شد ✓") }
         }
     }
 

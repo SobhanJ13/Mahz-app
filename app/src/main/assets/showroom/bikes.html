@@ -1296,6 +1296,25 @@ function tick() {
   }
 }
 renderer.setAnimationLoop(tick);
+try {
+  const qs = new URLSearchParams(window.location.search || '');
+  const initEnv = qs.get('env');
+  const initPaint = qs.get('paint');
+  const initSig = qs.get('signalColor');
+  const initModel = qs.get('model');
+  if (initEnv && initEnv !== state.env) {
+    setEnvironment(initEnv);
+  }
+  if (initPaint) {
+    state.paint = initPaint;
+  }
+  if (initSig === 'white' || initSig === 'yellow') {
+    state.signalColor = initSig;
+  }
+  if (initModel) {
+    showModel(initModel);
+  }
+} catch (_) {}
 try { window.MahzBridge && window.MahzBridge.onEngineReady(); } catch (_) {}
 </script>
 </body>

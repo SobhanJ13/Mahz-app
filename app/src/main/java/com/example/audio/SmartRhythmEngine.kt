@@ -130,6 +130,10 @@ class SmartRhythmEngine {
     private var lampOffAtMs = -10_000L
     private var beatFlashPulse = 0f
 
+    // Kick vs. secondary/mid separation & non-overlapping BOTH protection
+    private var lastDistinctMidMs = -10_000L
+    private var protectBothUntilMs = -10_000L
+
     // Pattern rotation pools per mode
     private val autoGroovePool = listOf(
         ChoreoPattern.BOTH_AND_SPLIT,
@@ -207,6 +211,8 @@ class SmartRhythmEngine {
         lampCh1 = false
         lampOffAtMs = -10_000L
         beatFlashPulse = 0f
+        lastDistinctMidMs = -10_000L
+        protectBothUntilMs = -10_000L
     }
 
     /**
@@ -308,14 +314,17 @@ class SmartRhythmEngine {
             baselineEnergy += (beatEnvelope - baselineEnergy) * aBase
         }
 
+        // Scale minimum flux floor gently for quieter real songs / alarm clips
+        val floorScale = (peakEnergy / 28f).coerceIn(0.32f, 1.0f)
+
         // 1. Detect 3-band adaptive onsets (Kick / Snare / Hat)
         val kickHit = detectOnset(
             value = frame.bassFlux,
             prev = prevKickFlux,
             history = kickFluxHist,
             kFactor = kFactor,
-            floorMin = 2.2f + (1f - sensitivityNorm) * 4.5f,
-            energyOk = frame.bassEnergy > peakEnergy * (0.20f - sensitivityNorm * 0.08f) || frame.bassFlux > 10f,
+            floorMin = (2.2f + (1f - sensitivityNorm) * 4.5f) * floorScale,
+            energyOk = frame.bassEnergy > peakEnergy * (0.20f - sensitivityNorm * 0.08f) || frame.bassFlux > 10f * floorScale,
             nowMs = now,
             lastTimeMs = lastKickOnsetMs,
             refractoryMs = 195L
@@ -328,8 +337,8 @@ class SmartRhythmEngine {
             prev = prevSnareFlux,
             history = snareFluxHist,
             kFactor = kFactor + 0.15f,
-            floorMin = 2.0f + (1f - sensitivityNorm) * 4.0f,
-            energyOk = frame.midEnergy > peakEnergy * 0.12f || frame.midFlux > 9f,
+            floorMin = (2.0f + (1f - sensitivityNorm) * 4.0f) * floorScale,
+            energyOk = frame.midEnergy > peakEnergy * 0.12f || frame.midFlux > 9f * floorScale,
             nowMs = now,
             lastTimeMs = lastSnareOnsetMs,
             refractoryMs = 150L
@@ -342,8 +351,8 @@ class SmartRhythmEngine {
             prev = prevHatFlux,
             history = hatFluxHist,
             kFactor = kFactor + 0.25f,
-            floorMin = 2.2f + (1f - sensitivityNorm) * 4.2f,
-            energyOk = frame.highEnergy > peakEnergy * 0.08f || frame.highFlux > 8f,
+            floorMin = (2.2f + (1f - sensitivityNorm) * 4.2f) * floorScale,
+            energyOk = frame.highEnergy > peakEnergy * 0.08f || frame.highFlux > 8f * floorScale,
             nowMs = now,
             lastTimeMs = lastHatOnsetMs,
             refractoryMs = 95L
@@ -357,6 +366,22 @@ class SmartRhythmEngine {
         while (recentSubOnsetsMs.isNotEmpty() && now - recentSubOnsetsMs.first() > 2200L) {
             recentSubOnsetsMs.removeFirst()
         }
+
+        // Distinguish strong kick/bass hits (BOTH) from distinct mid/snare/clap hits (L/R)
+        val distinctMidHit = snareHit && (!kickHit || frame.midFlux >= frame.bassFlux * 0.78f)
+        if (distinctMidHit) {
+            lastDistinctMidMs = now
+        }
+        val hasDistinctMidActivity = (now - lastDistinctMidMs) < 3500L
+        val isStrongKick = kickHit && (
+            !distinctMidHit && (
+                frame.bassEnergy >= max(frame.midEnergy * 0.90f, peakEnergy * 0.28f) ||
+                frame.bassFlux >= frame.midFlux * 1.05f
+            ) || (
+                frame.bassFlux >= frame.midFlux * 1.25f &&
+                frame.bassEnergy >= frame.midEnergy * 1.10f
+            )
+        )
 
         // 2. Real-time tempo tracking from Kick + strong Snare onsets
         val strongOnset = kickHit || (snareHit && !kickHit && now - lastStrongOnsetMs > 230L && frame.midFlux > frame.bassFlux * 0.85f)
@@ -389,6 +414,9 @@ class SmartRhythmEngine {
             kickHit = kickHit,
             snareHit = snareHit,
             hatHit = hatHit,
+            isStrongKick = isStrongKick,
+            distinctMidHit = distinctMidHit,
+            hasDistinctMidActivity = hasDistinctMidActivity,
             strongOnset = strongOnset,
             dropTriggered = dropTriggered,
             normEnergy = normEnergy
@@ -610,6 +638,9 @@ class SmartRhythmEngine {
         kickHit: Boolean,
         snareHit: Boolean,
         hatHit: Boolean,
+        isStrongKick: Boolean,
+        distinctMidHit: Boolean,
+        hasDistinctMidActivity: Boolean,
         strongOnset: Boolean,
         dropTriggered: Boolean,
         normEnergy: Float
@@ -619,6 +650,7 @@ class SmartRhythmEngine {
 
         var fireBeat = false
         var fireOffbeat = false
+        var isPllFreewheel = false
 
         // On a sudden DROP downbeat, snap the PLL phase & bar to beat 1 for massive impact!
         if (dropTriggered) {
@@ -685,6 +717,7 @@ class SmartRhythmEngine {
                 beatIndex++
                 offbeatFiredThisBeat = false
                 fireBeat = true
+                isPllFreewheel = true
             }
         }
 
@@ -695,8 +728,10 @@ class SmartRhythmEngine {
                 currentPhase == MusicEnergyPhase.BUILDUP ||
                 energyBiasNorm >= 0.68f
             val allowOffbeat = clubOrHighEnergy &&
+                mode != RhythmEngineMode.SMART_BOTH &&
                 currentPhase != MusicEnergyPhase.QUIET &&
                 currentPhase != MusicEnergyPhase.BREAKDOWN &&
+                now >= protectBothUntilMs &&
                 (hatHit || snareHit || beatConfidence >= 0.4f)
             if (allowOffbeat) {
                 offbeatFiredThisBeat = true
@@ -707,6 +742,7 @@ class SmartRhythmEngine {
         if (currentPhase == MusicEnergyPhase.QUIET) {
             activePattern = ChoreoPattern.IDLE
             activePulses.clear()
+            protectBothUntilMs = -10_000L
             return
         }
 
@@ -717,7 +753,11 @@ class SmartRhythmEngine {
                 now = now,
                 mode = mode,
                 energyBiasNorm = energyBiasNorm,
-                dropTriggered = dropTriggered
+                dropTriggered = dropTriggered,
+                isStrongKick = isStrongKick,
+                distinctMidHit = distinctMidHit,
+                hasDistinctMidActivity = hasDistinctMidActivity,
+                isPllFreewheel = isPllFreewheel
             )
         } else if (fireOffbeat) {
             scheduleOffbeatAccent(
@@ -795,18 +835,61 @@ class SmartRhythmEngine {
         now: Long,
         mode: RhythmEngineMode,
         energyBiasNorm: Float,
-        dropTriggered: Boolean
+        dropTriggered: Boolean,
+        isStrongKick: Boolean,
+        distinctMidHit: Boolean,
+        hasDistinctMidActivity: Boolean,
+        isPllFreewheel: Boolean
     ) {
         val beatInBar = beatIndex % 4
         val barInPhrase = (beatIndex / 4) % 4
-        val isBarTurnaround = barInPhrase == 3 && beatInBar == 3 && currentPhase != MusicEnergyPhase.BREAKDOWN
+        val isBarTurnaround = !hasDistinctMidActivity &&
+            !isStrongKick &&
+            barInPhrase == 3 &&
+            beatInBar == 3 &&
+            currentPhase != MusicEnergyPhase.BREAKDOWN
         val beatMs = estimatedBeatMs.toLong().coerceIn(360L, 800L)
-        // Crisp hold proportional to beat length (never stays mushy/always-on!)
-        val punchMs = (beatMs * (0.24f + energyBiasNorm * 0.14f)).toLong().coerceIn(75L, 190L)
-        val snapMs = (beatMs * 0.16f).toLong().coerceIn(58L, 110L)
-        val stepGapMs = (beatMs * 0.25f).toLong().coerceIn(105L, 180L)
+        // Crisp, ESP-07-friendly hold proportional to beat length (clear on/off separation)
+        val punchMs = (beatMs * (0.26f + energyBiasNorm * 0.12f)).toLong().coerceIn(90L, 195L)
+        val snapMs = (beatMs * 0.20f).toLong().coerceIn(80L, 125L)
+        val stepGapMs = (beatMs * 0.28f).toLong().coerceIn(130L, 190L)
 
-        // Bar-end drum fill turnaround (L -> R -> BOTH or double flash)
+        // Fresh drop downbeat ALWAYS gets an unmistakable double-punch BOTH hit (protected from L/R overlap)
+        if (dropTriggered) {
+            val secondOffset = (beatMs * 0.50f).toLong().coerceAtLeast(155L)
+            enqueueSequence(
+                now,
+                listOf(
+                    ScheduledPulse(0L, punchMs + 20L, ch0 = true, ch1 = true, flashBoost = 1.0f),
+                    ScheduledPulse(secondOffset, snapMs + 10L, ch0 = true, ch1 = true, flashBoost = 0.94f)
+                ),
+                protectBoth = true
+            )
+            return
+        }
+
+        // Real mixed-instrument tracks: keep strong kick/bass beats strictly BOTH and
+        // non-kick/snare/clap beats strictly alternating L/R with zero overlap.
+        if (hasDistinctMidActivity && mode != RhythmEngineMode.SMART_ALTERNATE) {
+            if (isStrongKick && !distinctMidHit) {
+                enqueueSingle(now, punchMs, ch0 = true, ch1 = true, flashBoost = 1.0f, protectBoth = true)
+                return
+            }
+            if (!isStrongKick && (distinctMidHit || !isPllFreewheel || mode != RhythmEngineMode.SMART_BOTH)) {
+                // Do not cut off an active strong BOTH kick pulse
+                if (now < protectBothUntilMs) return
+                val left = (pingPongSide++ % 2 == 0)
+                val dur = if (distinctMidHit) punchMs else snapMs + 10L
+                enqueueSingle(now, dur, ch0 = left, ch1 = !left, flashBoost = 0.86f)
+                return
+            }
+            if (mode == RhythmEngineMode.SMART_BOTH) {
+                enqueueSingle(now, punchMs, ch0 = true, ch1 = true, flashBoost = 0.96f, protectBoth = true)
+                return
+            }
+        }
+
+        // Kick-only or minimalist loops: structured DMX-style bar turnaround and choreography pools
         if (isBarTurnaround && currentPhase != MusicEnergyPhase.BUILDUP) {
             enqueueSequence(
                 now,
@@ -814,19 +897,8 @@ class SmartRhythmEngine {
                     ScheduledPulse(0L, snapMs, ch0 = true, ch1 = false, flashBoost = 0.85f),
                     ScheduledPulse(stepGapMs, snapMs, ch0 = false, ch1 = true, flashBoost = 0.90f),
                     ScheduledPulse(stepGapMs * 2L, snapMs + 15L, ch0 = true, ch1 = true, flashBoost = 1.0f)
-                )
-            )
-            return
-        }
-
-        // Fresh drop downbeat gets an unmistakable double-punch BOTH hit!
-        if (dropTriggered) {
-            enqueueSequence(
-                now,
-                listOf(
-                    ScheduledPulse(0L, punchMs + 25L, ch0 = true, ch1 = true, flashBoost = 1.0f),
-                    ScheduledPulse((beatMs * 0.50f).toLong(), snapMs, ch0 = true, ch1 = true, flashBoost = 0.92f)
-                )
+                ),
+                protectBoth = true
             )
             return
         }
@@ -946,9 +1018,11 @@ class SmartRhythmEngine {
         energyBiasNorm: Float,
         accentHit: Boolean
     ) {
-        // Don't interrupt an already queued multi-hit sequence (like STUTTER_DROP or BAR_FILL)
-        if (activePulses.any { now < it.endMs + 40L }) return
-        if (now - lastAnyTriggerMs < 115L) return
+        // Never interrupt an active BOTH kick pulse or queued multi-hit sequence
+        if (now < protectBothUntilMs) return
+        if (activePulses.any { now < it.endMs + 45L }) return
+        if (now - lastAnyTriggerMs < 140L) return
+        if (mode == RhythmEngineMode.SMART_BOTH) return
 
         val shouldFire = when {
             currentPhase == MusicEnergyPhase.BUILDUP -> true
@@ -959,12 +1033,11 @@ class SmartRhythmEngine {
         }
         if (!shouldFire) return
 
-        val offbeatMs = (estimatedBeatMs * 0.14f).toLong().coerceIn(55L, 85L)
+        val offbeatMs = (estimatedBeatMs * 0.16f).toLong().coerceIn(75L, 105L)
         when (activePattern) {
             ChoreoPattern.BOTH_IMPACT -> {
-                // Quick opposite-side shimmer or micro-both on drop
-                val left = (pingPongSide++ % 2 == 0)
-                if (currentPhase == MusicEnergyPhase.DROP) {
+                if (currentPhase == MusicEnergyPhase.DROP && accentHit) {
+                    val left = (pingPongSide++ % 2 == 0)
                     enqueueSingle(now, offbeatMs, ch0 = left, ch1 = !left, flashBoost = 0.65f)
                 }
             }
@@ -977,7 +1050,7 @@ class SmartRhythmEngine {
             ChoreoPattern.BOTH_AND_SPLIT -> {
                 val beatInBar = beatIndex % 4
                 if (beatInBar == 1 || beatInBar == 3) {
-                    val left = beatInBar == 3 // mirror previous side
+                    val left = beatInBar == 3
                     enqueueSingle(now, offbeatMs, ch0 = left, ch1 = !left, flashBoost = 0.62f)
                 }
             }
@@ -985,20 +1058,39 @@ class SmartRhythmEngine {
         }
     }
 
-    private fun enqueueSingle(now: Long, durationMs: Long, ch0: Boolean, ch1: Boolean, flashBoost: Float) {
+    private fun enqueueSingle(
+        now: Long,
+        durationMs: Long,
+        ch0: Boolean,
+        ch1: Boolean,
+        flashBoost: Float,
+        protectBoth: Boolean = (ch0 && ch1)
+    ) {
         activePulses.clear()
-        val safeDur = durationMs.coerceIn(55L, 260L)
+        val safeDur = durationMs.coerceIn(75L, 260L)
         activePulses.add(ActiveScheduledPulse(now, now + safeDur, ch0, ch1, flashBoost))
+        if (protectBoth && ch0 && ch1) {
+            protectBothUntilMs = now + safeDur + 55L
+        }
         lastAnyTriggerMs = now
         beatFlashPulse = max(beatFlashPulse, flashBoost)
     }
 
-    private fun enqueueSequence(now: Long, pulses: List<ScheduledPulse>) {
+    private fun enqueueSequence(
+        now: Long,
+        pulses: List<ScheduledPulse>,
+        protectBoth: Boolean = false
+    ) {
         activePulses.clear()
+        var maxEnd = now
         for (p in pulses) {
             val start = now + p.startOffsetMs.coerceAtLeast(0L)
-            val end = start + p.durationMs.coerceIn(55L, 260L)
+            val end = start + p.durationMs.coerceIn(75L, 260L)
             activePulses.add(ActiveScheduledPulse(start, end, p.ch0, p.ch1, p.flashBoost))
+            if (end > maxEnd) maxEnd = end
+        }
+        if (protectBoth || pulses.any { it.ch0 && it.ch1 }) {
+            protectBothUntilMs = max(protectBothUntilMs, maxEnd + 55L)
         }
         lastAnyTriggerMs = now
         pulses.firstOrNull()?.let {

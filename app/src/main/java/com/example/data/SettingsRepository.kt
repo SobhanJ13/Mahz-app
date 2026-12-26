@@ -40,7 +40,8 @@ data class StoredAppSettings(
     val wifiPassword: String = "",
     val wifiMaxUsers: Int = 4,
     val showroomAutoRotate: Boolean = true,
-    val autoStopMusicOnEffect: Boolean = false
+    val autoStopMusicOnEffect: Boolean = false,
+    val lastActiveEffectName: String? = null
 )
 
 class SettingsRepository(private val context: Context) {
@@ -72,6 +73,7 @@ class SettingsRepository(private val context: Context) {
         val WIFI_MAX_USERS = intPreferencesKey("wifi_ap_max_users")
         val SHOWROOM_AUTO_ROTATE = booleanPreferencesKey("showroom_auto_rotate")
         val AUTO_STOP_MUSIC_ON_EFFECT = booleanPreferencesKey("auto_stop_music_on_effect")
+        val LAST_ACTIVE_EFFECT_NAME = stringPreferencesKey("last_active_effect_name")
     }
 
     val settingsFlow: Flow<StoredAppSettings> = context.dataStore.data.map { prefs ->
@@ -113,7 +115,8 @@ class SettingsRepository(private val context: Context) {
             wifiPassword = prefs[Keys.WIFI_PASSWORD] ?: "",
             wifiMaxUsers = (prefs[Keys.WIFI_MAX_USERS] ?: 4).coerceIn(1, 8),
             showroomAutoRotate = prefs[Keys.SHOWROOM_AUTO_ROTATE] ?: true,
-            autoStopMusicOnEffect = prefs[Keys.AUTO_STOP_MUSIC_ON_EFFECT] ?: false
+            autoStopMusicOnEffect = prefs[Keys.AUTO_STOP_MUSIC_ON_EFFECT] ?: false,
+            lastActiveEffectName = prefs[Keys.LAST_ACTIVE_EFFECT_NAME]?.takeIf { it.isNotBlank() }
         )
     }
 
@@ -223,6 +226,19 @@ class SettingsRepository(private val context: Context) {
     suspend fun setAutoStopMusicOnEffect(enabled: Boolean) {
         context.dataStore.edit { prefs ->
             prefs[Keys.AUTO_STOP_MUSIC_ON_EFFECT] = enabled
+        }
+    }
+
+    suspend fun setLastActiveEffectName(name: String?) {
+        context.dataStore.edit { prefs ->
+            val clean = name?.takeIf {
+                it.isNotBlank() && it != "__handshake__" && it != "__preview__"
+            }
+            if (clean == null) {
+                prefs.remove(Keys.LAST_ACTIVE_EFFECT_NAME)
+            } else {
+                prefs[Keys.LAST_ACTIVE_EFFECT_NAME] = clean
+            }
         }
     }
 

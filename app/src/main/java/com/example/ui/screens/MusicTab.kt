@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -980,6 +981,7 @@ fun MusicTab(
                                         append(" · ${trackStatus.dropCount} دراپ")
                                     }
                                 }
+                                is TrackAnalysisStatus.Failed -> "تحلیل ریتم زنده (پشتیبان)"
                                 else -> if (track.isBuiltInDemo) "بیت آماده تست" else null
                             }
                             if (metaText != null) {
@@ -989,6 +991,7 @@ fun MusicTab(
                                     color = when (trackStatus) {
                                         is TrackAnalysisStatus.Analyzing -> LedAmber
                                         is TrackAnalysisStatus.Ready -> StatusOnline
+                                        is TrackAnalysisStatus.Failed -> LedAmber
                                         is TrackAnalysisStatus.Queued -> MaterialTheme.colorScheme.onSurfaceVariant
                                         else -> LedCyan
                                     },
@@ -1003,7 +1006,7 @@ fun MusicTab(
                                 onClick = { onMoveTrack(origIdx, -1) },
                                 enabled = origIdx > 0,
                                 modifier = Modifier
-                                    .size(36.dp)
+                                    .minimumInteractiveComponentSize()
                                     .testTag("move_track_up_$origIdx")
                             ) {
                                 Icon(
@@ -1016,7 +1019,7 @@ fun MusicTab(
                                 onClick = { onMoveTrack(origIdx, 1) },
                                 enabled = origIdx < playlist.lastIndex,
                                 modifier = Modifier
-                                    .size(36.dp)
+                                    .minimumInteractiveComponentSize()
                                     .testTag("move_track_down_$origIdx")
                             ) {
                                 Icon(
