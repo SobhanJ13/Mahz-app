@@ -13,10 +13,15 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.BufferedReader
+import java.io.IOException
 import java.io.InputStreamReader
+import java.net.ConnectException
 import java.net.InetSocketAddress
+import java.net.NoRouteToHostException
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.net.URLEncoder
+import java.net.UnknownHostException
 import java.util.concurrent.atomic.AtomicInteger
 import javax.net.SocketFactory
 
@@ -56,6 +61,10 @@ class EspKitClient(context: Context) {
 
     @Volatile
     var lastCommandLatencyMs: Long? = null
+        private set
+
+    @Volatile
+    var lastErrorReason: String? = null
         private set
 
     private val failureCounter = AtomicInteger(0)
@@ -214,12 +223,24 @@ class EspKitClient(context: Context) {
         return host to port
     }
 
-    private fun recordOutcome(ok: Boolean) {
+    private fun recordOutcome(ok: Boolean, errorReason: String? = null) {
         if (ok) {
             failureCounter.set(0)
+            lastErrorReason = null
         } else {
             failureCounter.incrementAndGet()
+            if (!errorReason.isNullOrBlank()) {
+                lastErrorReason = errorReason
+            }
         }
+    }
+
+    private fun describeNetworkError(t: Throwable): String = when (t) {
+        is SocketTimeoutException -> "تایم‌اوت در پاسخ‌گویی برد"
+        is ConnectException -> "رد اتصال توسط برد (احتمال پر شدن وب‌سرور یا ریست)"
+        is NoRouteToHostException, is UnknownHostException -> "مسیر شبکه به آدرس برد در دسترس نیست"
+        is IOException -> "قطع سوکت حین ارسال/دریافت"
+        else -> "خطای ارتباط با برد"
     }
 
     /**
@@ -239,6 +260,8 @@ class EspKitClient(context: Context) {
         val payload = "GET $cleanPath HTTP/1.1\r\nHost: $host\r\nConnection: close\r\n\r\n"
             .toByteArray(Charsets.US_ASCII)
 
+        var lastAttemptError: String? = null
+
         fun trySocket(socketFactory: SocketFactory?): FastGetResponse? {
             val socket = socketFactory?.createSocket() ?: Socket()
             return socket.use { s ->
@@ -251,19 +274,27 @@ class EspKitClient(context: Context) {
                 out.flush()
                 val input = s.getInputStream()
                 val reader = BufferedReader(InputStreamReader(input, Charsets.US_ASCII), 512)
-                val statusLine = reader.readLine() ?: return null
+                val statusLine = reader.readLine()
+                if (statusLine == null) {
+                    lastAttemptError = "پاسخ خالی از برد (احتمال ریست یا بسته‌شدن ناگهانی)"
+                    return null
+                }
                 val ackAt = SystemClock.elapsedRealtime()
                 val rttMs = (ackAt - sentAt).coerceAtLeast(1L)
                 val prevRtt = lastCommandLatencyMs
                 lastCommandLatencyMs = if (prevRtt == null) rttMs else ((prevRtt * 3L + rttMs) / 4L).coerceAtLeast(1L)
                 val estimatedExecMs = sentAt + (rttMs / 2L)
                 // Parse "HTTP/1.1 200 OK" -> 200
-                val code = statusLine.split(' ').getOrNull(1)?.toIntOrNull() ?: return null
+                val code = statusLine.split(' ').getOrNull(1)?.toIntOrNull()
+                if (code == null) {
+                    lastAttemptError = "پاسخ نامعتبر HTTP از برد"
+                    return null
+                }
 
-                // Cleanly drain response headers and a tiny body within a short bounded timeout
+                // Cleanly drain response headers and a tiny body within a bounded timeout
                 // so the ESP8266 LwIP stack closes the PCB cleanly instead of receiving an RST.
                 runCatching {
-                    s.soTimeout = readTimeoutMs.coerceIn(50, 120)
+                    s.soTimeout = readTimeoutMs.coerceIn(120, 320)
                     var contentLength = -1
                     var linesRead = 0
                     while (linesRead < 16) {
@@ -296,6 +327,7 @@ class EspKitClient(context: Context) {
         val response = if (bindWifi) {
             val candidates = findAllWifiNetworks()
             if (candidates.isEmpty()) {
+                lastAttemptError = "شبکه وای‌فای فعال پیدا نشد"
                 null
             } else {
                 var found: FastGetResponse? = null
@@ -306,17 +338,26 @@ class EspKitClient(context: Context) {
                         cachedWifiNetwork = wifiNet
                         found = res
                         break
-                    } else if (cachedWifiNetwork == wifiNet) {
-                        cachedWifiNetwork = null
+                    } else {
+                        attempt.exceptionOrNull()?.let { lastAttemptError = describeNetworkError(it) }
+                        if (cachedWifiNetwork == wifiNet) {
+                            cachedWifiNetwork = null
+                        }
                     }
                 }
                 found
             }
         } else {
-            runCatching { trySocket(null) }.getOrNull()
+            val attempt = runCatching { trySocket(null) }
+            attempt.exceptionOrNull()?.let { lastAttemptError = describeNetworkError(it) }
+            attempt.getOrNull()
         }
 
-        recordOutcome(response != null && response.statusCode in 200..499)
+        val ok = response != null && response.statusCode in 200..499
+        recordOutcome(
+            ok = ok,
+            errorReason = if (!ok) lastAttemptError ?: "عدم پاسخ از برد" else null
+        )
         return response
     }
 
@@ -343,7 +384,7 @@ class EspKitClient(context: Context) {
             val wifiConnected = isWifiConnected()
             val url = buildUrl(ip, "/ping")
             if (bindWifi && !wifiConnected) {
-                recordOutcome(false)
+                recordOutcome(false, "وای‌فای گوشی متصل نیست")
                 return@withContext EspPingResult(
                     online = false,
                     wifiConnected = false,

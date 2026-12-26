@@ -275,14 +275,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         } else {
             val wifiConnected = espClient.isWifiConnected()
-            if ((curr.settings.bindWifi && !wifiConnected) || espClient.consecutiveFailures >= 3) {
+            if ((curr.settings.bindWifi && !wifiConnected) || espClient.consecutiveFailures >= 5) {
                 isDevicePairedOnline = false
+                val reason = if (!wifiConnected && curr.settings.bindWifi) {
+                    "وای‌فای گوشی قطع شد"
+                } else {
+                    espClient.lastErrorReason ?: "عدم پاسخ از برد"
+                }
                 _uiState.update { state ->
-                    if (state.connectionMode == ConnectionMode.OFFLINE && state.isWifiConnected == wifiConnected) state
+                    if (state.connectionMode == ConnectionMode.OFFLINE &&
+                        state.isWifiConnected == wifiConnected &&
+                        state.lastCommandLog == reason
+                    ) state
                     else state.copy(
                         connectionMode = ConnectionMode.OFFLINE,
                         isWifiConnected = wifiConnected,
-                        lastLatencyMs = null
+                        lastLatencyMs = null,
+                        lastCommandLog = reason
                     )
                 }
             }
@@ -1767,6 +1776,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             var consecutiveFailures = 0
             try {
                 while (isActive) {
+                    if (!musicEngine.state.value.isPlaying) {
+                        break
+                    }
+
                     val target0: Boolean
                     val target1: Boolean
                     val done = synchronized(musicSendLock) {
@@ -1782,19 +1795,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (done) break
 
                     val s = _uiState.value
-                    // Avoid flooding a disconnected ESP-07; keep 3D preview flashing smoothly.
                     val nowMs = SystemClock.elapsedRealtime()
-                    if (!s.demoMode && !isDevicePairedOnline && espClient.consecutiveFailures >= 4 &&
-                        (nowMs - lastMusicCommandSentAtMs) < 1500L
-                    ) {
-                        synchronized(musicSendLock) { musicSendRunning = false }
-                        break
+                    // Adaptive pacing keeps the single-threaded ESP8266WebServer healthy:
+                    // ~7.7 req/sec baseline, automatically relaxed when RTT rises.
+                    val rttMs = espClient.lastCommandLatencyMs ?: 0L
+                    val minIntervalMs = if (rttMs > 80L) {
+                        (rttMs * 22L / 10L).coerceIn(130L, 260L)
+                    } else {
+                        130L
+                    }
+                    val sinceLastMs = nowMs - lastMusicCommandSentAtMs
+                    if (sinceLastMs in 0L until minIntervalMs) {
+                        delay(minIntervalMs - sinceLastMs)
+                        continue
                     }
 
-                    // Throttle to ~11.7 req/sec max to protect the single-threaded ESP8266WebServer.
-                    val sinceLastMs = nowMs - lastMusicCommandSentAtMs
-                    if (sinceLastMs in 0L..84L) {
-                        delay(85L - sinceLastMs)
+                    // If we appear offline after repeated failures, slow down to a calm
+                    // recovery probe so the board can recover without being flooded.
+                    if (!s.demoMode && !isDevicePairedOnline && espClient.consecutiveFailures >= 5 &&
+                        sinceLastMs in 0L..1799L
+                    ) {
+                        delay((1800L - sinceLastMs).coerceAtLeast(100L))
                         continue
                     }
 
@@ -1810,8 +1831,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             s.settings.deviceIp,
                             s.settings.bindWifi,
                             s.demoMode,
-                            connectTimeoutMs = 450,
-                            readTimeoutMs = 450
+                            connectTimeoutMs = 700,
+                            readTimeoutMs = 800
                         )
                         if (ok) deviceFxLoopActive = false
                         ok
@@ -1821,17 +1842,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             "1000\n$hw0,$hw1",
                             s.settings.bindWifi,
                             s.demoMode,
-                            connectTimeoutMs = 450,
-                            readTimeoutMs = 450
+                            connectTimeoutMs = 700,
+                            readTimeoutMs = 800
                         )
                         if (ok) deviceFxLoopActive = true
                         ok
                     }
 
                     if (sentOk) {
+                        val recoveredFromFailure = consecutiveFailures >= 3 || !isDevicePairedOnline
                         lastSentCh0 = target0
                         lastSentCh1 = target1
                         consecutiveFailures = 0
+                        if (!s.demoMode && recoveredFromFailure) {
+                            _uiState.update { curr ->
+                                curr.copy(
+                                    lastCommandLog = "ارتباط موزیک با کیت برقرار شد ✓"
+                                )
+                            }
+                        }
                     } else {
                         consecutiveFailures++
                     }
@@ -1841,11 +1870,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         if (sentOk) {
                             musicEngine.updateLookaheadLatencyMs(espClient.lastCommandLatencyMs, isDemo = false)
                         } else {
-                            if (!musicEngine.state.value.isPlaying || consecutiveFailures >= 5) {
-                                synchronized(musicSendLock) { musicSendRunning = false }
+                            if (!musicEngine.state.value.isPlaying) {
                                 break
                             }
-                            val backoffMs = (200L * (1L shl (consecutiveFailures - 1).coerceAtMost(3))).coerceAtMost(1200L)
+                            val backoffMs = if (consecutiveFailures >= 5) {
+                                1800L
+                            } else {
+                                (250L * (1L shl (consecutiveFailures - 1).coerceAtMost(3))).coerceAtMost(1500L)
+                            }
                             delay(backoffMs)
                         }
                     }
