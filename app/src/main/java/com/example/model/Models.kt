@@ -223,11 +223,15 @@ data class EffectSequenceItem(
         }
 
         fun formatSpeedLabel(speed: Float): String {
-            return when {
-                kotlin.math.abs(speed - 0.5f) < 0.05f -> "0.5×"
-                kotlin.math.abs(speed - 1.5f) < 0.05f -> "1.5×"
-                kotlin.math.abs(speed - 2.0f) < 0.05f -> "2×"
-                else -> "1×"
+            val rounded = kotlin.math.round(speed * 100f) / 100f
+            val asInt = rounded.toInt()
+            return if (kotlin.math.abs(rounded - asInt) < 0.01f) {
+                "${asInt}×"
+            } else {
+                val formatted = String.format(java.util.Locale.US, "%.2f", rounded)
+                    .trimEnd('0')
+                    .trimEnd('.')
+                "${formatted}×"
             }
         }
     }

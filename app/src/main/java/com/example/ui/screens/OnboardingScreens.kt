@@ -17,8 +17,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -371,7 +373,9 @@ fun VehiclePickerScreen(
         Spacer(modifier = Modifier.height(24.dp))
 
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Max),
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             VehicleChoiceCard(
@@ -383,6 +387,7 @@ fun VehiclePickerScreen(
                 selected = selectedVehicle == VehicleType.CAR,
                 modifier = Modifier
                     .weight(1f)
+                    .fillMaxHeight()
                     .testTag("pick_car_button"),
                 onClick = { onSelectVehicle(VehicleType.CAR) }
             )
@@ -395,6 +400,7 @@ fun VehiclePickerScreen(
                 selected = selectedVehicle == VehicleType.BIKE,
                 modifier = Modifier
                     .weight(1f)
+                    .fillMaxHeight()
                     .testTag("pick_bike_button"),
                 onClick = { onSelectVehicle(VehicleType.BIKE) }
             )
@@ -423,7 +429,7 @@ private fun VehicleChoiceCard(
         color = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onSurface,
         border = BorderStroke(
-            width = if (selected) 1.8.dp else 1.2.dp,
+            width = 1.5.dp,
             brush = Brush.verticalGradient(
                 listOf(
                     accent.copy(alpha = if (selected) 0.95f else 0.7f),
@@ -435,6 +441,7 @@ private fun VehicleChoiceCard(
     ) {
         Column(
             modifier = Modifier
+                .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
                         listOf(
@@ -444,7 +451,8 @@ private fun VehicleChoiceCard(
                     )
                 )
                 .padding(vertical = 26.dp, horizontal = 14.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Top
         ) {
             Surface(
                 shape = RoundedCornerShape(99.dp),
@@ -665,7 +673,7 @@ private fun VehicleModelOptionCard(
         shape = RoundedCornerShape(18.dp),
         color = bgColor,
         contentColor = MaterialTheme.colorScheme.onSurface,
-        border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor)
+        border = BorderStroke(1.5.dp, borderColor)
     ) {
         Row(
             modifier = Modifier

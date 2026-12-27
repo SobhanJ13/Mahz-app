@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Timeline
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -39,6 +40,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -73,10 +75,13 @@ fun BuilderTab(
     onAddStep: () -> Unit,
     onDuplicateStep: (Int) -> Unit,
     onRemoveStep: (Int) -> Unit,
+    onClearSteps: () -> Unit,
     onTogglePreview: () -> Unit,
     onSaveEffect: () -> Unit
 ) {
     val totalMs = builder.steps.sumOf { it.clampedDuration() }
+    val hasSteps = builder.steps.isNotEmpty()
+    var showClearConfirmDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -174,20 +179,52 @@ fun BuilderTab(
         }
 
         item {
-            OutlinedButton(
-                onClick = onAddStep,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .minimumInteractiveComponentSize()
-                    .testTag("add_step_button"),
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, LedCyan.copy(alpha = 0.5f)),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = LedCyan)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(Icons.Default.Add, contentDescription = null)
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("افزودن ردیف جدید", fontWeight = FontWeight.Bold)
+                OutlinedButton(
+                    onClick = onAddStep,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("add_step_button"),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, LedCyan.copy(alpha = 0.5f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = LedCyan)
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("افزودن ردیف جدید", fontWeight = FontWeight.Bold)
+                }
+
+                OutlinedButton(
+                    onClick = { showClearConfirmDialog = true },
+                    enabled = hasSteps,
+                    modifier = Modifier
+                        .height(48.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("delete_all_steps_button"),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (hasSteps) StatusOffline.copy(alpha = 0.55f)
+                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.2f)
+                    ),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = StatusOffline,
+                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
+                    )
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.DeleteOutline,
+                        contentDescription = null,
+                        modifier = Modifier.size(19.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("حذف همه", fontWeight = FontWeight.Bold)
+                }
             }
         }
 
@@ -198,6 +235,7 @@ fun BuilderTab(
             ) {
                 OutlinedButton(
                     onClick = onTogglePreview,
+                    enabled = hasSteps || builder.isPreviewing,
                     modifier = Modifier
                         .weight(1f)
                         .height(50.dp)
@@ -206,7 +244,11 @@ fun BuilderTab(
                     shape = RoundedCornerShape(16.dp),
                     border = BorderStroke(
                         1.2.dp,
-                        if (builder.isPreviewing) LedAmber else MaterialTheme.colorScheme.outline
+                        when {
+                            builder.isPreviewing -> LedAmber
+                            hasSteps -> MaterialTheme.colorScheme.outline
+                            else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                        }
                     ),
                     colors = ButtonDefaults.outlinedButtonColors(
                         containerColor = if (builder.isPreviewing) LedAmber.copy(alpha = 0.14f) else Color.Transparent,
@@ -223,6 +265,7 @@ fun BuilderTab(
 
                 Button(
                     onClick = onSaveEffect,
+                    enabled = hasSteps,
                     modifier = Modifier
                         .weight(1f)
                         .height(50.dp)
@@ -256,6 +299,33 @@ fun BuilderTab(
         }
 
         item { Spacer(modifier = Modifier.height(14.dp)) }
+    }
+
+    if (showClearConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirmDialog = false },
+            title = { Text("همه ردیف‌ها حذف شوند؟") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onClearSteps()
+                        showClearConfirmDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = StatusOffline),
+                    modifier = Modifier.testTag("confirm_delete_all_steps_button")
+                ) {
+                    Text("حذف")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showClearConfirmDialog = false },
+                    modifier = Modifier.testTag("cancel_delete_all_steps_button")
+                ) {
+                    Text("انصراف")
+                }
+            }
+        )
     }
 }
 

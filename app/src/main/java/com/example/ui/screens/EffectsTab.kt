@@ -1,7 +1,14 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -33,15 +40,19 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -85,6 +96,7 @@ import com.example.ui.theme.LocalCockpitTokens
 import com.example.ui.theme.StatusOffline
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private fun normalizeFaSearch(text: String): String =
     text.trim().lowercase().replace('چ', 'ج').replace('ی', 'ي').replace('ک', 'ك')
@@ -101,7 +113,7 @@ fun EffectsTab(
     ch1Name: String,
     lampStateFlow: StateFlow<LampVisualState>,
     activeEffectName: String?,
-    speedMultiplier: Float,
+    effectSpeeds: Map<Long, Float>,
     customEffects: List<LightEffect>,
     composerItems: List<EffectSequenceItem>,
     onToggleEffect: (LightEffect) -> Unit,
@@ -110,7 +122,7 @@ fun EffectsTab(
     onManualChannel: (Int) -> Unit,
     onToggleBoth: () -> Unit,
     onStopAll: () -> Unit,
-    onSpeedChange: (Float) -> Unit,
+    onEffectSpeedChange: (LightEffect, Float) -> Unit,
     onAddComposerItem: (LightEffect, Int) -> Unit,
     onUpdateComposerItemRepeat: (Long, Int) -> Unit,
     onCycleComposerItemSpeed: (Long) -> Unit,
@@ -126,6 +138,7 @@ fun EffectsTab(
     var selectedScope by remember { mutableStateOf(EffectsScope.ALL) }
     var selectedCategory by remember { mutableStateOf("همه") }
     var searchQuery by remember { mutableStateOf("") }
+    var expandedSpeedEffectId by remember { mutableStateOf<Long?>(null) }
 
     val cleanQuery = normalizeFaSearch(searchQuery)
     val filteredCustom = remember(customEffects, cleanQuery) {
@@ -280,15 +293,6 @@ fun EffectsTab(
                     }
                 }
             }
-        }
-
-        // Effect Speed Selector (matching compact pill bar design)
-        item {
-            SpeedControlBar(
-                speedMultiplier = speedMultiplier,
-                isEffectRunning = hasRealActiveEffect,
-                onSpeedChange = onSpeedChange
-            )
         }
 
         // Effect Sequence Composer
@@ -546,12 +550,22 @@ fun EffectsTab(
                 )
             }
             items(filteredCustom, key = { "custom_${it.id}" }) { fx ->
+                val fxSpeed = effectSpeeds[fx.id] ?: 1.0f
                 EffectCard(
                     effect = fx,
                     isActive = activeEffectName == fx.name,
+                    speedMultiplier = fxSpeed,
+                    isSpeedExpanded = expandedSpeedEffectId == fx.id,
+                    onToggleSpeedPanel = {
+                        expandedSpeedEffectId = if (expandedSpeedEffectId == fx.id) null else fx.id
+                    },
+                    onSpeedChange = { newSpeed -> onEffectSpeedChange(fx, newSpeed) },
                     onToggle = { onToggleEffect(fx) },
                     onEdit = { onEditEffect(fx) },
-                    onDelete = { onDeleteCustomEffect(fx) }
+                    onDelete = {
+                        if (expandedSpeedEffectId == fx.id) expandedSpeedEffectId = null
+                        onDeleteCustomEffect(fx)
+                    }
                 )
             }
         }
@@ -579,9 +593,16 @@ fun EffectsTab(
                 }
             }
             items(filteredPresets, key = { "preset_${it.id}" }) { fx ->
+                val fxSpeed = effectSpeeds[fx.id] ?: 1.0f
                 EffectCard(
                     effect = fx,
                     isActive = activeEffectName == fx.name,
+                    speedMultiplier = fxSpeed,
+                    isSpeedExpanded = expandedSpeedEffectId == fx.id,
+                    onToggleSpeedPanel = {
+                        expandedSpeedEffectId = if (expandedSpeedEffectId == fx.id) null else fx.id
+                    },
+                    onSpeedChange = { newSpeed -> onEffectSpeedChange(fx, newSpeed) },
                     onToggle = { onToggleEffect(fx) },
                     onEdit = { onEditEffect(fx) },
                     onDelete = null
@@ -714,48 +735,159 @@ private data class SpeedPreset(
 )
 
 private val speedPresets = listOf(
-    SpeedPreset(0.5f, ".5x"),
-    SpeedPreset(1.0f, "1x"),
-    SpeedPreset(1.5f, "1.5x"),
-    SpeedPreset(2.0f, "2x")
+    SpeedPreset(0.5f, "0.5×"),
+    SpeedPreset(0.75f, "0.75×"),
+    SpeedPreset(1.0f, "1×"),
+    SpeedPreset(1.5f, "1.5×"),
+    SpeedPreset(2.0f, "2×")
 )
 
 @Composable
-private fun SpeedControlBar(
+private fun EffectSpeedPillButton(
+    effectName: String,
     speedMultiplier: Float,
-    isEffectRunning: Boolean = false,
+    isExpanded: Boolean,
+    onClick: () -> Unit
+) {
+    val isCustomized = abs(speedMultiplier - 1.0f) >= 0.01f
+    val label = EffectSequenceItem.formatSpeedLabel(speedMultiplier)
+
+    val bgColor by animateColorAsState(
+        targetValue = when {
+            isExpanded -> LedCyan.copy(alpha = 0.20f)
+            isCustomized -> LedAmber.copy(alpha = 0.16f)
+            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+        },
+        animationSpec = tween(150),
+        label = "fxSpeedBtnBg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            isExpanded -> LedCyan.copy(alpha = 0.85f)
+            isCustomized -> LedAmber.copy(alpha = 0.72f)
+            else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+        },
+        animationSpec = tween(150),
+        label = "fxSpeedBtnBorder"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = when {
+            isExpanded -> LedCyan
+            isCustomized -> LedAmber
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        animationSpec = tween(150),
+        label = "fxSpeedBtnContent"
+    )
+
+    Box(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(99.dp))
+            .clickable(onClick = onClick)
+            .testTag("speed_effect_$effectName"),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = RoundedCornerShape(99.dp),
+            color = bgColor,
+            border = BorderStroke(1.dp, borderColor)
+        ) {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Speed,
+                        contentDescription = "تنظیم سرعت افکت",
+                        tint = contentColor,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = if (isCustomized || isExpanded) FontWeight.Bold else FontWeight.SemiBold
+                        ),
+                        color = contentColor,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InlineEffectSpeedPanel(
+    effectName: String,
+    speedMultiplier: Float,
+    baseDurationMs: Int,
+    scaledDurationMs: Int,
+    isActive: Boolean,
     onSpeedChange: (Float) -> Unit
 ) {
     val tokens = LocalCockpitTokens.current
-    val trackColor = if (tokens.isDark) Color(0xFF282E38) else MaterialTheme.colorScheme.surfaceVariant
-    val activePillColor = if (tokens.isDark) Color(0xFF0A0D12) else MaterialTheme.colorScheme.surface
-    val activeTextColor = if (tokens.isDark) Color.White else MaterialTheme.colorScheme.onSurface
-    val inactiveTextColor = if (tokens.isDark) Color(0xFFE2E8F0) else MaterialTheme.colorScheme.onSurfaceVariant
+    val isCustomized = abs(speedMultiplier - 1.0f) >= 0.01f
+    val accent = if (isActive || isCustomized) LedAmber else LedCyan
+    val panelBg = if (tokens.isDark) Color(0xFF0E131D) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+    val trackBg = if (tokens.isDark) Color(0xFF1E2532) else MaterialTheme.colorScheme.surfaceVariant
+    val activePillBg = if (tokens.isDark) accent.copy(alpha = 0.22f) else accent.copy(alpha = 0.16f)
 
-    CockpitCard(contentPadding = 12.dp) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = panelBg,
+        border = BorderStroke(
+            width = 1.dp,
+            color = accent.copy(alpha = if (tokens.isDark) 0.34f else 0.42f)
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("speed_panel_$effectName")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            // Header row: Label + live indicator + current value + Reset
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Icon(
-                    imageVector = Icons.Default.Speed,
-                    contentDescription = "سرعت افکت",
-                    tint = if (isEffectRunning) LedAmber else MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(22.dp)
-                )
-                Column {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Speed,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(16.dp)
+                    )
                     Text(
-                        text = "سرعت",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Medium,
+                        text = "سرعت افکت",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    if (isEffectRunning) {
+                    Surface(
+                        shape = RoundedCornerShape(99.dp),
+                        color = accent.copy(alpha = 0.18f)
+                    ) {
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            Text(
+                                text = EffectSequenceItem.formatSpeedLabel(speedMultiplier),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = accent,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    if (isActive) {
                         Text(
                             text = "اعمال زنده",
                             style = MaterialTheme.typography.labelSmall,
@@ -763,43 +895,75 @@ private fun SpeedControlBar(
                         )
                     }
                 }
+
+                if (isCustomized) {
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(99.dp))
+                            .clickable { onSpeedChange(1.0f) }
+                            .testTag("speed_reset_$effectName"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.RestartAlt,
+                                contentDescription = "بازنشانی سرعت به عادی",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "عادی",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
             }
 
+            // Segmented quick preset pills (LTR so slow -> fast reads left to right)
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Surface(
-                    shape = RoundedCornerShape(99.dp),
-                    color = trackColor
+                    shape = RoundedCornerShape(12.dp),
+                    color = trackBg,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.padding(4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         speedPresets.forEach { preset ->
-                            val selected = abs(speedMultiplier - preset.multiplier) < 0.05f
+                            val selected = abs(speedMultiplier - preset.multiplier) < 0.03f
                             val pillBg by animateColorAsState(
-                                targetValue = if (selected) activePillColor else Color.Transparent,
+                                targetValue = if (selected) activePillBg else Color.Transparent,
                                 animationSpec = tween(140),
-                                label = "speedPillBg_${preset.label}"
+                                label = "fxSpeedPresetBg_${preset.label}"
                             )
                             val txtColor by animateColorAsState(
-                                targetValue = if (selected) activeTextColor else inactiveTextColor,
+                                targetValue = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
                                 animationSpec = tween(140),
-                                label = "speedText_${preset.label}"
+                                label = "fxSpeedPresetTxt_${preset.label}"
                             )
                             Box(
                                 modifier = Modifier
+                                    .weight(1f)
                                     .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(99.dp))
+                                    .clip(RoundedCornerShape(9.dp))
                                     .background(pillBg)
                                     .clickable { onSpeedChange(preset.multiplier) }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                                    .testTag("speed_option_${preset.label}"),
+                                    .testTag("speed_preset_${preset.label}_$effectName"),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = preset.label,
-                                    style = MaterialTheme.typography.labelLarge,
+                                    style = MaterialTheme.typography.labelMedium,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                     color = txtColor,
                                     maxLines = 1
@@ -807,6 +971,55 @@ private fun SpeedControlBar(
                             }
                         }
                     }
+                }
+            }
+
+            // Fine-tune slider + cycle duration readout
+            Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Slider(
+                        value = speedMultiplier.coerceIn(0.5f, 2.5f),
+                        onValueChange = { raw ->
+                            val snapped = (raw * 20f).roundToInt() / 20f
+                            onSpeedChange(snapped.coerceIn(0.5f, 2.5f))
+                        },
+                        valueRange = 0.5f..2.5f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = accent,
+                            activeTrackColor = accent,
+                            inactiveTrackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(34.dp)
+                            .testTag("speed_slider_$effectName")
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "آرام (0.5×)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        Text(
+                            text = if (isCustomized) "${baseDurationMs}ms → ${scaledDurationMs}ms"
+                            else "${scaledDurationMs}ms",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = if (isCustomized) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            color = if (isCustomized) accent else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Text(
+                        text = "سریع (2.5×)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
@@ -817,16 +1030,24 @@ private fun SpeedControlBar(
 private fun EffectCard(
     effect: LightEffect,
     isActive: Boolean,
+    speedMultiplier: Float,
+    isSpeedExpanded: Boolean,
+    onToggleSpeedPanel: () -> Unit,
+    onSpeedChange: (Float) -> Unit,
     onToggle: () -> Unit,
     onEdit: () -> Unit,
     onDelete: (() -> Unit)?
 ) {
     val tokens = LocalCockpitTokens.current
     val accent = LedAmber
-    val borderColor = if (isActive) {
-        accent
-    } else {
-        MaterialTheme.colorScheme.outline.copy(alpha = 0.75f)
+    val isSpeedCustom = abs(speedMultiplier - 1.0f) >= 0.01f
+    val scaledDurationMs = remember(effect.steps, speedMultiplier) {
+        effect.steps.sumOf { it.scaledDurationMs(speedMultiplier) }
+    }
+    val borderColor = when {
+        isActive -> accent
+        isSpeedExpanded -> LedCyan.copy(alpha = 0.72f)
+        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.75f)
     }
     val bgBrush = if (isActive) {
         Brush.verticalGradient(
@@ -847,16 +1068,19 @@ private fun EffectCard(
         shape = RoundedCornerShape(18.dp),
         color = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onSurface,
-        border = BorderStroke(if (isActive) 1.4.dp else 1.dp, borderColor),
+        border = BorderStroke(if (isActive || isSpeedExpanded) 1.4.dp else 1.dp, borderColor),
         tonalElevation = if (isActive) 4.dp else 1.dp
     ) {
         Column(
             modifier = Modifier
                 .background(bgBrush)
-                .padding(horizontal = 14.dp, vertical = 12.dp)
+                .padding(start = 14.dp, end = 10.dp, top = 12.dp, bottom = 12.dp)
         ) {
+            // Top header: Play circle + full-width effect title & subtitle
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
@@ -921,44 +1145,113 @@ private fun EffectCard(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                    }
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = "${effect.category} · ${effect.steps.size} مرحله · ${effect.totalDurationMs}ms",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                IconButton(
-                    onClick = onEdit,
-                    modifier = Modifier.testTag("edit_effect_${effect.name}")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Edit,
-                        contentDescription = "ویرایش در سازنده",
-                        tint = LedCyan,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-
-                if (onDelete != null) {
-                    IconButton(
-                        onClick = onDelete,
-                        modifier = Modifier.testTag("delete_effect_${effect.name}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.DeleteOutline,
-                            contentDescription = "حذف افکت",
-                            tint = StatusOffline,
-                            modifier = Modifier.size(20.dp)
+                    } else {
+                        Text(
+                            text = effect.category,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
-            MiniTimelineStrip(steps = effect.steps)
+            // Action & Metadata row: Steps/Duration on start, Speed button right beside Edit pencil on end
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = if (!effect.subtitle.isNullOrBlank()) {
+                            "${effect.category} · ${effect.steps.size} مرحله · ${scaledDurationMs}ms"
+                        } else {
+                            "${effect.steps.size} مرحله · ${scaledDurationMs}ms"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isSpeedCustom) LedAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = if (isSpeedCustom) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    EffectSpeedPillButton(
+                        effectName = effect.name,
+                        speedMultiplier = speedMultiplier,
+                        isExpanded = isSpeedExpanded,
+                        onClick = onToggleSpeedPanel
+                    )
+
+                    IconButton(
+                        onClick = onEdit,
+                        modifier = Modifier.testTag("edit_effect_${effect.name}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Edit,
+                            contentDescription = if (isActive) "ویرایش غیرفعال - اول افکت را متوقف کنید" else "ویرایش در سازنده",
+                            tint = if (isActive) LedCyan.copy(alpha = 0.3f) else LedCyan,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
+                    if (onDelete != null) {
+                        IconButton(
+                            onClick = onDelete,
+                            modifier = Modifier.testTag("delete_effect_${effect.name}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.DeleteOutline,
+                                contentDescription = "حذف افکت",
+                                tint = StatusOffline,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Expandable per-effect inline speed adjuster
+            AnimatedVisibility(
+                visible = isSpeedExpanded,
+                enter = expandVertically(
+                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+                ) + fadeIn(tween(150)),
+                exit = shrinkVertically(
+                    animationSpec = spring(stiffness = Spring.StiffnessMedium)
+                ) + fadeOut(tween(120))
+            ) {
+                Column(modifier = Modifier.padding(end = 4.dp, bottom = 10.dp)) {
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.28f),
+                        modifier = Modifier.padding(bottom = 10.dp)
+                    )
+                    InlineEffectSpeedPanel(
+                        effectName = effect.name,
+                        speedMultiplier = speedMultiplier,
+                        baseDurationMs = effect.totalDurationMs,
+                        scaledDurationMs = scaledDurationMs,
+                        isActive = isActive,
+                        onSpeedChange = onSpeedChange
+                    )
+                }
+            }
+
+            MiniTimelineStrip(
+                steps = effect.steps,
+                modifier = Modifier.padding(end = 4.dp)
+            )
         }
     }
 }

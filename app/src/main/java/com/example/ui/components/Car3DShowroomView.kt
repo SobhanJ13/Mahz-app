@@ -44,6 +44,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -272,6 +273,7 @@ private fun ShowroomWebView(
 
     var lastHandledFlashNonce by remember { mutableIntStateOf(showroomLight.flashNonce) }
     var lastHandledShowNonce by remember { mutableIntStateOf(showroomLight.welcomeShowNonce) }
+    var lastPushedLampKey by remember { mutableIntStateOf(-1) }
 
     val latestLamp0 by rememberUpdatedState(lamp0On)
     val latestLamp1 by rememberUpdatedState(lamp1On)
@@ -477,36 +479,16 @@ private fun ShowroomWebView(
         webView.evaluateJavascript("window.mahzApplyState($payload);", null)
     }
 
-    LaunchedEffect(
-        engineReady,
-        activeEffectPattern?.id,
-        activeEffectPattern?.speedMultiplier,
-        activeEffectPattern?.originElapsedMs,
-        activeEffectPattern?.steps
-    ) {
-        val webView = webViewRef ?: return@LaunchedEffect
-        if (!engineReady) return@LaunchedEffect
-        val pat = activeEffectPattern
-        if (pat != null) {
-            val arr = JSONArray()
-            pat.steps.forEach { step ->
-                val obj = JSONObject()
-                obj.put("c0", step.ch0)
-                obj.put("c1", step.ch1)
-                obj.put("d", step.scaledDurationMs(pat.speedMultiplier))
-                arr.put(obj)
-            }
-            val elapsedMs = (SystemClock.elapsedRealtime() - pat.originElapsedMs).coerceAtLeast(0L)
-            webView.evaluateJavascript("window.mahzSetEffectPattern($arr, $elapsedMs);", null)
-        } else {
-            webView.evaluateJavascript("window.mahzClearEffectPattern();window.mahzSetKitLamps($latestLamp0, $latestLamp1);", null)
+    // Drive the 3D showroom directly from lamp0On/lamp1On (same single source of truth as the status chips)
+    // synchronously on the exact frame Compose commits so there is zero divergence or dual-clock drift.
+    SideEffect {
+        val webView = webViewRef ?: return@SideEffect
+        if (!engineReady) return@SideEffect
+        val key = (if (lamp0On) 1 else 0) or (if (lamp1On) 2 else 0)
+        if (key != lastPushedLampKey) {
+            lastPushedLampKey = key
+            webView.evaluateJavascript("window.mahzSetKitLamps($lamp0On, $lamp1On);", null)
         }
-    }
-
-    LaunchedEffect(engineReady, lamp0On, lamp1On, activeEffectPattern == null) {
-        val webView = webViewRef ?: return@LaunchedEffect
-        if (!engineReady || activeEffectPattern != null) return@LaunchedEffect
-        webView.evaluateJavascript("window.mahzSetKitLamps($lamp0On, $lamp1On);", null)
     }
 
     LaunchedEffect(engineReady, showroomLight.flashNonce) {
@@ -540,8 +522,9 @@ private fun ShowroomWebView(
                 Lifecycle.Event.ON_RESUME -> {
                     wv.onResume()
                     if (engineReady) {
+                        lastPushedLampKey = (if (latestLamp0) 1 else 0) or (if (latestLamp1) 2 else 0)
                         wv.evaluateJavascript(
-                            "window.mahzApplyState && window.mahzApplyState({autoRotate:$latestAutoRotate});window.mahzSetPaused(false);",
+                            "window.mahzApplyState && window.mahzApplyState({autoRotate:$latestAutoRotate,kitL:$latestLamp0,kitR:$latestLamp1});window.mahzSetKitLamps($latestLamp0,$latestLamp1);window.mahzSetPaused(false);",
                             null
                         )
                     }

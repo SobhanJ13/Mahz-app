@@ -324,7 +324,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val effect = (PresetEffects.builtIn + s.customEffects).firstOrNull { it.name == activeName } ?: return
         val steps = effect.steps.ifEmpty { return }
         val sessionId = effectSessionId
-        val speed = s.settings.speedMultiplier.coerceIn(0.25f, 3.0f)
+        val speed = speedForEffect(effect, isPreview = false)
         val csv = effect.copy(steps = steps).toCsv(speedMultiplier = speed, swapChannels = s.settings.swapChannels)
         viewModelScope.launch {
             val res = espClient.sendEffectCsvWithTiming(s.settings.deviceIp, csv, s.settings.bindWifi, false)
@@ -1071,7 +1071,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val sessionId = ++effectSessionId
 
         val steps = effect.steps.ifEmpty { listOf(EffectStep(true, true, 500)) }
-        val appliedSpeed = _uiState.value.settings.speedMultiplier.coerceIn(0.25f, 3.0f)
+        val appliedSpeed = speedForEffect(effect, isPreview = isPreview)
         val displayLabel = if (effect.name == "__composer__") "افکت ترکیبی" else "افکت «${effect.name}»"
 
         val nextActiveName = if (isPreview) "__preview__" else effect.name
@@ -1181,17 +1181,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        // Publish the full pattern ONCE so the 3D WebView evaluates steps natively on performance.now()
-        // with zero per-step IPC lag or dropped flashes.
-        _activeEffectPattern.value = ActiveEffectPattern(
-            id = ++effectPatternId,
-            steps = steps,
-            speedMultiplier = speedMultiplier,
-            originElapsedMs = originElapsedMs
-        )
+        // Drive both the status chips and the 3D showroom from _lampState (single source of truth)
+        // so the WebView never runs a separate out-of-phase JS timer loop.
+        _activeEffectPattern.value = null
 
-        // Run the UI pill/2D-bike timer on Dispatchers.Default so Compose/WebView frames never delay steps.
-        effectJob = viewModelScope.launch(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) {
+        effectJob = viewModelScope.launch(Dispatchers.Main.immediate, start = CoroutineStart.UNDISPATCHED) {
             while (isActive) {
                 val now = SystemClock.elapsedRealtime()
                 val elapsed = (now - originElapsedMs).coerceAtLeast(0L)
@@ -1206,10 +1200,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 val step = steps[stepIndex]
-                val nextVisual = LampVisualState(lamp0On = step.ch0, lamp1On = step.ch1)
-                if (_lampState.value != nextVisual) {
-                    _lampState.value = nextVisual
-                }
+                _lampState.value = LampVisualState(lamp0On = step.ch0, lamp1On = step.ch1)
                 val remaining = (stepEnd - posInCycle).coerceAtLeast(1L)
                 delay(remaining)
             }
@@ -1404,37 +1395,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun setSpeedMultiplier(speed: Float) {
+    private fun speedForEffect(effect: LightEffect, isPreview: Boolean = false): Float {
+        if (isPreview || effect.name == "__composer__" || effect.name == "__handshake__") {
+            return 1.0f
+        }
+        return (_uiState.value.settings.effectSpeeds[effect.id] ?: 1.0f).coerceIn(0.25f, 3.0f)
+    }
+
+    fun setEffectSpeed(effect: LightEffect, speed: Float) {
         val clamped = speed.coerceIn(0.25f, 3.0f)
-        _uiState.update { it.copy(settings = it.settings.copy(speedMultiplier = clamped)) }
+        _uiState.update { state ->
+            val updated = state.settings.effectSpeeds.toMutableMap()
+            if (kotlin.math.abs(clamped - 1.0f) < 0.01f) {
+                updated.remove(effect.id)
+            } else {
+                updated[effect.id] = clamped
+            }
+            state.copy(settings = state.settings.copy(effectSpeeds = updated.toMap()))
+        }
         speedSyncJob?.cancel()
         speedSyncJob = viewModelScope.launch {
             delay(80L)
-            settingsRepo.setSpeedMultiplier(clamped)
-            val activeName = _uiState.value.activeEffectName ?: return@launch
-            if (activeName == "__handshake__") return@launch
-            if (activeName == "__composer__") {
-                restartComposerPlayback()
-                return@launch
-            }
-            val activeEffect = if (activeName == "__preview__") {
-                LightEffect(name = "__preview__", steps = _uiState.value.builder.steps)
-            } else {
-                val all = PresetEffects.builtIn + _uiState.value.customEffects
-                all.firstOrNull { it.name == activeName }
-            } ?: return@launch
-
-            val steps = activeEffect.steps.ifEmpty { listOf(EffectStep(true, true, 500)) }
+            settingsRepo.setEffectSpeed(effect.id, clamped)
             val s = _uiState.value
+            val isThisEffectActive = s.activeEffectName == effect.name && !s.builder.isPreviewing
+            if (!isThisEffectActive) return@launch
+
+            val steps = effect.steps.ifEmpty { listOf(EffectStep(true, true, 500)) }
             if (s.demoMode) {
                 startEffectPreviewLoop(steps, clamped, SystemClock.elapsedRealtime())
                 _uiState.update {
-                    it.copy(lastCommandLog = "سرعت افکت زنده روی ${EffectSequenceItem.formatSpeedLabel(clamped)} تنظیم شد ✓")
+                    it.copy(
+                        lastCommandLog = "سرعت «${effect.name}» روی ${EffectSequenceItem.formatSpeedLabel(clamped)} تنظیم شد ✓"
+                    )
                 }
             } else {
                 effectCommandJob?.cancel()
                 val sessionId = ++effectSessionId
-                val csv = activeEffect.copy(steps = steps).toCsv(clamped, swapChannels = s.settings.swapChannels)
+                val csv = effect.copy(steps = steps).toCsv(clamped, swapChannels = s.settings.swapChannels)
                 if (deviceFxLoopActive) {
                     delay(70L)
                     if (sessionId != effectSessionId) return@launch
@@ -1464,7 +1462,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         deviceFxLoopActive = true
                         startEffectPreviewLoop(steps, clamped, result.estimatedDeviceStartMs)
                         _uiState.update {
-                            it.copy(lastCommandLog = "سرعت افکت روی کیت به‌روز شد (${EffectSequenceItem.formatSpeedLabel(clamped)}) ✓")
+                            it.copy(
+                                lastCommandLog = "سرعت «${effect.name}» روی کیت به‌روز شد (${EffectSequenceItem.formatSpeedLabel(clamped)}) ✓"
+                            )
                         }
                     } else {
                         _uiState.update {
@@ -1511,7 +1511,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val newItem = EffectSequenceItem(
             uid = composerSeqId++,
             effect = effect,
-            repeatCount = repeatCount.coerceIn(1, 20)
+            repeatCount = repeatCount.coerceIn(1, 20),
+            speedMultiplier = (_uiState.value.settings.effectSpeeds[effect.id] ?: 1.0f).coerceIn(0.5f, 2.0f)
         )
         _uiState.update { state ->
             state.copy(composerItems = state.composerItems + newItem)
@@ -1623,7 +1624,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _activeEffectPattern.value = null
         effectCommandJob?.cancel()
         val sessionId = ++effectSessionId
-        val appliedSpeed = _uiState.value.settings.speedMultiplier.coerceIn(0.25f, 3.0f)
+        val appliedSpeed = 1.0f
 
         _uiState.update {
             it.copy(
@@ -1774,7 +1775,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         scheduleBuilderPreviewRestart()
     }
 
+    fun clearBuilderSteps() {
+        builderPreviewRestartJob?.cancel()
+        if (_uiState.value.builder.isPreviewing) {
+            stopAllOutputs(sendToDevice = true)
+        }
+        _uiState.update { state ->
+            state.copy(
+                builder = state.builder.copy(
+                    steps = emptyList(),
+                    isPreviewing = false,
+                    statusMessage = null
+                )
+            )
+        }
+    }
+
     fun loadEffectIntoBuilder(effect: LightEffect) {
+        if (_uiState.value.activeEffectName == effect.name && !_uiState.value.builder.isPreviewing) {
+            _uiState.update { it.copy(snackbarMessage = "اول افکت را متوقف کنید") }
+            return
+        }
         _uiState.update {
             it.copy(
                 activeTab = MainTab.BUILDER,
@@ -1793,13 +1814,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_uiState.value.builder.isPreviewing) {
             stopAllOutputs(sendToDevice = true)
         } else {
+            val steps = _uiState.value.builder.steps
+            if (steps.isEmpty()) return
             requestMusicConflictOrRun(
                 actionLabel = "پیش‌نمایش سازنده",
                 action = MusicConflictAction.ToggleBuilderPreview
             ) {
-                val steps = _uiState.value.builder.steps
                 runEffect(
-                    LightEffect(name = "__preview__", steps = steps),
+                    LightEffect(name = "__preview__", steps = _uiState.value.builder.steps),
                     isPreview = true
                 )
             }
@@ -1808,6 +1830,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveBuilderEffect() {
         val state = _uiState.value
+        if (state.builder.steps.isEmpty()) return
         val name = state.builder.effectName.trim()
         if (name.isEmpty()) {
             _uiState.update {
@@ -1866,7 +1889,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             effectsRepo.deleteEffect(effect.id)
-            _uiState.update { it.copy(snackbarMessage = "افکت «${effect.name}» حذف شد") }
+            settingsRepo.removeEffectSpeed(effect.id)
+            _uiState.update { state ->
+                state.copy(
+                    settings = state.settings.copy(
+                        effectSpeeds = state.settings.effectSpeeds - effect.id
+                    ),
+                    snackbarMessage = "افکت «${effect.name}» حذف شد"
+                )
+            }
         }
     }
 
@@ -2715,11 +2746,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val sessionId = ++effectSessionId
                     speedSyncJob?.cancel()
                     effectCommandJob?.cancel()
+                    val effectSpeed = speedForEffect(activeEffect, isPreview = activeName == "__preview__")
                     effectCommandJob = viewModelScope.launch {
                         val result = espClient.sendEffectCsvWithTiming(
                             s.settings.deviceIp,
                             activeEffect.copy(steps = steps).toCsv(
-                                speedMultiplier = s.settings.speedMultiplier,
+                                speedMultiplier = effectSpeed,
                                 swapChannels = newSwap
                             ),
                             s.settings.bindWifi,
@@ -2729,7 +2761,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         reportCommandOutcome(result.ok, if (result.ok) espClient.lastCommandLatencyMs else null)
                         if (result.ok) {
                             deviceFxLoopActive = true
-                            startEffectPreviewLoop(steps, s.settings.speedMultiplier, result.estimatedDeviceStartMs)
+                            startEffectPreviewLoop(steps, effectSpeed, result.estimatedDeviceStartMs)
                         } else if (!s.demoMode) {
                             _uiState.update {
                                 it.copy(lastCommandLog = "خطا در ارسال جابه‌جایی به کیت ✗")

@@ -706,7 +706,7 @@ private fun MainDashboardContent(
                         ch1Name = uiState.settings.channel1Name,
                         lampStateFlow = viewModel.lampState,
                         activeEffectName = uiState.activeEffectName,
-                        speedMultiplier = uiState.settings.speedMultiplier,
+                        effectSpeeds = uiState.settings.effectSpeeds,
                         customEffects = uiState.customEffects,
                         composerItems = uiState.composerItems,
                         onToggleEffect = viewModel::toggleOrRunEffect,
@@ -715,7 +715,7 @@ private fun MainDashboardContent(
                         onManualChannel = viewModel::toggleManualChannel,
                         onToggleBoth = viewModel::toggleBothManual,
                         onStopAll = { viewModel.stopAllOutputs(sendToDevice = true) },
-                        onSpeedChange = viewModel::setSpeedMultiplier,
+                        onEffectSpeedChange = viewModel::setEffectSpeed,
                         onAddComposerItem = viewModel::addComposerItem,
                         onUpdateComposerItemRepeat = viewModel::updateComposerItemRepeat,
                         onCycleComposerItemSpeed = viewModel::cycleComposerItemSpeed,
@@ -736,6 +736,7 @@ private fun MainDashboardContent(
                         onAddStep = viewModel::addBuilderStep,
                         onDuplicateStep = viewModel::duplicateBuilderStep,
                         onRemoveStep = viewModel::removeBuilderStep,
+                        onClearSteps = viewModel::clearBuilderSteps,
                         onTogglePreview = viewModel::toggleBuilderPreview,
                         onSaveEffect = viewModel::saveBuilderEffect
                     )

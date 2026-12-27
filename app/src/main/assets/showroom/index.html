@@ -49,9 +49,15 @@
 const stage = document.getElementById('stage');
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
 let isCompactMode = true;
-function getTargetDpr() {
-  const raw = window.devicePixelRatio || 1;
-  return isCompactMode ? Math.min(raw, 1.0) : Math.min(raw, 1.3);
+function getTargetDpr(w, h) {
+  const raw = Math.min(window.devicePixelRatio || 1, 2.5);
+  const vw = Math.max(1, w || stage.clientWidth || 360);
+  const vh = Math.max(1, h || stage.clientHeight || 280);
+  const maxDpr = isCompactMode ? Math.min(raw, 2.0) : Math.min(raw, 1.85);
+  // Keep a crisp, GPU-safe pixel budget so compact cards hit full sharpness without slowing down tablets/high-res phones
+  const maxPixels = isCompactMode ? 720000 : 1650000;
+  const budgetDpr = Math.sqrt(maxPixels / (vw * vh));
+  return Math.max(1.0, Math.min(maxDpr, budgetDpr));
 }
 let SAFE_DPR = getTargetDpr();
 renderer.setPixelRatio(SAFE_DPR);
@@ -65,34 +71,110 @@ renderer.shadowMap.needsUpdate = true;
 renderer.physicallyCorrectLights = false;
 stage.appendChild(renderer.domElement);
 
+const IS_WEBGL2 = !!(renderer.capabilities && renderer.capabilities.isWebGL2);
+const MAX_ANISO = Math.min(8, (renderer.capabilities && renderer.capabilities.getMaxAnisotropy) ? renderer.capabilities.getMaxAnisotropy() : 1);
+function isPow2(v) { return v > 0 && (v & (v - 1)) === 0; }
+function polishTexture(tex) {
+  if (!tex || !tex.isTexture) return;
+  let changed = false;
+  if (tex.anisotropy < MAX_ANISO) {
+    tex.anisotropy = MAX_ANISO;
+    changed = true;
+  }
+  const img = tex.image;
+  const mipSafe = IS_WEBGL2 || (img && isPow2(img.width) && isPow2(img.height));
+  if (mipSafe && tex.generateMipmaps !== false && tex.minFilter !== THREE.NearestFilter && tex.minFilter !== THREE.LinearMipmapLinearFilter) {
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    changed = true;
+  }
+  if (changed) tex.needsUpdate = true;
+}
+
 const scene = new THREE.Scene();
 scene.fog = new THREE.FogExp2(0x0b0f18, 0.022);
 
-const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 180);
+const camera = new THREE.PerspectiveCamera(35, 1, 0.15, 120);
 camera.position.set(4.8, 1.95, -6.4);
 
-let composer = null, bloomPass = null, outputPass = null, useBloom = false, baseBloomThreshold = 1.04;
+function probeMultisample(gl, internalFormat, samples) {
+  if (!samples || samples < 2 || typeof gl.renderbufferStorageMultisample !== 'function') return false;
+  let rb = null, db = null, fb = null, ok = false;
+  try {
+    while (gl.getError() !== gl.NO_ERROR) {}
+    rb = gl.createRenderbuffer();
+    db = gl.createRenderbuffer();
+    fb = gl.createFramebuffer();
+    gl.bindRenderbuffer(gl.RENDERBUFFER, rb);
+    gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, internalFormat, 16, 16);
+    gl.bindRenderbuffer(gl.RENDERBUFFER, db);
+    gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.DEPTH_COMPONENT24, 16, 16);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, rb);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, db);
+    ok = (gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE) && (gl.getError() === gl.NO_ERROR);
+  } catch (_) {
+    ok = false;
+  } finally {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindRenderbuffer(gl.RENDERBUFFER, null);
+    if (fb) gl.deleteFramebuffer(fb);
+    if (rb) gl.deleteRenderbuffer(rb);
+    if (db) gl.deleteRenderbuffer(db);
+  }
+  return ok;
+}
+
+let composer = null, bloomPass = null, outputPass = null, useBloom = false, baseBloomThreshold = 1.04, msaaSamples = 0;
 (function initPost() {
   if (!THREE.EffectComposer || !THREE.RenderPass || !THREE.UnrealBloomPass || !THREE.ShaderPass) return;
   try {
     const gl = renderer.getContext();
+    const isWebGL2 = !!(renderer.capabilities && renderer.capabilities.isWebGL2);
     const hasFloatBuf = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
-    const rtType = hasFloatBuf ? THREE.HalfFloatType : THREE.UnsignedByteType;
+    let rtType = hasFloatBuf ? THREE.HalfFloatType : THREE.UnsignedByteType;
+
+    // Enable hardware MSAA on EffectComposer's render target (eliminates jagged door/hood panel lines in Night & Sunset!)
+    if (isWebGL2 && typeof THREE.WebGLMultisampleRenderTarget === 'function') {
+      const maxS = Math.min(4, gl.getParameter(gl.MAX_SAMPLES) || 0);
+      if (hasFloatBuf && probeMultisample(gl, gl.RGBA16F, maxS)) {
+        rtType = THREE.HalfFloatType;
+        msaaSamples = maxS;
+      } else if (hasFloatBuf && maxS >= 2 && probeMultisample(gl, gl.RGBA16F, 2)) {
+        rtType = THREE.HalfFloatType;
+        msaaSamples = 2;
+      } else if (probeMultisample(gl, gl.RGBA8, maxS)) {
+        rtType = THREE.UnsignedByteType;
+        msaaSamples = maxS;
+      } else if (maxS >= 2 && probeMultisample(gl, gl.RGBA8, 2)) {
+        rtType = THREE.UnsignedByteType;
+        msaaSamples = 2;
+      }
+    }
+
     const rtOpts = { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, format: THREE.RGBAFormat, type: rtType };
-    const rt = new THREE.WebGLRenderTarget(1, 1, rtOpts);
+    const rt = msaaSamples >= 2
+      ? new THREE.WebGLMultisampleRenderTarget(1, 1, rtOpts)
+      : new THREE.WebGLRenderTarget(1, 1, rtOpts);
+    if (msaaSamples >= 2) rt.samples = msaaSamples;
+
     composer = new THREE.EffectComposer(renderer, rt);
     const renderPass = new THREE.RenderPass(scene, camera);
     composer.addPass(renderPass);
 
-    baseBloomThreshold = hasFloatBuf ? 1.04 : 0.86;
+    baseBloomThreshold = rtType === THREE.HalfFloatType ? 1.04 : 0.86;
     bloomPass = new THREE.UnrealBloomPass(new THREE.Vector2(1, 1), 0.62, 0.55, baseBloomThreshold);
     composer.addPass(bloomPass);
 
+    // Full FXAA when MSAA is unavailable; light edge-only smoothing with MSAA to keep thin black shutlines silky when rotating
+    const fxaaStrength = msaaSamples >= 4 ? 0.38 : (msaaSamples >= 2 ? 0.65 : 1.0);
     outputPass = new THREE.ShaderPass({
       uniforms: {
         tDiffuse: { value: null },
         uExposure: { value: 1.08 },
-        uVignette: { value: 0.24 }
+        uVignette: { value: 0.24 },
+        uTexel: { value: new THREE.Vector2(1 / 512, 1 / 512) },
+        uFxaa: { value: fxaaStrength }
       },
       vertexShader: `
         varying vec2 vUv;
@@ -102,20 +184,61 @@ let composer = null, bloomPass = null, outputPass = null, useBloom = false, base
         uniform sampler2D tDiffuse;
         uniform float uExposure;
         uniform float uVignette;
+        uniform vec2 uTexel;
+        uniform float uFxaa;
         varying vec2 vUv;
         vec3 aces(vec3 x) {
           const float a = 2.51, b = 0.03, c = 2.43, d = 0.59, e = 0.14;
           return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
         }
+        vec3 tm(vec3 raw) {
+          return aces(max(raw, vec3(0.0)) * uExposure);
+        }
+        float luma(vec3 c) {
+          return sqrt(max(dot(c, vec3(0.299, 0.587, 0.114)), 0.0));
+        }
         void main() {
-          vec4 tex = texture2D(tDiffuse, vUv);
-          vec3 col = tex.rgb * uExposure;
-          col = aces(col);
+          vec3 cM = tm(texture2D(tDiffuse, vUv).rgb);
+          vec3 col = cM;
+          if (uFxaa > 0.001) {
+            vec3 cNW = tm(texture2D(tDiffuse, vUv + vec2(-1.0, -1.0) * uTexel).rgb);
+            vec3 cNE = tm(texture2D(tDiffuse, vUv + vec2( 1.0, -1.0) * uTexel).rgb);
+            vec3 cSW = tm(texture2D(tDiffuse, vUv + vec2(-1.0,  1.0) * uTexel).rgb);
+            vec3 cSE = tm(texture2D(tDiffuse, vUv + vec2( 1.0,  1.0) * uTexel).rgb);
+            float lM  = luma(cM);
+            float lNW = luma(cNW);
+            float lNE = luma(cNE);
+            float lSW = luma(cSW);
+            float lSE = luma(cSE);
+            float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));
+            float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
+            float lRange = lMax - lMin;
+            if (lRange >= max(0.0312, lMax * 0.125)) {
+              vec2 dir;
+              dir.x = -((lNW + lNE) - (lSW + lSE));
+              dir.y =  ((lNW + lSW) - (lNE + lSE));
+              float dirReduce = max((lNW + lNE + lSW + lSE) * 0.03125, 0.0078125);
+              float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
+              dir = clamp(dir * rcpDirMin, vec2(-6.0), vec2(6.0)) * uTexel;
+              vec3 rgbA = 0.5 * (
+                tm(texture2D(tDiffuse, vUv + dir * (1.0 / 3.0 - 0.5)).rgb) +
+                tm(texture2D(tDiffuse, vUv + dir * (2.0 / 3.0 - 0.5)).rgb)
+              );
+              vec3 rgbB = rgbA * 0.5 + 0.25 * (
+                tm(texture2D(tDiffuse, vUv + dir * -0.5).rgb) +
+                tm(texture2D(tDiffuse, vUv + dir *  0.5).rgb)
+              );
+              float lB = luma(rgbB);
+              vec3 aaCol = (lB < lMin || lB > lMax) ? rgbA : rgbB;
+              col = mix(cM, aaCol, uFxaa);
+            }
+          }
           vec2 p = vUv - 0.5;
           float vig = 1.0 - dot(p, p) * uVignette * 2.2;
           col *= clamp(vig, 0.65, 1.0);
-          col = mix(col * 12.92, pow(col, vec3(1.0 / 2.4)) * 1.055 - 0.055, step(vec3(0.0031308), col));
-          gl_FragColor = vec4(col, 1.0);
+          col = mix(col * 12.92, pow(max(col, vec3(0.0)), vec3(1.0 / 2.4)) * 1.055 - 0.055, step(vec3(0.0031308), col));
+          float dither = (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * (1.0 / 255.0);
+          gl_FragColor = vec4(clamp(col + dither, 0.0, 1.0), 1.0);
         }
       `
     });
@@ -135,7 +258,7 @@ const envCache = {};
 function makeEnvMap(mode) {
   if (envCache[mode]) return envCache[mode];
   const env = new THREE.Scene();
-  const g = new THREE.SphereGeometry(55, 16, 10);
+  const g = new THREE.SphereGeometry(55, 24, 16);
   const col = [], pos = g.attributes.position;
   const pal = mode === 'night'
     ? { top: '#03050a', hor: '#090f1a', bot: '#020306', strips: null }
@@ -205,18 +328,19 @@ const skyMat = new THREE.ShaderMaterial({
       vec3 c = h >= 0.0
         ? mix(uHorizon, uTop, pow(clamp(h, 0.0, 1.0), 0.6))
         : mix(uHorizon, uBottom, pow(clamp(-h, 0.0, 1.0), 0.45));
-      gl_FragColor = vec4(c, 1.0);
+      float d = (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * (1.0 / 255.0);
+      gl_FragColor = vec4(max(c + d, vec3(0.0)), 1.0);
     }
   `
 });
-scene.add(new THREE.Mesh(new THREE.SphereGeometry(72, 16, 10), skyMat));
+scene.add(new THREE.Mesh(new THREE.SphereGeometry(72, 20, 12), skyMat));
 
 const keyLight = new THREE.DirectionalLight(0xffffff, 1.15);
 keyLight.position.set(6.5, 11, 5.5);
 keyLight.castShadow = true;
-keyLight.shadow.mapSize.set(512, 512);
-keyLight.shadow.bias = -0.00045;
-keyLight.shadow.normalBias = 0.025;
+keyLight.shadow.mapSize.set(1024, 1024);
+keyLight.shadow.bias = -0.00035;
+keyLight.shadow.normalBias = 0.022;
 Object.assign(keyLight.shadow.camera, { left: -4.8, right: 4.8, top: 4.8, bottom: -4.8, near: 1, far: 28 });
 
 const rimLight = new THREE.DirectionalLight(0x88bbff, 0.55);
@@ -360,6 +484,8 @@ function makeContactAOTexture() {
 }
 
 const floorTex = makeFloorTextures();
+polishTexture(floorTex.rough);
+polishTexture(floorTex.alpha);
 const floorMat = new THREE.MeshStandardMaterial({
   color: 0x151b26,
   metalness: 0.28,
@@ -382,7 +508,7 @@ const ringMat = new THREE.MeshBasicMaterial({
   side: THREE.DoubleSide,
   depthWrite: false
 });
-const podiumRing = new THREE.Mesh(new THREE.RingGeometry(3.38, 3.43, 64), ringMat);
+const podiumRing = new THREE.Mesh(new THREE.RingGeometry(3.38, 3.43, 96), ringMat);
 podiumRing.rotation.x = -Math.PI / 2;
 podiumRing.position.y = 0.002;
 scene.add(podiumRing);
@@ -1891,6 +2017,11 @@ function prepare(key, gltf) {
         }
         m.metalness = 0.02; m.roughness = 0.84; m.envMapIntensity = 0.32;
       }
+      polishTexture(out.map);
+      polishTexture(out.normalMap);
+      polishTexture(out.roughnessMap);
+      polishTexture(out.metalnessMap);
+      polishTexture(out.emissiveMap);
       out.userData.envBase = {
         role,
         env: out.envMapIntensity !== undefined ? out.envMapIntensity : 1.0,
@@ -2429,14 +2560,9 @@ function updateLights(now, dt) {
   }
 
   const lv = state.lv;
-  // Crisp LED response: fast strobes (<= 110ms) snap immediately so Police/VIP pulses never smear together.
-  if (state.fxPattern && state.fxPattern.fastSnap) {
-    lv.sigL = tSigL;
-    lv.sigR = tSigR;
-  } else {
-    lv.sigL = approach(lv.sigL, tSigL, 180, 130, dt);
-    lv.sigR = approach(lv.sigR, tSigR, 180, 130, dt);
-  }
+  // Snap turn signals directly to the single-source-of-truth lamp state so 3D model and chips never diverge.
+  lv.sigL = tSigL;
+  lv.sigR = tSigR;
   lv.low   = approach(lv.low,   tLow,   16, 10, dt);
   lv.high  = approach(lv.high,  tHigh,  48, 18, dt);
   lv.drl   = approach(lv.drl,   tDrl,   24, 14, dt);
@@ -2881,8 +3007,6 @@ window.mahzSetCompactMode = function(compact) {
   const next = !!compact;
   if (next === isCompactMode) return;
   isCompactMode = next;
-  SAFE_DPR = getTargetDpr();
-  renderer.setPixelRatio(SAFE_DPR);
   resize();
   if (typeof markDirty === 'function') markDirty();
 };
@@ -2892,6 +3016,11 @@ window.mahzSetCompactMode = function(compact) {
 // ============================================================================
 function resize() {
   const w = Math.max(1, stage.clientWidth), h = Math.max(1, stage.clientHeight);
+  const nextDpr = getTargetDpr(w, h);
+  if (Math.abs(nextDpr - SAFE_DPR) > 0.01) {
+    SAFE_DPR = nextDpr;
+    renderer.setPixelRatio(SAFE_DPR);
+  }
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
   camera.fov = w / h < 0.85 ? 46 : 36;
@@ -2899,7 +3028,11 @@ function resize() {
   if (composer) {
     composer.setPixelRatio(SAFE_DPR);
     composer.setSize(w, h);
-    // 0.33x bloom uses ~9x less GPU fill rate than full-res with smooth optical glow
+    const rtW = Math.max(1, Math.floor(w * SAFE_DPR));
+    const rtH = Math.max(1, Math.floor(h * SAFE_DPR));
+    if (outputPass && outputPass.uniforms && outputPass.uniforms.uTexel) {
+      outputPass.uniforms.uTexel.value.set(1 / rtW, 1 / rtH);
+    }
     const scale = isCompactMode ? 0.30 : 0.36;
     bloomPass.resolution.set(Math.max(1, Math.floor(w * scale)), Math.max(1, Math.floor(h * scale)));
   }

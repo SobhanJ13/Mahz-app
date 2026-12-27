@@ -44,9 +44,14 @@
 const stage = document.getElementById('stage');
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
 let isCompactMode = true;
-function getTargetDpr() {
-  const raw = window.devicePixelRatio || 1;
-  return isCompactMode ? Math.min(raw, 1.0) : Math.min(raw, 1.25);
+function getTargetDpr(w, h) {
+  const raw = Math.min(window.devicePixelRatio || 1, 2.5);
+  const vw = Math.max(1, w || stage.clientWidth || 360);
+  const vh = Math.max(1, h || stage.clientHeight || 280);
+  const maxDpr = isCompactMode ? Math.min(raw, 2.0) : Math.min(raw, 1.85);
+  const maxPixels = isCompactMode ? 720000 : 1650000;
+  const budgetDpr = Math.sqrt(maxPixels / (vw * vh));
+  return Math.max(1.0, Math.min(maxDpr, budgetDpr));
 }
 let SAFE_DPR = getTargetDpr();
 renderer.setPixelRatio(SAFE_DPR);
@@ -60,10 +65,30 @@ renderer.shadowMap.needsUpdate = true;
 renderer.physicallyCorrectLights = false;
 stage.appendChild(renderer.domElement);
 
+const IS_WEBGL2 = !!(renderer.capabilities && renderer.capabilities.isWebGL2);
+const MAX_ANISO = Math.min(8, (renderer.capabilities && renderer.capabilities.getMaxAnisotropy) ? renderer.capabilities.getMaxAnisotropy() : 1);
+function isPow2(v) { return v > 0 && (v & (v - 1)) === 0; }
+function polishTexture(tex) {
+  if (!tex || !tex.isTexture) return;
+  let changed = false;
+  if (tex.anisotropy < MAX_ANISO) {
+    tex.anisotropy = MAX_ANISO;
+    changed = true;
+  }
+  const img = tex.image;
+  const mipSafe = IS_WEBGL2 || (img && isPow2(img.width) && isPow2(img.height));
+  if (mipSafe && tex.generateMipmaps !== false && tex.minFilter !== THREE.NearestFilter && tex.minFilter !== THREE.LinearMipmapLinearFilter) {
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    changed = true;
+  }
+  if (changed) tex.needsUpdate = true;
+}
+
 const scene = new THREE.Scene();
 scene.fog = new THREE.FogExp2(0x070a12, 0.032);
 
-const camera = new THREE.PerspectiveCamera(38, 1, 0.05, 160);
+const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 100);
 camera.position.set(2.35, 1.15, -3.15);
 
 const controls = new THREE.OrbitControls(camera, renderer.domElement);
@@ -135,7 +160,7 @@ const envCache = {};
 function makeEnvMap(mode) {
   if (envCache[mode]) return envCache[mode];
   const env = new THREE.Scene();
-  const g = new THREE.SphereGeometry(50, 16, 10);
+  const g = new THREE.SphereGeometry(50, 24, 16);
   const col = [], pos = g.attributes.position;
   const pal = mode === 'night'
     ? { top: '#04060c', hor: '#0f1626', bot: '#020306', strips: [0x6078a8, 0x3b4e70, 0x4b5f80], stripI: [0.9, 0.55, 0.45] }
@@ -196,18 +221,19 @@ const skyMat = new THREE.ShaderMaterial({
       vec3 c = h >= 0.0
         ? mix(uHorizon, uTop, pow(clamp(h, 0.0, 1.0), 0.6))
         : mix(uHorizon, uBottom, pow(clamp(-h, 0.0, 1.0), 0.45));
-      gl_FragColor = vec4(c, 1.0);
+      float d = (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * (1.0 / 255.0);
+      gl_FragColor = vec4(max(c + d, vec3(0.0)), 1.0);
     }
   `
 });
-scene.add(new THREE.Mesh(new THREE.SphereGeometry(68, 16, 10), skyMat));
+scene.add(new THREE.Mesh(new THREE.SphereGeometry(68, 20, 12), skyMat));
 
 const keyLight = new THREE.DirectionalLight(0xffffff, 1.1);
 keyLight.position.set(4.5, 8.5, 4.0);
 keyLight.castShadow = true;
-keyLight.shadow.mapSize.set(512, 512);
-keyLight.shadow.bias = -0.0004;
-keyLight.shadow.normalBias = 0.02;
+keyLight.shadow.mapSize.set(1024, 1024);
+keyLight.shadow.bias = -0.00032;
+keyLight.shadow.normalBias = 0.018;
 Object.assign(keyLight.shadow.camera, { left: -3.2, right: 3.2, top: 3.2, bottom: -3.2, near: 0.5, far: 22 });
 
 const rimLight = new THREE.DirectionalLight(0x88bbff, 0.65);
@@ -278,6 +304,8 @@ function makeContactAOTexture() {
 }
 
 const floorTex = makeFloorTextures();
+polishTexture(floorTex.rough);
+polishTexture(floorTex.alpha);
 const floorMat = new THREE.MeshStandardMaterial({
   color: 0x151b26,
   metalness: 0.30,
@@ -300,7 +328,7 @@ const ringMat = new THREE.MeshBasicMaterial({
   side: THREE.DoubleSide,
   depthWrite: false
 });
-const podiumRing = new THREE.Mesh(new THREE.RingGeometry(1.78, 1.82, 64), ringMat);
+const podiumRing = new THREE.Mesh(new THREE.RingGeometry(1.78, 1.82, 96), ringMat);
 podiumRing.rotation.x = -Math.PI / 2;
 podiumRing.position.y = 0.002;
 scene.add(podiumRing);
@@ -895,6 +923,11 @@ function prepare(key, gltf) {
       if (m.map) {
         m.map.encoding = THREE.sRGBEncoding;
       }
+      polishTexture(m.map);
+      polishTexture(m.normalMap);
+      polishTexture(m.roughnessMap);
+      polishTexture(m.metalnessMap);
+      polishTexture(m.emissiveMap);
       if (m.color && cfg.paintMats && cfg.paintMats.includes(m.name) && !paint.includes(m)) {
         paint.push(m);
         if (m.map) m.color.setRGB(1, 1, 1);
@@ -1028,13 +1061,9 @@ function updateLights(now, dt) {
   const kit = evalKitLamps(now);
   state.lvHead = approach(state.lvHead, targetHead, 12, 10, dt);
   state.lvTail = approach(state.lvTail, targetTail, 18, 12, dt);
-  if (kit.fast) {
-    state.lvSigL = kit.l ? 1 : 0;
-    state.lvSigR = kit.r ? 1 : 0;
-  } else {
-    state.lvSigL = approach(state.lvSigL, kit.l ? 1 : 0, 180, 130, dt);
-    state.lvSigR = approach(state.lvSigR, kit.r ? 1 : 0, 180, 130, dt);
-  }
+  // Snap turn signals directly to the single-source-of-truth lamp state so 3D model and chips never diverge.
+  state.lvSigL = kit.l ? 1 : 0;
+  state.lvSigR = kit.r ? 1 : 0;
 
   headMat.opacity = mode === 0 ? 0 : (mode === 1 ? 0.72 : 1.0) * Math.min(1, state.lvHead * 1.15);
   haloHeadMat.opacity = [0, 0.28, 0.62, 0.68][mode] || 0;
@@ -1191,8 +1220,6 @@ window.mahzSetCompactMode = function(compact) {
   const next = !!compact;
   if (next === isCompactMode) return;
   isCompactMode = next;
-  SAFE_DPR = getTargetDpr();
-  renderer.setPixelRatio(SAFE_DPR);
   resize();
   if (typeof markDirty === 'function') markDirty();
 };
@@ -1202,6 +1229,11 @@ window.mahzSetCompactMode = function(compact) {
 // ============================================================================
 function resize() {
   const w = Math.max(1, stage.clientWidth), h = Math.max(1, stage.clientHeight);
+  const nextDpr = getTargetDpr(w, h);
+  if (Math.abs(nextDpr - SAFE_DPR) > 0.01) {
+    SAFE_DPR = nextDpr;
+    renderer.setPixelRatio(SAFE_DPR);
+  }
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
   camera.fov = w / h < 0.85 ? 48 : 36;

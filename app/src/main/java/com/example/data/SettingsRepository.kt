@@ -17,6 +17,8 @@ import com.example.model.TurnSignalColor
 import com.example.model.VehicleType
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import org.json.JSONObject
+import kotlin.math.abs
 
 private val Context.dataStore by preferencesDataStore(name = "mahz_kit_prefs")
 
@@ -35,6 +37,7 @@ data class StoredAppSettings(
     val carBodyColor: CarBodyColor = CarBodyColor.WHITE,
     val bikePaintId: String = "orig",
     val speedMultiplier: Float = 1.0f,
+    val effectSpeeds: Map<Long, Float> = emptyMap(),
     val musicSettings: MusicSettings = MusicSettings(),
     val wifiSsid: String = "",
     val wifiPassword: String = "",
@@ -60,6 +63,7 @@ class SettingsRepository(private val context: Context) {
         val CAR_BODY_COLOR = stringPreferencesKey("car_body_color")
         val BIKE_PAINT_ID = stringPreferencesKey("bike_paint_id")
         val SPEED_MULTIPLIER = floatPreferencesKey("speed_multiplier")
+        val EFFECT_SPEEDS_JSON = stringPreferencesKey("effect_speeds_json")
         val MUS_SENSITIVITY = intPreferencesKey("mus_sensitivity")
         val MUS_ENERGY_BIAS = intPreferencesKey("mus_energy_bias")
         val MUS_RHYTHM_MODE = stringPreferencesKey("mus_rhythm_mode")
@@ -92,6 +96,7 @@ class SettingsRepository(private val context: Context) {
             carBodyColor = CarBodyColor.fromId(prefs[Keys.CAR_BODY_COLOR]),
             bikePaintId = prefs[Keys.BIKE_PAINT_ID] ?: "orig",
             speedMultiplier = (prefs[Keys.SPEED_MULTIPLIER] ?: 1.0f).coerceIn(0.25f, 3.0f),
+            effectSpeeds = parseEffectSpeeds(prefs[Keys.EFFECT_SPEEDS_JSON]),
             musicSettings = run {
                 val legacyStereo = prefs[Keys.MUS_STEREO] ?: false
                 val storedModeId = prefs[Keys.MUS_RHYTHM_MODE]
@@ -215,6 +220,65 @@ class SettingsRepository(private val context: Context) {
         context.dataStore.edit { prefs ->
             prefs[Keys.SPEED_MULTIPLIER] = speed.coerceIn(0.25f, 3.0f)
         }
+    }
+
+    suspend fun setEffectSpeed(effectId: Long, speed: Float) {
+        val clamped = speed.coerceIn(0.25f, 3.0f)
+        context.dataStore.edit { prefs ->
+            val current = parseEffectSpeeds(prefs[Keys.EFFECT_SPEEDS_JSON]).toMutableMap()
+            if (abs(clamped - 1.0f) < 0.01f) {
+                current.remove(effectId)
+            } else {
+                current[effectId] = clamped
+            }
+            if (current.isEmpty()) {
+                prefs.remove(Keys.EFFECT_SPEEDS_JSON)
+            } else {
+                prefs[Keys.EFFECT_SPEEDS_JSON] = encodeEffectSpeeds(current)
+            }
+        }
+    }
+
+    suspend fun removeEffectSpeed(effectId: Long) {
+        context.dataStore.edit { prefs ->
+            val current = parseEffectSpeeds(prefs[Keys.EFFECT_SPEEDS_JSON]).toMutableMap()
+            if (current.remove(effectId) != null) {
+                if (current.isEmpty()) {
+                    prefs.remove(Keys.EFFECT_SPEEDS_JSON)
+                } else {
+                    prefs[Keys.EFFECT_SPEEDS_JSON] = encodeEffectSpeeds(current)
+                }
+            }
+        }
+    }
+
+    private fun parseEffectSpeeds(raw: String?): Map<Long, Float> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val json = JSONObject(raw)
+            val result = mutableMapOf<Long, Float>()
+            val keys = json.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val id = key.toLongOrNull() ?: continue
+                val value = json.optDouble(key, Double.NaN)
+                if (!value.isNaN()) {
+                    val clamped = value.toFloat().coerceIn(0.25f, 3.0f)
+                    if (abs(clamped - 1.0f) >= 0.01f) {
+                        result[id] = clamped
+                    }
+                }
+            }
+            result.toMap()
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun encodeEffectSpeeds(map: Map<Long, Float>): String {
+        val json = JSONObject()
+        map.forEach { (id, speed) ->
+            json.put(id.toString(), speed.toDouble())
+        }
+        return json.toString()
     }
 
     suspend fun setShowroomAutoRotate(enabled: Boolean) {
