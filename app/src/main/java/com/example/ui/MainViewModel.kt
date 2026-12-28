@@ -184,6 +184,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var effectSessionId: Long = 0L
     private var lastSentCh0: Boolean? = null
     private var lastSentCh1: Boolean? = null
+    private val isMusicSessionActive = MutableStateFlow(false)
 
     val musicEngine: MusicSyncEngine = MusicSyncEngine(
         context = appContext,
@@ -191,6 +192,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         onLampStateChanged = { c0, c1 -> handleMusicLamps(c0, c1) },
         onTrackEnded = { playNextTrack(autoAdvance = true) },
         onError = { errMsg ->
+            isMusicSessionActive.value = false
             cancelMusicSendJob()
             _lampState.value = LampVisualState(lamp0On = false, lamp1On = false)
             _uiState.update {
@@ -251,29 +253,48 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun musicNotifSubtitle(trackTitle: String?): String =
+        if (!trackTitle.isNullOrBlank()) "در حال پخش: $trackTitle" else "در حال پخش موزیک و همگام‌سازی"
+
+    private fun ensureMusicForegroundService(trackTitle: String?) {
+        KitBackgroundService.startOrUpdate(
+            context = appContext,
+            title = "شکارچی جاده · موزیک",
+            subtitle = musicNotifSubtitle(trackTitle),
+            isMusic = true
+        )
+    }
+
     private fun observeBackgroundService() {
         viewModelScope.launch {
             combine(
-                musicEngine.state.map { it.isPlaying }.distinctUntilChanged(),
+                combine(
+                    musicEngine.state.map { it.isPlaying }.distinctUntilChanged(),
+                    isMusicSessionActive
+                ) { isPlaying, sessionActive -> isPlaying || sessionActive }.distinctUntilChanged(),
                 _uiState.map { Triple(it.activeEffectName, it.activeTrackIndex, it.playlist.getOrNull(it.activeTrackIndex)?.title) }
                     .distinctUntilChanged(),
                 _uiState.map { it.demoMode }.distinctUntilChanged()
-            ) { isPlaying, activeTriple, demoMode ->
+            ) { musicActive, activeTriple, demoMode ->
                 val (effectName, _, trackTitle) = activeTriple
                 when {
-                    isPlaying -> {
-                        val subtitle = if (!trackTitle.isNullOrBlank()) "در حال پخش: $trackTitle" else "در حال پخش موزیک و همگام‌سازی"
-                        "شکارچی جاده · موزیک" to subtitle
+                    musicActive -> {
+                        Triple("شکارچی جاده · موزیک", musicNotifSubtitle(trackTitle), true)
                     }
                     effectName != null && effectName != "__handshake__" && effectName != "__preview__" && !demoMode -> {
                         val label = if (effectName == "__composer__") "افکت ترکیبی" else "افکت «$effectName»"
-                        "شکارچی جاده · کیت فعال" to "در حال اجرا: $label"
+                        Triple("شکارچی جاده · کیت فعال", "در حال اجرا: $label", false)
                     }
                     else -> null
                 }
             }.distinctUntilChanged().collect { notifInfo ->
                 if (notifInfo != null) {
-                    KitBackgroundService.startOrUpdate(appContext, notifInfo.first, notifInfo.second)
+                    KitBackgroundService.startOrUpdate(
+                        context = appContext,
+                        title = notifInfo.first,
+                        subtitle = notifInfo.second,
+                        isMusic = notifInfo.third
+                    )
                 } else {
                     KitBackgroundService.stop(appContext)
                 }
@@ -911,6 +932,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun resetSetup() {
         stopAllOutputs(sendToDevice = true)
+        isMusicSessionActive.value = false
         musicEngine.stop()
         viewModelScope.launch {
             settingsRepo.resetOnboarding()
@@ -1034,6 +1056,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun stopMusicThenRun(runAfter: () -> Unit) {
+        isMusicSessionActive.value = false
         cancelMusicSendJob()
         musicEngine.pause()
         runAfter()
@@ -1087,6 +1110,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         val wasMusicActive = settledFromMusic || musicEngine.state.value.isPlaying
         val hadActiveLoop = deviceFxLoopActive || wasMusicActive
+        isMusicSessionActive.value = false
         musicEngine.pause()
         cancelMusicSendJob()
         speedSyncJob?.cancel()
@@ -1257,6 +1281,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _activeEffectPattern.value = null
         speedSyncJob?.cancel()
         effectCommandJob?.cancel()
+        isMusicSessionActive.value = false
         cancelMusicSendJob()
         musicEngine.pause()
         composerRestartJob?.cancel()
@@ -1306,6 +1331,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _activeEffectPattern.value = null
         speedSyncJob?.cancel()
         effectCommandJob?.cancel()
+        isMusicSessionActive.value = false
         cancelMusicSendJob()
         musicEngine.pause()
 
@@ -1394,6 +1420,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _activeEffectPattern.value = null
         speedSyncJob?.cancel()
         effectCommandJob?.cancel()
+        isMusicSessionActive.value = false
         cancelMusicSendJob()
         musicEngine.pause()
 
@@ -1659,6 +1686,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         // For very large sequences (>72 steps), stream each segment cleanly to stay well within ESP-07 HTTP GET limits.
         val hadActiveLoop = settledFromMusic || deviceFxLoopActive || musicEngine.state.value.isPlaying
+        isMusicSessionActive.value = false
         musicEngine.pause()
         cancelMusicSendJob()
         speedSyncJob?.cancel()
@@ -2132,6 +2160,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (clean.isEmpty()) return
         viewModelScope.launch {
             val newId = playlistRepo.createPlaylist(clean)
+            isMusicSessionActive.value = false
             cancelMusicSendJob()
             musicEngine.stop()
             _uiState.update {
@@ -2149,6 +2178,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun selectPlaylist(playlistId: Long) {
         val target = _uiState.value.playlists.firstOrNull { it.id == playlistId } ?: return
         if (_uiState.value.activePlaylistId == playlistId) return
+        isMusicSessionActive.value = false
         cancelMusicSendJob()
         musicEngine.stop()
         _uiState.update {
@@ -2174,6 +2204,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun deletePlaylist(playlistId: Long) {
         if (playlistId <= 0L) return
         if (_uiState.value.activePlaylistId == playlistId) {
+            isMusicSessionActive.value = false
             cancelMusicSendJob()
             musicEngine.stop()
         }
@@ -2302,6 +2333,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             // Demo playlist: remove from in-memory demo list cleanly
             val updatedDemos = state.demoTracks.filterNot { it.id == track.id }
             if (state.activeTrackIndex == index) {
+                isMusicSessionActive.value = false
                 cancelMusicSendJob()
                 musicEngine.stop()
             }
@@ -2326,6 +2358,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         val rowId = track.id.toLongOrNull() ?: return
         if (state.activeTrackIndex == index) {
+            isMusicSessionActive.value = false
             cancelMusicSendJob()
             musicEngine.stop()
         }
@@ -2364,6 +2397,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearActivePlaylist() {
         val state = _uiState.value
         if (state.activePlaylistId <= 0L) return
+        isMusicSessionActive.value = false
         cancelMusicSendJob()
         musicEngine.stop()
         _uiState.update { it.copy(activeTrackIndex = -1, pendingMusicConflict = null) }
@@ -2376,6 +2410,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun restoreDemoPlaylist() {
         viewModelScope.launch {
             val demos = DemoBeatGenerator.ensureDemoTracks(appContext)
+            isMusicSessionActive.value = false
             cancelMusicSendJob()
             musicEngine.stop()
             _uiState.update { state ->
@@ -2460,6 +2495,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val track = list[index]
         val uriStr = track.uri.toString()
         val memCached = analysisCache.getMemoryCached(uriStr)
+        isMusicSessionActive.value = true
+        ensureMusicForegroundService(track.title)
         musicEngine.playTrack(track, preAnalyzedMap = memCached)
         if (memCached == null) {
             viewModelScope.launch(Dispatchers.IO) {
@@ -2491,6 +2528,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 performToggleMusicPlayPause()
             }
         } else {
+            isMusicSessionActive.value = false
             cancelMusicSendJob()
             _uiState.update { it.copy(pendingMusicConflict = null) }
             musicEngine.togglePlayPause()
@@ -2531,7 +2569,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     pendingMusicConflict = null
                 )
             }
+            val trackTitle = s.playlist.getOrNull(s.activeTrackIndex)?.title
+            isMusicSessionActive.value = true
+            ensureMusicForegroundService(trackTitle)
         } else {
+            isMusicSessionActive.value = false
             _uiState.update { it.copy(pendingMusicConflict = null) }
         }
         musicEngine.togglePlayPause()
@@ -2969,6 +3011,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         super.onCleared()
         effectJob?.cancel()
         pollingJob?.cancel()
+        isMusicSessionActive.value = false
         cancelMusicSendJob()
         musicEngine.stop()
         espClient.release()
