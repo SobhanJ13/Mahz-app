@@ -147,6 +147,7 @@ enum class AppDestination {
     VEHICLE_PICK,
     VEHICLE_MODEL,
     CHANNEL_NAME,
+    INTRO,
     MAIN
 }
 

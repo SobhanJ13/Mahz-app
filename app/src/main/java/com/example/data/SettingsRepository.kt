@@ -44,7 +44,8 @@ data class StoredAppSettings(
     val wifiMaxUsers: Int = 4,
     val showroomAutoRotate: Boolean = true,
     val autoStopMusicOnEffect: Boolean = false,
-    val lastActiveEffectName: String? = null
+    val lastActiveEffectName: String? = null,
+    val introAnimationSeen: Boolean = false
 )
 
 class SettingsRepository(private val context: Context) {
@@ -78,6 +79,7 @@ class SettingsRepository(private val context: Context) {
         val SHOWROOM_AUTO_ROTATE = booleanPreferencesKey("showroom_auto_rotate")
         val AUTO_STOP_MUSIC_ON_EFFECT = booleanPreferencesKey("auto_stop_music_on_effect")
         val LAST_ACTIVE_EFFECT_NAME = stringPreferencesKey("last_active_effect_name")
+        val INTRO_ANIMATION_SEEN = booleanPreferencesKey("intro_animation_seen")
     }
 
     val settingsFlow: Flow<StoredAppSettings> = context.dataStore.data.map { prefs ->
@@ -121,7 +123,8 @@ class SettingsRepository(private val context: Context) {
             wifiMaxUsers = (prefs[Keys.WIFI_MAX_USERS] ?: 4).coerceIn(1, 8),
             showroomAutoRotate = prefs[Keys.SHOWROOM_AUTO_ROTATE] ?: true,
             autoStopMusicOnEffect = prefs[Keys.AUTO_STOP_MUSIC_ON_EFFECT] ?: false,
-            lastActiveEffectName = prefs[Keys.LAST_ACTIVE_EFFECT_NAME]?.takeIf { it.isNotBlank() }
+            lastActiveEffectName = prefs[Keys.LAST_ACTIVE_EFFECT_NAME]?.takeIf { it.isNotBlank() },
+            introAnimationSeen = prefs[Keys.INTRO_ANIMATION_SEEN] ?: false
         )
     }
 
@@ -163,6 +166,12 @@ class SettingsRepository(private val context: Context) {
     suspend fun resetOnboarding() {
         context.dataStore.edit { prefs ->
             prefs[Keys.ONBOARDING_DONE] = false
+        }
+    }
+
+    suspend fun markIntroAnimationSeen() {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.INTRO_ANIMATION_SEEN] = true
         }
     }
 

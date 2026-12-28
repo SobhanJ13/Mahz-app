@@ -867,6 +867,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val c0 = s.pendingCh0Name.trim().ifBlank { "چراغ چپ" }
         val c1 = s.pendingCh1Name.trim().ifBlank { "چراغ راست" }
         viewModelScope.launch {
+            val alreadySeen = settingsRepo.settingsFlow.first().introAnimationSeen
             settingsRepo.saveOnboarding(
                 vehicleType = s.pendingVehicle,
                 ch0 = c0,
@@ -875,7 +876,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 carModel = s.pendingCarModel,
                 bikeModel = s.pendingBikeModel
             )
+            if (!alreadySeen) {
+                settingsRepo.markIntroAnimationSeen()
+            }
             stopAllOutputs(sendToDevice = true)
+            _uiState.update {
+                it.copy(
+                    settings = it.settings.copy(
+                        onboardingDone = true,
+                        introAnimationSeen = true
+                    ),
+                    destination = if (!alreadySeen) AppDestination.INTRO else AppDestination.MAIN
+                )
+            }
+        }
+    }
+
+    fun finishIntro() {
+        if (_uiState.value.destination == AppDestination.INTRO) {
             _uiState.update { it.copy(destination = AppDestination.MAIN) }
         }
     }

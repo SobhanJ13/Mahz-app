@@ -104,6 +104,7 @@ import com.example.ui.screens.BuilderTab
 import com.example.ui.screens.ChannelNamingScreen
 import com.example.ui.screens.ConnectionScreen
 import com.example.ui.screens.EffectsTab
+import com.example.ui.screens.IntroAnimationScreen
 import com.example.ui.screens.MusicTab
 import com.example.ui.screens.OnboardingBottomStepper
 import com.example.ui.screens.SettingsTab
@@ -126,11 +127,12 @@ class MainActivity : ComponentActivity() {
             val viewModel: MainViewModel = viewModel()
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val systemDark = isSystemInDarkTheme()
-            val useDark = when (uiState.settings.themeMode) {
-                com.example.model.ThemeMode.DARK -> true
-                com.example.model.ThemeMode.LIGHT -> false
-                com.example.model.ThemeMode.SYSTEM -> systemDark
-            }
+            val useDark = uiState.destination == AppDestination.INTRO ||
+                when (uiState.settings.themeMode) {
+                    com.example.model.ThemeMode.DARK -> true
+                    com.example.model.ThemeMode.LIGHT -> false
+                    com.example.model.ThemeMode.SYSTEM -> systemDark
+                }
 
             DisposableEffect(useDark) {
                 enableEdgeToEdge(
@@ -228,6 +230,11 @@ private fun MahzRootApp(
 
     if (uiState.destination == AppDestination.SPLASH) {
         SplashScreen(onSkip = viewModel::skipSplash)
+        return
+    }
+
+    if (uiState.destination == AppDestination.INTRO) {
+        IntroAnimationScreen(onFinished = viewModel::finishIntro)
         return
     }
 
@@ -440,7 +447,8 @@ private fun MahzRootApp(
                                     onToggleShowroomFullscreen = { isShowroomFullscreen = !isShowroomFullscreen }
                                 )
 
-                                AppDestination.SPLASH -> Unit
+                                AppDestination.SPLASH,
+                                AppDestination.INTRO -> Unit
                             }
                         }
                     }
