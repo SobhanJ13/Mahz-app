@@ -70,7 +70,13 @@ data class ActiveEffectPattern(
     val originElapsedMs: Long
 )
 
+enum class BuilderSubTab(val labelFa: String) {
+    STRUCTURE("ساختار افکت"),
+    COMBO("ساخت افکت ترکیبی")
+}
+
 data class BuilderState(
+    val subTab: BuilderSubTab = BuilderSubTab.STRUCTURE,
     val editingEffectId: Long = 0L,
     val effectName: String = "",
     val steps: List<EffectStep> = listOf(
@@ -138,6 +144,8 @@ data class MainUiState(
     val snackbarMessage: String? = null
 )
 
+private const val PREVIEW_EDIT_LOCK_MSG = "اول پیش‌نمایش را غیرفعال کنید، بعد ویرایش کنید"
+
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val appContext = application.applicationContext
     private val db = KitDatabase.getInstance(appContext)
@@ -171,6 +179,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     @Volatile private var desiredMusicCh1: Boolean = false
     @Volatile private var deviceFxLoopActive: Boolean = false
     @Volatile private var hasPlayedInitialHandshake: Boolean = false
+    @Volatile private var sessionRepeatOne: Boolean = false
     private var isDevicePairedOnline: Boolean = false
     private var effectSessionId: Long = 0L
     private var lastSentCh0: Boolean? = null
@@ -338,20 +347,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun observePersistence() {
         viewModelScope.launch {
             settingsRepo.settingsFlow.collect { stored ->
+                val effectiveMusic = stored.musicSettings.copy(repeatOne = sessionRepeatOne)
+                val effectiveStored = stored.copy(musicSettings = effectiveMusic)
                 _uiState.update { state ->
                     val inOnboarding = state.destination == AppDestination.VEHICLE_PICK ||
                         state.destination == AppDestination.VEHICLE_MODEL ||
                         state.destination == AppDestination.CHANNEL_NAME
                     state.copy(
-                        settings = stored,
-                        showroomLight = state.showroomLight.copy(autoRotate = stored.showroomAutoRotate),
-                        pendingVehicle = if (inOnboarding) state.pendingVehicle else stored.vehicleType,
-                        pendingCarModel = if (inOnboarding) state.pendingCarModel else stored.carModel,
-                        pendingBikeModel = if (inOnboarding) state.pendingBikeModel else stored.bikeModel,
-                        pendingSwapChannels = if (inOnboarding) state.pendingSwapChannels else stored.swapChannels
+                        settings = effectiveStored,
+                        showroomLight = state.showroomLight.copy(autoRotate = effectiveStored.showroomAutoRotate),
+                        pendingVehicle = if (inOnboarding) state.pendingVehicle else effectiveStored.vehicleType,
+                        pendingCarModel = if (inOnboarding) state.pendingCarModel else effectiveStored.carModel,
+                        pendingBikeModel = if (inOnboarding) state.pendingBikeModel else effectiveStored.bikeModel,
+                        pendingSwapChannels = if (inOnboarding) state.pendingSwapChannels else effectiveStored.swapChannels
                     )
                 }
-                musicEngine.updateSettings(stored.musicSettings)
+                musicEngine.updateSettings(effectiveMusic)
             }
         }
         viewModelScope.launch {
@@ -1083,14 +1094,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         composerPlayJob = null
         effectJob?.cancel()
         effectJob = null
-        _activeEffectPattern.value = null
-        _lampState.value = LampVisualState(lamp0On = false, lamp1On = false)
         effectCommandJob?.cancel()
         val sessionId = ++effectSessionId
 
         val steps = effect.steps.ifEmpty { listOf(EffectStep(true, true, 500)) }
+        val firstStep = steps[0]
         val appliedSpeed = speedForEffect(effect, isPreview = isPreview)
         val displayLabel = if (effect.name == "__composer__") "افکت ترکیبی" else "افکت «${effect.name}»"
+
+        // Reset all lights synchronously to the effect's exact first-step state before starting any timer/coroutine
+        _activeEffectPattern.value = null
+        _lampState.value = LampVisualState(lamp0On = firstStep.ch0, lamp1On = firstStep.ch1)
 
         val nextActiveName = if (isPreview) "__preview__" else effect.name
         if (!isPreview && effect.name != "__handshake__") {
@@ -1112,7 +1126,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             startEffectPreviewLoop(
                 steps = steps,
                 speedMultiplier = appliedSpeed,
-                originElapsedMs = SystemClock.elapsedRealtime()
+                originElapsedMs = SystemClock.elapsedRealtime(),
+                anchorToFirstStep = true
             )
             _uiState.update {
                 it.copy(lastCommandLog = "اجرای $displayLabel (${steps.size} مرحله) ✓")
@@ -1185,25 +1200,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun startEffectPreviewLoop(
         steps: List<EffectStep>,
         speedMultiplier: Float,
-        originElapsedMs: Long
+        originElapsedMs: Long,
+        anchorToFirstStep: Boolean = false
     ) {
         effectJob?.cancel()
         val stepDurations = steps.map { it.scaledDurationMs(speedMultiplier).toLong() }
         val cycleMs = stepDurations.sum().coerceAtLeast(20L)
 
+        // Drive both the status chips and the 3D showroom from _lampState (single source of truth)
+        // so the WebView never runs a separate out-of-phase JS timer loop.
+        _activeEffectPattern.value = null
+
         if (steps.size == 1) {
             val only = steps[0]
-            _activeEffectPattern.value = null
             _lampState.value = LampVisualState(lamp0On = only.ch0, lamp1On = only.ch1)
             effectJob = null
             return
         }
 
-        // Drive both the status chips and the 3D showroom from _lampState (single source of truth)
-        // so the WebView never runs a separate out-of-phase JS timer loop.
-        _activeEffectPattern.value = null
+        if (anchorToFirstStep) {
+            val first = steps[0]
+            _lampState.value = LampVisualState(lamp0On = first.ch0, lamp1On = first.ch1)
+        }
 
         effectJob = viewModelScope.launch(Dispatchers.Main.immediate, start = CoroutineStart.UNDISPATCHED) {
+            if (anchorToFirstStep) {
+                delay(stepDurations[0].coerceAtLeast(1L))
+            }
             while (isActive) {
                 val now = SystemClock.elapsedRealtime()
                 val elapsed = (now - originElapsedMs).coerceAtLeast(0L)
@@ -1243,7 +1266,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 activeEffectName = null,
-                builder = it.builder.copy(isPreviewing = false),
+                builder = it.builder.copy(
+                    isPreviewing = false,
+                    statusMessage = if (it.builder.statusMessage == PREVIEW_EDIT_LOCK_MSG) null else it.builder.statusMessage
+                ),
                 pendingMusicConflict = null
             )
         }
@@ -1640,6 +1666,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         effectJob?.cancel()
         effectJob = null
         _activeEffectPattern.value = null
+        val firstStep = items.first().scaledSteps.firstOrNull() ?: EffectStep(true, true, 500)
+        _lampState.value = LampVisualState(lamp0On = firstStep.ch0, lamp1On = firstStep.ch1)
         effectCommandJob?.cancel()
         val sessionId = ++effectSessionId
         val appliedSpeed = 1.0f
@@ -1695,7 +1723,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     else " · ${EffectSequenceItem.formatSpeedLabel(item.safeSpeed)}"
                     it.copy(lastCommandLog = "اجرای ترکیبی: ${item.effect.name} (${item.safeRepeat}×$speedSuffix) ✓")
                 }
-                startEffectPreviewLoop(steps, appliedSpeed, originMs)
+                startEffectPreviewLoop(steps, appliedSpeed, originMs, anchorToFirstStep = demo)
 
                 val segmentMs = (steps.sumOf { it.scaledDurationMs(appliedSpeed) }.toLong() * item.safeRepeat)
                     .coerceAtLeast(40L)
@@ -1736,11 +1764,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // --- Custom Effect Builder ---
 
+    fun setBuilderSubTab(subTab: BuilderSubTab) {
+        _uiState.update { it.copy(builder = it.builder.copy(subTab = subTab)) }
+    }
+
+    fun notifyBuilderPreviewLocked() {
+        _uiState.update { state ->
+            state.copy(
+                builder = state.builder.copy(statusMessage = PREVIEW_EDIT_LOCK_MSG),
+                snackbarMessage = PREVIEW_EDIT_LOCK_MSG
+            )
+        }
+    }
+
     fun setBuilderName(name: String) {
+        if (_uiState.value.builder.isPreviewing) {
+            notifyBuilderPreviewLocked()
+            return
+        }
         _uiState.update { it.copy(builder = it.builder.copy(effectName = name, statusMessage = null)) }
     }
 
     fun toggleBuilderStepChannel(index: Int, channel: Int) {
+        if (_uiState.value.builder.isPreviewing) {
+            notifyBuilderPreviewLocked()
+            return
+        }
         _uiState.update { state ->
             val steps = state.builder.steps.toMutableList()
             if (index in steps.indices) {
@@ -1753,6 +1802,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateBuilderStepDuration(index: Int, durationMs: Int) {
+        if (_uiState.value.builder.isPreviewing) {
+            notifyBuilderPreviewLocked()
+            return
+        }
         _uiState.update { state ->
             val steps = state.builder.steps.toMutableList()
             if (index in steps.indices) {
@@ -1764,6 +1817,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun addBuilderStep() {
+        if (_uiState.value.builder.isPreviewing) {
+            notifyBuilderPreviewLocked()
+            return
+        }
         _uiState.update { state ->
             val last = state.builder.steps.lastOrNull() ?: EffectStep(true, false, 300)
             val newStep = EffectStep(ch0 = !last.ch0, ch1 = !last.ch1, durationMs = 400)
@@ -1773,6 +1830,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun duplicateBuilderStep(index: Int) {
+        if (_uiState.value.builder.isPreviewing) {
+            notifyBuilderPreviewLocked()
+            return
+        }
         _uiState.update { state ->
             val steps = state.builder.steps.toMutableList()
             if (index in steps.indices && steps.size < 40) {
@@ -1784,6 +1845,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun removeBuilderStep(index: Int) {
+        if (_uiState.value.builder.isPreviewing) {
+            notifyBuilderPreviewLocked()
+            return
+        }
         _uiState.update { state ->
             if (state.builder.steps.size <= 1) return@update state
             val steps = state.builder.steps.toMutableList()
@@ -1794,6 +1859,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearBuilderSteps() {
+        if (_uiState.value.builder.isPreviewing) {
+            notifyBuilderPreviewLocked()
+            return
+        }
         builderPreviewRestartJob?.cancel()
         if (_uiState.value.builder.isPreviewing) {
             stopAllOutputs(sendToDevice = true)
@@ -1810,6 +1879,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun loadEffectIntoBuilder(effect: LightEffect) {
+        if (_uiState.value.builder.isPreviewing) {
+            notifyBuilderPreviewLocked()
+            return
+        }
         if (_uiState.value.activeEffectName == effect.name && !_uiState.value.builder.isPreviewing) {
             _uiState.update { it.copy(snackbarMessage = "اول افکت را متوقف کنید") }
             return
@@ -2532,9 +2605,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateMusicSettings(transform: (MusicSettings) -> MusicSettings) {
         val updated = transform(_uiState.value.settings.musicSettings)
+        sessionRepeatOne = updated.repeatOne
+        _uiState.update { state ->
+            state.copy(settings = state.settings.copy(musicSettings = updated))
+        }
         musicEngine.updateSettings(updated)
         viewModelScope.launch {
-            settingsRepo.saveMusicSettings(updated)
+            settingsRepo.saveMusicSettings(updated.copy(repeatOne = false))
         }
     }
 

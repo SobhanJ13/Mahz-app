@@ -14,12 +14,15 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -50,6 +53,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.AutoAwesome
@@ -58,8 +63,11 @@ import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
@@ -71,6 +79,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -88,11 +97,17 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import kotlin.random.Random
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -245,6 +260,7 @@ private fun MahzRootApp(
     }
 
     var isShowroomFullscreen by rememberSaveable { mutableStateOf(false) }
+    var activeMahzMessage by remember { mutableStateOf<MahzSafetyMessage?>(null) }
     val supports3DShowroom = uiState.settings.vehicleType == VehicleType.CAR ||
         uiState.settings.bikeModel.is3D
     val isCarMainFullscreen = isShowroomFullscreen &&
@@ -259,6 +275,13 @@ private fun MahzRootApp(
 
     BackHandler(enabled = isCarMainFullscreen) {
         isShowroomFullscreen = false
+    }
+
+    activeMahzMessage?.let { message ->
+        MahzSafetyMessageDialog(
+            message = message,
+            onDismiss = { activeMahzMessage = null }
+        )
     }
 
     BoxWithConstraints(
@@ -286,6 +309,9 @@ private fun MahzRootApp(
                         connectionMode = uiState.connectionMode,
                         demoMode = uiState.demoMode,
                         latencyMs = uiState.lastLatencyMs,
+                        onLogoClick = {
+                            activeMahzMessage = MahzSafetyMessages[Random.nextInt(MahzSafetyMessages.size)]
+                        },
                         onBadgeClick = {
                             if (uiState.destination == AppDestination.MAIN) {
                                 viewModel.selectTab(MainTab.SETTINGS)
@@ -740,28 +766,23 @@ private fun MainDashboardContent(
                         activeEffectName = uiState.activeEffectName,
                         effectSpeeds = uiState.settings.effectSpeeds,
                         customEffects = uiState.customEffects,
-                        composerItems = uiState.composerItems,
                         onToggleEffect = viewModel::toggleOrRunEffect,
                         onEditEffect = viewModel::loadEffectIntoBuilder,
                         onDeleteCustomEffect = viewModel::deleteCustomEffect,
                         onManualChannel = viewModel::toggleManualChannel,
                         onToggleBoth = viewModel::toggleBothManual,
                         onStopAll = { viewModel.stopAllOutputs(sendToDevice = true) },
-                        onEffectSpeedChange = viewModel::setEffectSpeed,
-                        onAddComposerItem = viewModel::addComposerItem,
-                        onUpdateComposerItemRepeat = viewModel::updateComposerItemRepeat,
-                        onCycleComposerItemSpeed = viewModel::cycleComposerItemSpeed,
-                        onMoveComposerItem = viewModel::moveComposerItem,
-                        onRemoveComposerItem = viewModel::removeComposerItem,
-                        onClearComposer = viewModel::clearComposer,
-                        onTogglePlayComposer = viewModel::toggleRunComposer,
-                        onSaveComposer = viewModel::saveComposerAsCustomEffect
+                        onEffectSpeedChange = viewModel::setEffectSpeed
                     )
 
                     MainTab.BUILDER -> BuilderTab(
                         builder = uiState.builder,
                         ch0Name = uiState.settings.channel0Name,
                         ch1Name = uiState.settings.channel1Name,
+                        customEffects = uiState.customEffects,
+                        activeEffectName = uiState.activeEffectName,
+                        composerItems = uiState.composerItems,
+                        onSelectSubTab = viewModel::setBuilderSubTab,
                         onNameChange = viewModel::setBuilderName,
                         onToggleStepChannel = viewModel::toggleBuilderStepChannel,
                         onUpdateDuration = viewModel::updateBuilderStepDuration,
@@ -770,7 +791,16 @@ private fun MainDashboardContent(
                         onRemoveStep = viewModel::removeBuilderStep,
                         onClearSteps = viewModel::clearBuilderSteps,
                         onTogglePreview = viewModel::toggleBuilderPreview,
-                        onSaveEffect = viewModel::saveBuilderEffect
+                        onSaveEffect = viewModel::saveBuilderEffect,
+                        onAddComposerItem = viewModel::addComposerItem,
+                        onUpdateComposerItemRepeat = viewModel::updateComposerItemRepeat,
+                        onCycleComposerItemSpeed = viewModel::cycleComposerItemSpeed,
+                        onMoveComposerItem = viewModel::moveComposerItem,
+                        onRemoveComposerItem = viewModel::removeComposerItem,
+                        onClearComposer = viewModel::clearComposer,
+                        onTogglePlayComposer = viewModel::toggleRunComposer,
+                        onSaveComposer = viewModel::saveComposerAsCustomEffect,
+                        onPreviewBlocked = viewModel::notifyBuilderPreviewLocked
                     )
 
                     MainTab.MUSIC -> {
@@ -850,11 +880,209 @@ private fun MainDashboardContent(
     }
 }
 
+private data class MahzSafetyMessage(
+    val body: String,
+    val signature: String = "شکارچی MAHZ | برای خاص بودن"
+)
+
+private val MahzSafetyMessages = listOf(
+    MahzSafetyMessage(
+        body = "مراقب خودت و عزیزانت باش!\nممنون که شکارچی MAHZ رو انتخاب کردی.\nیادت باشه زیبایی ماشین به جذابیتشه، اما ارزش تو خیلی بیشتر از ماشینته. توی جاده با احتیاط رانندگی کن و همیشه سالم به مقصد برس."
+    ),
+    MahzSafetyMessage(
+        body = "ممنون که شکارچی MAHZ رو انتخاب کردی.\nتو جاده مراقب خودت باش؛\nهیچ افکتی زیباتر از سلامتی تو نیست."
+    )
+)
+
+@Composable
+private fun MahzSafetyMessageDialog(
+    message: MahzSafetyMessage,
+    onDismiss: () -> Unit
+) {
+    val tokens = LocalCockpitTokens.current
+    var visible by remember(message) { mutableStateOf(false) }
+
+    LaunchedEffect(message) {
+        visible = true
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                AnimatedVisibility(
+                    visible = visible,
+                    enter = fadeIn(tween(220)) + scaleIn(
+                        initialScale = 0.90f,
+                        animationSpec = tween(280, easing = FastOutSlowInEasing)
+                    )
+                ) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 380.dp)
+                            .testTag("mahz_message_dialog"),
+                        shape = RoundedCornerShape(26.dp),
+                        color = Color.Transparent,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        border = BorderStroke(
+                            width = 1.2.dp,
+                            brush = Brush.linearGradient(
+                                listOf(
+                                    LedCyan.copy(alpha = 0.6f),
+                                    LedAmber.copy(alpha = 0.5f)
+                                )
+                            )
+                        ),
+                        shadowElevation = 16.dp
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(tokens.cardGlassTop, tokens.cardGlassBottom)
+                                    )
+                                )
+                        ) {
+                            // Subtle top LED accent ribbon
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(4.dp)
+                                    .background(
+                                        Brush.horizontalGradient(listOf(LedCyan, LedAmber))
+                                    )
+                            )
+
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 20.dp)
+                            ) {
+                                IconButton(
+                                    onClick = onDismiss,
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .testTag("mahz_message_close_icon")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "بستن",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(54.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                Brush.linearGradient(
+                                                    listOf(
+                                                        LedCyan.copy(alpha = 0.20f),
+                                                        LedAmber.copy(alpha = 0.20f)
+                                                    )
+                                                )
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Favorite,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.secondary,
+                                            modifier = Modifier.size(26.dp)
+                                        )
+                                    }
+
+                                    Spacer(modifier = Modifier.height(16.dp))
+
+                                    Text(
+                                        text = message.body,
+                                        style = MaterialTheme.typography.bodyLarge.copy(
+                                            lineHeight = 28.sp,
+                                            fontWeight = FontWeight.Medium
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+
+                                    Spacer(modifier = Modifier.height(16.dp))
+
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
+                                        modifier = Modifier.fillMaxWidth(0.7f)
+                                    )
+
+                                    Spacer(modifier = Modifier.height(12.dp))
+
+                                    Surface(
+                                        shape = RoundedCornerShape(99.dp),
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+                                    ) {
+                                        Text(
+                                            text = message.signature,
+                                            style = MaterialTheme.typography.labelLarge.copy(
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            color = MaterialTheme.colorScheme.primary,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                                        )
+                                    }
+
+                                    Spacer(modifier = Modifier.height(18.dp))
+
+                                    Button(
+                                        onClick = onDismiss,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("mahz_message_close_button"),
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.primary,
+                                            contentColor = MaterialTheme.colorScheme.onPrimary
+                                        )
+                                    ) {
+                                        Text(
+                                            text = "باشه",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun CockpitHeader(
     connectionMode: ConnectionMode,
     demoMode: Boolean,
     latencyMs: Long?,
+    onLogoClick: () -> Unit,
     onBadgeClick: () -> Unit
 ) {
     val badgeColor = when {
@@ -880,6 +1108,12 @@ private fun CockpitHeader(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .clip(RoundedCornerShape(14.dp))
+                .clickable(onClick = onLogoClick)
+                .padding(horizontal = 4.dp, vertical = 4.dp)
+                .testTag("mahz_logo_button"),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {

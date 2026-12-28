@@ -1,10 +1,15 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesomeMotion
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.PlayArrow
@@ -54,12 +60,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.model.EffectSequenceItem
 import com.example.model.EffectStep
+import com.example.model.LightEffect
+import com.example.model.PresetEffects
 import com.example.ui.BuilderState
+import com.example.ui.BuilderSubTab
 import com.example.ui.components.CockpitCard
 import com.example.ui.components.CockpitSectionTitle
+import com.example.ui.components.EffectComposerCard
 import com.example.ui.theme.LedAmber
 import com.example.ui.theme.LedCyan
 import com.example.ui.theme.StatusOffline
@@ -69,6 +81,10 @@ fun BuilderTab(
     builder: BuilderState,
     ch0Name: String,
     ch1Name: String,
+    customEffects: List<LightEffect>,
+    activeEffectName: String?,
+    composerItems: List<EffectSequenceItem>,
+    onSelectSubTab: (BuilderSubTab) -> Unit,
     onNameChange: (String) -> Unit,
     onToggleStepChannel: (Int, Int) -> Unit,
     onUpdateDuration: (Int, Int) -> Unit,
@@ -77,30 +93,138 @@ fun BuilderTab(
     onRemoveStep: (Int) -> Unit,
     onClearSteps: () -> Unit,
     onTogglePreview: () -> Unit,
-    onSaveEffect: () -> Unit
+    onSaveEffect: () -> Unit,
+    onAddComposerItem: (LightEffect, Int) -> Unit,
+    onUpdateComposerItemRepeat: (Long, Int) -> Unit,
+    onCycleComposerItemSpeed: (Long) -> Unit,
+    onMoveComposerItem: (Int, Int) -> Unit,
+    onRemoveComposerItem: (Long) -> Unit,
+    onClearComposer: () -> Unit,
+    onTogglePlayComposer: () -> Unit,
+    onSaveComposer: (String) -> Boolean,
+    onPreviewBlocked: () -> Unit = {}
 ) {
     val totalMs = builder.steps.sumOf { it.clampedDuration() }
     val hasSteps = builder.steps.isNotEmpty()
     var showClearConfirmDialog by remember { mutableStateOf(false) }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        item {
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Two-option segmented tab bar at the top
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 8.dp)
+        ) {
+            CockpitCard(
+                shape = RoundedCornerShape(16.dp),
+                contentPadding = 4.dp
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    BuilderSubTab.entries.forEach { tab ->
+                        val selected = builder.subTab == tab
+                        val accent = when (tab) {
+                            BuilderSubTab.STRUCTURE -> LedCyan
+                            BuilderSubTab.COMBO -> LedAmber
+                        }
+                        val bgColor by animateColorAsState(
+                            targetValue = if (selected) accent.copy(alpha = 0.2f) else Color.Transparent,
+                            animationSpec = tween(150),
+                            label = "builderSubTabBg"
+                        )
+                        val textColor by animateColorAsState(
+                            targetValue = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                            animationSpec = tween(150),
+                            label = "builderSubTabText"
+                        )
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onSelectSubTab(tab) }
+                                .testTag("builder_subtab_${tab.name.lowercase()}"),
+                            shape = RoundedCornerShape(12.dp),
+                            color = bgColor,
+                            border = if (selected) BorderStroke(1.dp, accent.copy(alpha = 0.55f)) else null
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = when (tab) {
+                                        BuilderSubTab.STRUCTURE -> Icons.Default.Timeline
+                                        BuilderSubTab.COMBO -> Icons.Default.AutoAwesomeMotion
+                                    },
+                                    contentDescription = null,
+                                    tint = textColor,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = tab.labelFa,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = textColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        AnimatedContent(
+            targetState = builder.subTab,
+            transitionSpec = {
+                fadeIn(tween(180)) togetherWith fadeOut(tween(140))
+            },
+            label = "builderSubTabContent",
+            modifier = Modifier.weight(1f)
+        ) { activeSubTab ->
+            when (activeSubTab) {
+                BuilderSubTab.STRUCTURE -> {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        item {
             CockpitCard(contentPadding = 14.dp) {
-                OutlinedTextField(
-                    value = builder.effectName,
-                    onValueChange = onNameChange,
-                    label = { Text("نام افکت") },
-                    placeholder = { Text("مثلاً رقص نور اسپرت") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("builder_name_input")
-                )
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    OutlinedTextField(
+                        value = builder.effectName,
+                        onValueChange = {
+                            if (builder.isPreviewing) onPreviewBlocked() else onNameChange(it)
+                        },
+                        readOnly = builder.isPreviewing,
+                        label = { Text("نام افکت") },
+                        placeholder = { Text("مثلاً رقص نور اسپرت") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("builder_name_input")
+                    )
+                    if (builder.isPreviewing) {
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = onPreviewBlocked
+                                )
+                        )
+                    }
+                }
 
                 Spacer(modifier = Modifier.height(12.dp))
 
@@ -123,7 +247,16 @@ fun BuilderTab(
                     }
                 )
                 Spacer(modifier = Modifier.height(8.dp))
-                MiniTimelineStrip(steps = builder.steps)
+                MiniTimelineStrip(
+                    steps = builder.steps,
+                    modifier = if (builder.isPreviewing) {
+                        Modifier.clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onPreviewBlocked
+                        )
+                    } else Modifier
+                )
             }
         }
 
@@ -170,6 +303,8 @@ fun BuilderTab(
                 index = index,
                 step = step,
                 canDelete = builder.steps.size > 1,
+                isPreviewing = builder.isPreviewing,
+                onPreviewBlocked = onPreviewBlocked,
                 onToggleCh0 = { onToggleStepChannel(index, 0) },
                 onToggleCh1 = { onToggleStepChannel(index, 1) },
                 onDurationChange = { onUpdateDuration(index, it) },
@@ -200,7 +335,10 @@ fun BuilderTab(
                 }
 
                 OutlinedButton(
-                    onClick = { showClearConfirmDialog = true },
+                    onClick = {
+                        if (builder.isPreviewing) onPreviewBlocked()
+                        else showClearConfirmDialog = true
+                    },
                     enabled = hasSteps,
                     modifier = Modifier
                         .height(48.dp)
@@ -299,6 +437,38 @@ fun BuilderTab(
         }
 
         item { Spacer(modifier = Modifier.height(14.dp)) }
+                    }
+                }
+
+                BuilderSubTab.COMBO -> {
+                    val allAvailable = remember(customEffects) {
+                        PresetEffects.builtIn + customEffects
+                    }
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        item {
+                            EffectComposerCard(
+                                availableEffects = allAvailable,
+                                composerItems = composerItems,
+                                isPlayingComposer = activeEffectName == "__composer__",
+                                onAddItem = onAddComposerItem,
+                                onUpdateItemRepeat = onUpdateComposerItemRepeat,
+                                onCycleItemSpeed = onCycleComposerItemSpeed,
+                                onMoveItem = onMoveComposerItem,
+                                onRemoveItem = onRemoveComposerItem,
+                                onClearAll = onClearComposer,
+                                onTogglePlay = onTogglePlayComposer,
+                                onSaveComposed = onSaveComposer
+                            )
+                        }
+                        item { Spacer(modifier = Modifier.height(14.dp)) }
+                    }
+                }
+            }
+        }
     }
 
     if (showClearConfirmDialog) {
@@ -334,6 +504,8 @@ private fun BuilderStepRow(
     index: Int,
     step: EffectStep,
     canDelete: Boolean,
+    isPreviewing: Boolean,
+    onPreviewBlocked: () -> Unit,
     onToggleCh0: () -> Unit,
     onToggleCh1: () -> Unit,
     onDurationChange: (Int) -> Unit,
@@ -382,19 +554,37 @@ private fun BuilderStepRow(
                 onClick = onToggleCh0
             )
 
-            OutlinedTextField(
-                value = durText,
-                onValueChange = { raw ->
-                    durText = raw.filter { it.isDigit() }.take(5)
-                    durText.toIntOrNull()?.let { onDurationChange(it) }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                modifier = Modifier
-                    .width(84.dp)
-                    .testTag("step_${index}_dur")
-            )
+            Box(modifier = Modifier.width(84.dp)) {
+                OutlinedTextField(
+                    value = durText,
+                    onValueChange = { raw ->
+                        if (isPreviewing) {
+                            onPreviewBlocked()
+                        } else {
+                            durText = raw.filter { it.isDigit() }.take(5)
+                            durText.toIntOrNull()?.let { onDurationChange(it) }
+                        }
+                    },
+                    readOnly = isPreviewing,
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("step_${index}_dur")
+                )
+                if (isPreviewing) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = onPreviewBlocked
+                            )
+                    )
+                }
+            }
 
             IconButton(
                 onClick = onDuplicate,
@@ -437,8 +627,12 @@ private fun BuilderStepRow(
                             else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
                         )
                         .clickable {
-                            durText = ms.toString()
-                            onDurationChange(ms)
+                            if (isPreviewing) {
+                                onPreviewBlocked()
+                            } else {
+                                durText = ms.toString()
+                                onDurationChange(ms)
+                            }
                         }
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 ) {

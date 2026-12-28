@@ -101,7 +101,6 @@ import com.example.model.PresetEffects
 import com.example.ui.LampVisualState
 import com.example.ui.components.CockpitCard
 import com.example.ui.components.CockpitSectionTitle
-import com.example.ui.components.EffectComposerCard
 import com.example.ui.components.PulsingDot
 import com.example.ui.theme.LedAmber
 import com.example.ui.theme.LedCyan
@@ -129,22 +128,13 @@ fun EffectsTab(
     activeEffectName: String?,
     effectSpeeds: Map<Long, Float>,
     customEffects: List<LightEffect>,
-    composerItems: List<EffectSequenceItem>,
     onToggleEffect: (LightEffect) -> Unit,
     onEditEffect: (LightEffect) -> Unit,
     onDeleteCustomEffect: (LightEffect) -> Unit,
     onManualChannel: (Int) -> Unit,
     onToggleBoth: () -> Unit,
     onStopAll: () -> Unit,
-    onEffectSpeedChange: (LightEffect, Float) -> Unit,
-    onAddComposerItem: (LightEffect, Int) -> Unit,
-    onUpdateComposerItemRepeat: (Long, Int) -> Unit,
-    onCycleComposerItemSpeed: (Long) -> Unit,
-    onMoveComposerItem: (Int, Int) -> Unit,
-    onRemoveComposerItem: (Long) -> Unit,
-    onClearComposer: () -> Unit,
-    onTogglePlayComposer: () -> Unit,
-    onSaveComposer: (String) -> Boolean
+    onEffectSpeedChange: (LightEffect, Float) -> Unit
 ) {
     val presetCategories = remember {
         listOf("همه") + PresetEffects.builtIn.map { it.category }.distinct()
@@ -183,7 +173,7 @@ fun EffectsTab(
     val hasRealActiveEffect = activeEffectName != null &&
         activeEffectName != "__handshake__" &&
         activeEffectName != "__preview__"
-    val searchHeaderItemIndex = if (hasRealActiveEffect) 3 else 2
+    val searchHeaderItemIndex = if (hasRealActiveEffect) 2 else 1
 
     LaunchedEffect(isSearchFocused, hasRealActiveEffect) {
         if (!isSearchFocused) return@LaunchedEffect
@@ -350,26 +340,6 @@ fun EffectsTab(
                     }
                 }
             }
-        }
-
-        // Effect Sequence Composer
-        item {
-            val allAvailable = remember(customEffects) {
-                PresetEffects.builtIn + customEffects
-            }
-            EffectComposerCard(
-                availableEffects = allAvailable,
-                composerItems = composerItems,
-                isPlayingComposer = activeEffectName == "__composer__",
-                onAddItem = onAddComposerItem,
-                onUpdateItemRepeat = onUpdateComposerItemRepeat,
-                onCycleItemSpeed = onCycleComposerItemSpeed,
-                onMoveItem = onMoveComposerItem,
-                onRemoveItem = onRemoveComposerItem,
-                onClearAll = onClearComposer,
-                onTogglePlay = onTogglePlayComposer,
-                onSaveComposed = onSaveComposer
-            )
         }
 
         // Compact Effects Hub Header: Title + Inline Search + Segmented Scope + Category Strip
