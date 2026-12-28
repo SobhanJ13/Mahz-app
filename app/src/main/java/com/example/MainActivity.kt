@@ -31,10 +31,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -70,6 +73,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -81,7 +85,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -326,6 +332,8 @@ private fun MahzRootApp(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding)
+                    .imePadding()
             ) {
                 if (useSideRail) {
                     NavigationRail(
@@ -689,18 +697,34 @@ private fun MainDashboardContent(
     isShowroomFullscreen: Boolean,
     onToggleShowroomFullscreen: () -> Unit
 ) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        // Persistent Live Vehicle LED Stage (kept in same tree slot so 3D WebGL never reloads)
-        LiveVehicleStageBanner(
-            uiState = uiState,
-            viewModel = viewModel,
-            isFullscreen = isShowroomFullscreen,
-            onToggleFullscreen = onToggleShowroomFullscreen,
-            modifier = if (isShowroomFullscreen) Modifier.weight(1f).fillMaxWidth() else Modifier.fillMaxWidth()
-        )
+    val density = LocalDensity.current
+    val imeInsets = WindowInsets.ime
+    val isImeVisible by remember(imeInsets, density) {
+        derivedStateOf { imeInsets.getBottom(density) > 0 }
+    }
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val collapseStageForIme = isImeVisible && !isShowroomFullscreen && maxHeight < 560.dp
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Persistent Live Vehicle LED Stage (kept in same tree slot so 3D WebGL never reloads)
+            LiveVehicleStageBanner(
+                uiState = uiState,
+                viewModel = viewModel,
+                isFullscreen = isShowroomFullscreen,
+                onToggleFullscreen = onToggleShowroomFullscreen,
+                modifier = when {
+                    isShowroomFullscreen -> Modifier.weight(1f).fillMaxWidth()
+                    collapseStageForIme -> Modifier
+                        .fillMaxWidth()
+                        .layout { measurable, constraints ->
+                            measurable.measure(constraints)
+                            layout(0, 0) {}
+                        }
+                    else -> Modifier.fillMaxWidth()
+                }
+            )
 
-        if (!isShowroomFullscreen) {
-            Box(modifier = Modifier.weight(1f)) {
+            if (!isShowroomFullscreen) {
+                Box(modifier = Modifier.weight(1f)) {
                 AnimatedContent(
                     targetState = uiState.activeTab,
                     transitionSpec = {
@@ -822,6 +846,7 @@ private fun MainDashboardContent(
             }
             }
         }
+    }
     }
 }
 

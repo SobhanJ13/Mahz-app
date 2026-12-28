@@ -888,8 +888,6 @@ tr.is-highlight > :last-child { box-shadow: 12px 0 var(--fill-tertiary); }
         position: absolute; left: 50%; top: 50%; width: 120%; aspect-ratio: 1; transform: translate(-50%, -48%); z-index: -1;
         background: radial-gradient(circle, rgba(150,20,40,.32) 0%, rgba(80,10,30,.12) 35%, transparent 62%);
       }
-      .x-title .bar { position: absolute; bottom: 9.5%; left: 50%; width: 40%; height: 4px; transform: translateX(-50%); border-radius: 4px; background: rgba(255,255,255,.08); overflow: hidden; }
-      .x-title .bar i { position: absolute; top: 0; bottom: 0; width: 22%; border-radius: 4px; background: #19c9ff; box-shadow: 0 0 10px #19c9ff; left: 0; }
       @media (prefers-reduced-motion: reduce) { .x-btn { transition: none; } }
     </style>
   </head>
@@ -898,153 +896,10 @@ tr.is-highlight > :last-child { box-shadow: 12px 0 var(--fill-tertiary); }
       <div class="x-loading" id="loading">در حال بارگذاری…</div>
       <div class="x-fade" id="fade" style="background:radial-gradient(ellipse at 50% 45%,#161d2a 0%,#0d121b 55%,#090c12 100%)"></div>
       <div class="x-fade" id="flash" style="background:#fff;z-index:2"></div>
-      <div class="x-title" id="title" dir="ltr" lang="en"><div class="halo"></div><div class="w">MAHZ</div><div class="ln" id="tln"></div><div class="tag" id="ttag" dir="rtl" lang="fa">برای خاص بودن</div><div class="bar"><i id="tbar"></i></div></div>
+      <div class="x-title" id="title" dir="ltr" lang="en"><div class="halo"></div><div class="w">MAHZ</div><div class="ln" id="tln"></div><div class="tag" id="ttag" dir="rtl" lang="fa">برای خاص بودن</div></div>
       <button class="x-btn x-skip" id="skip" type="button">رد کردن</button>
       <div id="replay" hidden></div>
     </div>
-    <script>
-/* Page behaviors for Hark's component library: the nav, the theme toggle, tables and images. style-gates: data */
-(function () {
-  "use strict";
-  var doc = document, root = doc.documentElement;
-  root.classList.add("js");
-  var LOGO = '<svg width="SIZE" height="SIZE" viewBox="0 0 36 36" fill="none" aria-hidden="true"><path fill="currentColor" d="M25.096 30c-.072 0-.12-.048-.168-.12-4.776-6.384-12.216-10.8-20.736-11.688C4.048 18.168 4 18.096 4 18s.048-.168.192-.192c8.52-.888 15.96-5.304 20.736-11.688.048-.072.096-.12.168-.12s.096.024.168.072A15.02 15.02 0 0 1 31.12 18a15.02 15.02 0 0 1-5.856 11.928c-.072.048-.096.072-.168.072"/></svg>';
-
-  function esc(s) {
-    return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) {
-      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
-    });
-  }
-  function each(a, f) { return (a || []).map(f).join(""); }
-  function navLink(s) { return '<a href="#' + esc(s.id) + '" data-for="' + esc(s.id) + '">' + esc(s.getAttribute("data-nav")) + "</a>"; }
-  // A section the page hides (an owner-only one, until the app says who is reading) drops out of
-  // the nav, and comes back when the page shows it. The link's own display is set, since .seg a sets one.
-  function syncNav() {
-    [].slice.call(doc.querySelectorAll("a[data-for]")).forEach(function (a) {
-      var s = doc.getElementById(a.getAttribute("data-for"));
-      a.style.display = s && s.closest("[hidden]") ? "none" : "";
-    });
-  }
-  function autoNav() {
-    var sections = [].slice.call(doc.querySelectorAll("section[data-nav]"));
-    var header = doc.querySelector("header.nav[data-auto]");
-    if (header) {
-      header.innerHTML = '<nav class="seg" aria-label="Sections">' + each(sections, navLink) + "</nav>" +
-        '<button class="theme-btn" id="theme-btn" type="button" aria-label="Switch to dark theme"></button>';
-    }
-    [].slice.call(doc.querySelectorAll(".foot nav[data-auto]")).forEach(function (n) {
-      n.innerHTML = '<a href="#top">Top</a>' + each(sections, navLink);
-    });
-    syncNav();
-    if (sections.length && window.MutationObserver) {
-      new MutationObserver(syncNav).observe(doc.body, { attributes: true, attributeFilter: ["hidden"], subtree: true });
-    }
-    [].slice.call(doc.querySelectorAll(".table-wrap table")).forEach(function (t) {
-      var names = [].map.call(t.querySelectorAll("thead th"), function (th) { return th.textContent.trim(); });
-      [].slice.call(t.querySelectorAll("tbody tr")).forEach(function (tr) {
-        [].slice.call(tr.children).forEach(function (c, i) {
-          if (c.tagName !== "TD") return;
-          if (!c.textContent.trim() && !c.querySelector("img, svg")) c.classList.add("is-empty");
-          else if (names[i] && !c.hasAttribute("data-label")) c.setAttribute("data-label", names[i]);
-        });
-      });
-    });
-    [].slice.call(doc.querySelectorAll(".compare table")).forEach(function (t) {
-      t.parentNode.style.setProperty("--compare-cols", t.querySelectorAll("thead th").length);
-      [].slice.call(t.querySelectorAll(".compare__media .chip")).forEach(function (chip) {
-        chip.closest("th").appendChild(chip);
-      });
-      [].slice.call(t.querySelectorAll("tbody tr")).forEach(function (tr) {
-        var head = tr.querySelector("th"), label = head ? head.textContent.trim() : "";
-        [].slice.call(tr.querySelectorAll("td")).forEach(function (td) {
-          if (label && !td.hasAttribute("data-label")) td.setAttribute("data-label", label);
-        });
-      });
-    });
-    [].slice.call(doc.querySelectorAll(".step__figure img, .band img")).forEach(function (im) {
-      var mark = function () { if (im.naturalHeight > im.naturalWidth) im.parentNode.classList.add("is-portrait"); };
-      if (im.complete) mark(); else im.addEventListener("load", mark);
-    });
-    [].slice.call(doc.querySelectorAll(".hark-mark:empty")).forEach(function (m) { m.innerHTML = LOGO.replace(/SIZE/g, m.getAttribute("data-size") || "20"); });
-  }
-
-  // Gives each day of plans a toggle and opens the first day. hark-trip.css shows the toggle, and
-  // closes the other days, only on a phone.
-  function dayToggles() {
-    [].slice.call(doc.querySelectorAll(".timeline > li")).forEach(function (day, i) {
-      var what = day.querySelector(".timeline__what");
-      if (!what || !what.querySelector(".plan") || what.querySelector(".day__toggle")) return;
-      var btn = doc.createElement("button");
-      btn.type = "button";
-      btn.className = "day__toggle";
-      var label = function () {
-        var open = day.classList.contains("is-open");
-        btn.textContent = open ? "Hide details" : "Show details";
-        btn.setAttribute("aria-expanded", open ? "true" : "false");
-      };
-      if (i === 0) day.classList.add("is-open");
-      btn.addEventListener("click", function () { day.classList.toggle("is-open"); label(); });
-      label();
-      what.appendChild(btn);
-    });
-  }
-
-  function behaviors() {
-    var reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    var btn = doc.getElementById("theme-btn"), mq = window.matchMedia("(prefers-color-scheme: dark)");
-    try { var saved = localStorage.getItem("hark-theme"); if (saved === "light" || saved === "dark") root.setAttribute("data-theme", saved); } catch (e) { /* storage blocked: follow the system theme */ }
-    function current() { var t = root.getAttribute("data-theme"); return t === "light" || t === "dark" ? t : (mq.matches ? "dark" : "light"); }
-    function label() { if (btn) btn.setAttribute("aria-label", current() === "dark" ? "Switch to light theme" : "Switch to dark theme"); }
-    if (btn) btn.addEventListener("click", function () {
-      var next = current() === "dark" ? "light" : "dark";
-      root.setAttribute("data-theme", next);
-      try { localStorage.setItem("hark-theme", next); } catch (e) { /* storage blocked: the choice lasts this visit */ }
-      label();
-    });
-    label();
-
-    var seg = doc.querySelector(".seg");
-    if (seg) {
-      var links = [].slice.call(seg.querySelectorAll("a"));
-      var targets = links.map(function (a) { return doc.getElementById(a.getAttribute("href").slice(1)); });
-      var active = -2;
-      var reveal = function (i) {
-        if (i < 0) return;
-        var a = links[i];
-        var l = a.offsetLeft - 8, r = a.offsetLeft + a.offsetWidth + 8;
-        if (l < seg.scrollLeft || r > seg.scrollLeft + seg.clientWidth) seg.scrollTo({ left: l, behavior: reduce ? "auto" : "smooth" });
-      };
-      var sync = function (force) {
-        var line = window.innerHeight * 0.32, cur = -1;
-        targets.forEach(function (t, i) { if (t && !t.closest("[hidden]") && t.getBoundingClientRect().top <= line) cur = i; });
-        if (cur === active && !force) return;
-        active = cur;
-        links.forEach(function (a, i) { if (i === cur) a.setAttribute("aria-current", "true"); else a.removeAttribute("aria-current"); });
-        reveal(cur);
-      };
-      var ticking = false;
-      window.addEventListener("scroll", function () {
-        if (ticking) return; ticking = true;
-        window.requestAnimationFrame(function () { sync(false); ticking = false; });
-      }, { passive: true });
-      window.addEventListener("resize", function () { sync(true); }, { passive: true });
-      if (window.MutationObserver) new MutationObserver(function () { sync(true); }).observe(doc.body, { attributes: true, attributeFilter: ["hidden"], subtree: true });
-      if (doc.fonts && doc.fonts.ready) doc.fonts.ready.then(function () { sync(true); });
-      sync(true);
-    }
-
-  }
-
-  function start() {
-    autoNav();
-    dayToggles();
-    behaviors();
-  }
-  if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", start);
-  else start();
-})();
-
-</script>
     <script src="/assets/showroom/three/three.min.js"></script>
     <script src="/assets/showroom/three/GLTFLoader.js"></script>
     <script src="/assets/showroom/three/meshopt_decoder.js"></script>
@@ -1114,19 +969,20 @@ tr.is-highlight > :last-child { box-shadow: 12px 0 var(--fill-tertiary); }
   try {
     const tc = document.createElement("canvas");
     if (!window.WebGLRenderingContext || !(tc.getContext("webgl2") || tc.getContext("webgl"))) throw new Error("no webgl");
-    renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" }); }
+    renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: "high-performance" }); }
   catch (e) {
     $("loading").textContent = "این دستگاه نمایش سه‌بعدی را پشتیبانی نمی‌کند";
     $("skip").addEventListener("click", () => { showEnd(); $("skip").hidden = true; __notifyDone(); }); setTimeout(__notifyDone, 3500);
     return;
   }
-  function getTargetDpr(w, h) {
-    const raw = Math.min(window.devicePixelRatio || 1, 2);
-    const maxDpr = Math.min(raw, 1.75);
-    const budgetDpr = Math.sqrt(680000 / Math.max(1, w * h));
-    return Math.max(1.0, Math.min(maxDpr, budgetDpr));
+  const rawDpr = window.devicePixelRatio || 1;
+  const startDpr = rawDpr > 2 ? 1.0 : Math.min(rawDpr, 1.5);
+  const dprLevels = startDpr > 1.05 ? [startDpr, 1.0, 0.75] : [startDpr, 0.75];
+  let qLevel = 0;
+  function getTargetDpr() {
+    return dprLevels[qLevel];
   }
-  renderer.setPixelRatio(getTargetDpr(stage.clientWidth || 360, stage.clientHeight || 640));
+  renderer.setPixelRatio(getTargetDpr());
   renderer.shadowMap.enabled = false;
   // ACES + sRGB are applied in the final composer pass (the scene renders to an HDR target first)
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 0.9;
@@ -1183,7 +1039,7 @@ tr.is-highlight > :last-child { box-shadow: 12px 0 var(--fill-tertiary); }
     const w = stage.clientWidth, h = stage.clientHeight;
     if (!w || !h) return;
     syncTopInset();
-    const dpr = getTargetDpr(w, h);
+    const dpr = getTargetDpr();
     renderer.setPixelRatio(dpr);
     renderer.setSize(w, h, false);
     composer.setPixelRatio(dpr);
@@ -1191,6 +1047,10 @@ tr.is-highlight > :last-child { box-shadow: 12px 0 var(--fill-tertiary); }
     camera.aspect = w / h;
     applyCameraFov(_lastBaseFov);
     camera.updateProjectionMatrix();
+  }
+  function applyQuality() {
+    bloom.enabled = qLevel < dprLevels.length - 1;
+    resize();
   }
   __ro = new ResizeObserver(resize); __ro.observe(stage); resize();
 
@@ -1391,7 +1251,7 @@ tr.is-highlight > :last-child { box-shadow: 12px 0 var(--fill-tertiary); }
       ].join("\n"));
   };
   function renderReflection() {
-    const w = Math.max(2, (rt.width * 0.35) | 0), h = Math.max(2, (rt.height * 0.35) | 0);
+    const w = Math.max(2, (rt.width * 0.25) | 0), h = Math.max(2, (rt.height * 0.25) | 0);
     if (reflRT.width !== w || reflRT.height !== h) reflRT.setSize(w, h);
     camera.updateMatrixWorld();
     _d.set(0, 0, -1).applyQuaternion(camera.quaternion); _u.set(0, 1, 0).applyQuaternion(camera.quaternion);
@@ -1476,7 +1336,7 @@ tr.is-highlight > :last-child { box-shadow: 12px 0 var(--fill-tertiary); }
     return new THREE.Mesh(new THREE.LatheGeometry(pts, 40), mat || skin);
   }
   let parsGlass = [], blinkers = [], parsX = -5.25, pars, pride, parsTail = [], parsTailMats = [], parsTailSpots = [], prideHead = [], prideHeadMats = [], prideSpots = [];
-  let parsTires = [], prideTires = [], face, eyes = [], driver, traffic = [], realHead = null, body = null;
+  let parsTires = [], prideTires = [], face, eyes = [], driver, traffic = [], realHead = null, body = null, lastBodyCover = -1;
   let parsHeadSpots = [], prideCones = [], prideFlare = [], parsTailHalo = [], tailPool, headPools = [], faceLight;
   const WARM = 0xffe4bc;
   // red/white wash between the cars: lights the road and the Pride's hood and windshield
@@ -1832,7 +1692,6 @@ tr.is-highlight > :last-child { box-shadow: 12px 0 var(--fill-tertiary); }
       // a visor over the eyes: palm out and tilted down, fingers across the forehead
       arm.hand.position.copy(_pw); arm.hand.rotation.set(-0.55 * h, 0, k * 1.5 * h);
     };
-    let lastBodyCover = -1;
     driver = (t) => {
       // before: a smug grin while he tailgates; 8.55: the strobe hits, he flinches back, eyes squeezed, then shields them
       const smug = t < 8.55 ? 1 : 0, hit = ease((t - 8.55) / 0.12), cover = ease((t - 8.8) / 0.28), panic = t >= 8.9 && t < 11.8 ? 1 : 0;
@@ -1966,9 +1825,22 @@ tr.is-highlight > :last-child { box-shadow: 12px 0 var(--fill-tertiary); }
     }
     scene.add(pars, pride);
     if (__disposed || __told) { if (__cleanupFn) __cleanupFn(); return; }
+    const sk = t; reset();
+    if (sk < 13.5) {
+      update(0);
+      const prevRigVis = rig.visible, prevHandVis = hand.visible;
+      rig.visible = true; hand.visible = true;
+      dust.forEach((d) => { d.visible = true; });
+      try { renderer.compile(scene, camera); renderReflection(); composer.render(0.016); } catch (e) {}
+      rig.visible = prevRigVis; hand.visible = prevHandVis;
+      dust.forEach((d) => { d.visible = false; });
+      reset(); update(0);
+      try { renderReflection(); composer.render(0); } catch (e) {}
+    } else {
+      t = 13.5; update(0);
+    }
     const ld = $("loading"); if (ld) ld.remove();
     startAudioWhenReady();
-    const sk = t; reset(); if (sk >= 13.5) t = 13.5;
     last = performance.now();
     if (!__paused && !__disposed && !__told) __rafId = requestAnimationFrame(loop);
   }).catch((e) => { if (__disposed || __told) return; const ld = $("loading"); if (ld) ld.textContent = "بارگذاری ناموفق بود"; console.error(e); __endTimer = setTimeout(__notifyDone, 1500); });
@@ -2185,7 +2057,8 @@ tr.is-highlight > :last-child { box-shadow: 12px 0 var(--fill-tertiary); }
   let t = 0, last = 0, G = 0, parsZ = 0, prideZ = 29.3, prideX = LANE, prideV = V;
   const fade = $("fade"), flash = $("flash"), title = $("title"), replayBtn = $("replay"), q = new THREE.Quaternion(), X = V3(1, 0, 0);
   function reset() {
-    t = 0; prevT = 0; G = 0; parsZ = 0; prideZ = 29.3; prideX = LANE; prideV = V; tapped = false; drawScreen(false);
+    t = 0; prevT = 0; lastT = 0; G = 0; parsZ = 0; prideZ = 29.3; prideX = LANE; prideV = V; tapped = false; drawScreen(false);
+    lastBodyCover = -1; if (driver) driver(0);
     dust.forEach((d) => { d.visible = false; d.userData.life = 0; });
     replayBtn.hidden = true; fade.style.opacity = 0; title.style.opacity = 0;
   }
@@ -2297,7 +2170,7 @@ tr.is-highlight > :last-child { box-shadow: 12px 0 var(--fill-tertiary); }
     faceLight.intensity = on ? (cu ? 4.5 : 1.6) : (strobe && cu ? 0.25 : 0); faceLight.distance = cu ? 2.4 : 1.6; faceLight.color.set(0xf4f7ff);
     bloom.strength = BLOOM + fl * 0.15 + (strobe ? 0.05 : 0);
 
-    if (driver && (t < 3.5 || (t >= 7.8 && t < 11.8))) driver(t);
+    if (driver && (t < 3.5 || (t >= 7.8 && t < 11.85))) driver(t);
     sound(t);
 
     if (window.__sw) window.__sw.rotation.z = Math.sin(t * 0.9) * 0.05 + Math.sin(t * 2.3) * 0.015;
@@ -2349,10 +2222,9 @@ tr.is-highlight > :last-child { box-shadow: 12px 0 var(--fill-tertiary); }
     fade.style.opacity = clamp((t - 13.5) / 0.5);
     const tk = clamp((t - 13.75) / 0.5);
     title.style.opacity = tk; title.style.transform = `scale(${0.96 + 0.04 * easeOut(tk)})`;
-    const ln = document.getElementById("tln"), bar = document.getElementById("tbar");
+    const ln = document.getElementById("tln");
     if (ln) ln.style.width = (easeOut(clamp((t - 13.9) / 0.5)) * 58) + "%";
     const tg = document.getElementById("ttag"); if (tg) { const a = clamp((t - 14.15) / 0.45); tg.style.opacity = a; tg.style.transform = `translateY(${(1 - easeOut(a)) * 8}px)`; }
-    if (bar) bar.style.left = (clamp((t - 13.9) / 0.7) * 78) + "%";
     if (t >= END) replayBtn.hidden = true;
   }
 
@@ -2398,14 +2270,27 @@ tr.is-highlight > :last-child { box-shadow: 12px 0 var(--fill-tertiary); }
     } catch (e) {}
   };
 
+  let ftSum = 0, ftCount = 0, reflFrame = 0;
   function loop(now) {
     if (__told || __disposed || __paused) { __rafId = 0; return; }
     if (t >= END && !__endTimer) { __endTimer = setTimeout(__notifyDone, 1500); }
     if (window.__seekT != null) { t = window.__seekT; window.__seekT = null; }
-    const dt = Math.min(0.05, Math.max(0, (now - last) / 1000)); last = now;
+    const rawMs = Math.max(0, now - last); last = now;
+    if (qLevel < dprLevels.length - 1 && t > 0.3 && t < END && rawMs > 0 && rawMs < 250) {
+      ftSum += rawMs; ftCount++;
+      if (ftCount >= 45) {
+        const avg = ftSum / ftCount;
+        ftSum = 0; ftCount = 0;
+        if (avg > 26) { qLevel++; applyQuality(); }
+      }
+    }
+    const dt = Math.min(0.1, rawMs / 1000);
     if (t < END || replayBtn.hidden) update(dt);
     lastT = t;
-    if (fade.style.opacity < 1) { if (pars && !(t >= 3.5 && t < 5.5)) renderReflection(); composer.render(dt); }
+    if (fade.style.opacity < 1) {
+      if (pars && !(t >= 3.5 && t < 5.5) && (qLevel === 0 || (reflFrame++ & 1) === 0)) renderReflection();
+      composer.render(dt);
+    }
     if (!__told && !__disposed && !__paused) __rafId = requestAnimationFrame(loop);
   }
 })();

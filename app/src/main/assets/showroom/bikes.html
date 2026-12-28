@@ -95,7 +95,7 @@ const controls = new THREE.OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 controls.dampingFactor = 0.065;
 controls.enablePan = false;
-controls.autoRotate = true;
+controls.autoRotate = false;
 controls.autoRotateSpeed = 0.85;
 controls.minPolarAngle = 0.14;
 controls.maxPolarAngle = Math.PI / 2 - 0.025;
@@ -139,7 +139,7 @@ function goCamera(name, instant = false) {
 }
 
 let resumeTimer = null;
-let desiredAutoRotate = true;
+let desiredAutoRotate = false;
 controls.addEventListener('start', () => {
   camAnim = null;
   showAnim = null;
@@ -1253,14 +1253,37 @@ if (typeof ResizeObserver !== 'undefined') {
   window.addEventListener('resize', resize);
 }
 resize();
-setEnvironment('night');
+let initEnv = 'night';
+let initModel = null;
+try {
+  const qs = new URLSearchParams(window.location.search || '');
+  const qEnv = qs.get('env');
+  const qPaint = qs.get('paint');
+  const qSig = qs.get('signalColor');
+  const qModel = qs.get('model');
+  const qKitL = qs.get('kitL');
+  const qKitR = qs.get('kitR');
+  const qAutoRotate = qs.get('autoRotate');
+  if (qKitL === '1' || qKitL === '0') state.kitL = qKitL === '1';
+  if (qKitR === '1' || qKitR === '0') state.kitR = qKitR === '1';
+  if (qAutoRotate === '1' || qAutoRotate === '0') {
+    desiredAutoRotate = qAutoRotate === '1';
+    controls.autoRotate = desiredAutoRotate;
+  }
+  if (qEnv === 'night' || qEnv === 'sunset' || qEnv === 'day') initEnv = qEnv;
+  if (qPaint) state.paint = qPaint;
+  if (qSig === 'white' || qSig === 'yellow') state.signalColor = qSig;
+  if (qModel) initModel = qModel;
+} catch (_) {}
+
+setEnvironment(initEnv);
 applySignalColor();
 goCamera('rear_hero', true);
 
 let lastT = performance.now();
 let prevCamX = 1e9, prevCamY = 1e9, prevCamZ = 1e9;
-let dirtyFrames = 3;
-function markDirty() { dirtyFrames = Math.max(dirtyFrames, 3); }
+let dirtyFrames = 0;
+function markDirty() { dirtyFrames = Math.max(dirtyFrames, 1); }
 controls.addEventListener('change', markDirty);
 
 let isPaused = false;
@@ -1273,33 +1296,38 @@ function flushLightsNow() {
   try {
     updateLights(performance.now(), 0.016);
   } catch (_) {}
-  markDirty();
   if (current) renderFrameNow();
 }
 
 const _origApplyState = window.mahzApplyState;
 window.mahzApplyState = function(cfg) {
-  markDirty();
+  const prevL = state.kitL, prevR = state.kitR;
+  const hadFx = !!state.fxPattern;
+  if (current) markDirty();
   _origApplyState(cfg);
-  if (cfg && (typeof cfg.kitL === 'boolean' || typeof cfg.kitR === 'boolean')) {
+  if (current && cfg && (typeof cfg.kitL === 'boolean' || typeof cfg.kitR === 'boolean') && (state.kitL !== prevL || state.kitR !== prevR || hadFx !== !!state.fxPattern)) {
     flushLightsNow();
   }
 };
 const _origSetFx = window.mahzSetEffectPattern;
-window.mahzSetEffectPattern = function(s, e) { markDirty(); _origSetFx(s, e); };
+window.mahzSetEffectPattern = function(s, e) { if (current) markDirty(); _origSetFx(s, e); };
 const _origClearFx = window.mahzClearEffectPattern;
-window.mahzClearEffectPattern = function() { markDirty(); _origClearFx(); };
+window.mahzClearEffectPattern = function() { if (current) markDirty(); _origClearFx(); };
 const _origSetKit = window.mahzSetKitLamps;
 window.mahzSetKitLamps = function(l, r) {
-  _origSetKit(l, r);
+  const nextL = !!l, nextR = !!r;
+  if (current && !state.fxPattern && state.kitL === nextL && state.kitR === nextR) {
+    return;
+  }
+  _origSetKit(nextL, nextR);
   flushLightsNow();
 };
 const _origFlash = window.mahzTriggerFlash;
-window.mahzTriggerFlash = function() { markDirty(); _origFlash(); };
+window.mahzTriggerFlash = function() { if (current) markDirty(); _origFlash(); };
 const _origShow = window.mahzTriggerShow;
-window.mahzTriggerShow = function() { markDirty(); _origShow(); };
+window.mahzTriggerShow = function() { if (current) markDirty(); _origShow(); };
 const _origCam = window.mahzSetCamera;
-window.mahzSetCamera = function(k) { markDirty(); _origCam(k); };
+window.mahzSetCamera = function(k) { if (current) markDirty(); _origCam(k); };
 
 renderer.domElement.addEventListener('webglcontextlost', function(e) {
   e.preventDefault();
@@ -1351,36 +1379,16 @@ function tick() {
   const camMoved = Math.abs(camera.position.x - prevCamX) + Math.abs(camera.position.y - prevCamY) + Math.abs(camera.position.z - prevCamZ) > 0.0005;
   const lightsMoved = Math.abs(state.lvSigL - prevL) + Math.abs(state.lvSigR - prevR) + Math.abs(state.lvHead - prevH) + Math.abs(state.lvTail - prevT) > 0.001;
   const flashActive = state.flashSeq.some(([a, b]) => now >= a && now <= b + 80);
-  if (showAnim || camAnim || controls.autoRotate || camMoved || lightsMoved || flashActive || state.fxPattern || dirtyFrames > 0) {
+  if (current && (showAnim || camAnim || controls.autoRotate || camMoved || lightsMoved || flashActive || state.fxPattern || dirtyFrames > 0)) {
     prevCamX = camera.position.x; prevCamY = camera.position.y; prevCamZ = camera.position.z;
     if (dirtyFrames > 0) dirtyFrames--;
     renderer.render(scene, camera);
   }
 }
 renderer.setAnimationLoop(tick);
-try {
-  const qs = new URLSearchParams(window.location.search || '');
-  const initEnv = qs.get('env');
-  const initPaint = qs.get('paint');
-  const initSig = qs.get('signalColor');
-  const initModel = qs.get('model');
-  const initKitL = qs.get('kitL');
-  const initKitR = qs.get('kitR');
-  if (initKitL === '1' || initKitL === '0') state.kitL = initKitL === '1';
-  if (initKitR === '1' || initKitR === '0') state.kitR = initKitR === '1';
-  if (initEnv && initEnv !== state.env) {
-    setEnvironment(initEnv);
-  }
-  if (initPaint) {
-    state.paint = initPaint;
-  }
-  if (initSig === 'white' || initSig === 'yellow') {
-    state.signalColor = initSig;
-  }
-  if (initModel) {
-    showModel(initModel);
-  }
-} catch (_) {}
+if (initModel) {
+  showModel(initModel);
+}
 try { window.MahzBridge && window.MahzBridge.onEngineReady(); } catch (_) {}
 </script>
 </body>

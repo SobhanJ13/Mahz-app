@@ -2321,7 +2321,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun pickNextTrackIndex(forceShuffle: Boolean = false): Int? {
+    private fun pickNextTrackIndex(forceShuffle: Boolean = false, wrapAtEnd: Boolean = false): Int? {
         val s = _uiState.value
         val list = s.playlist
         if (list.isEmpty()) return null
@@ -2333,7 +2333,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             val candidate = s.activeTrackIndex + 1
             if (candidate >= list.size) {
-                if (ms.repeatAll) 0 else null
+                if (wrapAtEnd) 0 else null
             } else candidate
         }
     }
@@ -2465,7 +2465,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun playNextTrack(autoAdvance: Boolean = false) {
-        val nextIndex = pickNextTrackIndex()
+        val s = _uiState.value
+        val ms = s.settings.musicSettings
+        if (autoAdvance && ms.repeatOne && s.activeTrackIndex in s.playlist.indices) {
+            performPlayTrackAt(s.activeTrackIndex)
+            return
+        }
+        val nextIndex = pickNextTrackIndex(wrapAtEnd = !autoAdvance)
         if (nextIndex == null) {
             if (autoAdvance) stopAllOutputs(sendToDevice = true)
             return

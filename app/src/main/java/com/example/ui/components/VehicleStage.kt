@@ -32,12 +32,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CloseFullscreen
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Highlight
+import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.TwoWheeler
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -122,6 +125,8 @@ fun VehicleStage(
     }
 
     var controlsExpanded by rememberSaveable { mutableStateOf(false) }
+    var is3DHidden by rememberSaveable { mutableStateOf(false) }
+    val hide3DView = is3DStage && is3DHidden
     val hasShowroomLightControls = is3DStage && (
         onHeadModeChange != null ||
             onToggleFog != null ||
@@ -166,6 +171,7 @@ fun VehicleStage(
                     .fillMaxWidth()
                     .then(
                         when {
+                            hide3DView -> Modifier.height(54.dp)
                             isFullscreen && is3DStage -> Modifier.weight(1f)
                             is3DStage -> Modifier.height(228.dp)
                             else -> Modifier.height(166.dp)
@@ -190,40 +196,42 @@ fun VehicleStage(
                         }
                     )
             ) {
-                when {
-                    vehicleType == VehicleType.CAR -> {
-                        Car3DShowroomView(
-                            carModel = carModel,
-                            bodyColor = bodyColor,
-                            signalColor = signalColor,
-                            lamp0On = lamp0On,
-                            lamp1On = lamp1On,
-                            showroomLight = showroomLight,
-                            activeEffectPattern = activeEffectPattern,
-                            isCompact = !isFullscreen,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                    else -> {
-                        Bike3DShowroomView(
-                            bikeModel = bikeModel,
-                            paintKey = bikePaintId,
-                            signalColor = signalColor,
-                            lamp0On = lamp0On,
-                            lamp1On = lamp1On,
-                            showroomLight = showroomLight,
-                            activeEffectPattern = activeEffectPattern,
-                            isCompact = !isFullscreen,
-                            modifier = Modifier.fillMaxSize()
-                        )
+                if (!hide3DView) {
+                    when {
+                        vehicleType == VehicleType.CAR -> {
+                            Car3DShowroomView(
+                                carModel = carModel,
+                                bodyColor = bodyColor,
+                                signalColor = signalColor,
+                                lamp0On = lamp0On,
+                                lamp1On = lamp1On,
+                                showroomLight = showroomLight,
+                                activeEffectPattern = activeEffectPattern,
+                                isCompact = !isFullscreen,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                        else -> {
+                            Bike3DShowroomView(
+                                bikeModel = bikeModel,
+                                paintKey = bikePaintId,
+                                signalColor = signalColor,
+                                lamp0On = lamp0On,
+                                lamp1On = lamp1On,
+                                showroomLight = showroomLight,
+                                activeEffectPattern = activeEffectPattern,
+                                isCompact = !isFullscreen,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
                     }
                 }
 
                 // Subtle vehicle model + color tag in top-start corner
                 Surface(
                     modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(start = 10.dp, top = 8.dp),
+                        .align(if (hide3DView) Alignment.CenterStart else Alignment.TopStart)
+                        .padding(start = 10.dp, top = if (hide3DView) 0.dp else 8.dp),
                     shape = RoundedCornerShape(99.dp),
                     color = Color(0xBA0E1420),
                     border = BorderStroke(1.dp, Color(0xFF2B3952))
@@ -238,11 +246,11 @@ fun VehicleStage(
                     )
                 }
 
-                // Top-end overlay: active effect badge + 3D fullscreen expand button
+                // Top-end overlay: active effect badge + 3D visibility eye button + 3D fullscreen expand button
                 Row(
                     modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(end = 6.dp, top = 4.dp),
+                        .align(if (hide3DView) Alignment.CenterEnd else Alignment.TopEnd)
+                        .padding(end = 6.dp, top = if (hide3DView) 0.dp else 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
@@ -270,12 +278,58 @@ fun VehicleStage(
                         }
                     }
 
+                    if (is3DStage) {
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(CircleShape)
+                                .clickable {
+                                    val nextHidden = !is3DHidden
+                                    is3DHidden = nextHidden
+                                    if (nextHidden && isFullscreen) {
+                                        onToggleFullscreen?.invoke()
+                                    }
+                                }
+                                .testTag("toggle_3d_visibility_showroom"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xBA0E1420))
+                                    .border(1.dp, Color(0xFF2B3952), CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (hide3DView) {
+                                        Icons.Default.VisibilityOff
+                                    } else {
+                                        Icons.Default.Visibility
+                                    },
+                                    contentDescription = if (hide3DView) {
+                                        "نمایش نمای سه‌بعدی"
+                                    } else {
+                                        "مخفی کردن نمای سه‌بعدی"
+                                    },
+                                    tint = if (hide3DView) Color(0xFF9BA8BE) else LedCyan,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
+                        }
+                    }
+
                     if (is3DStage && onToggleFullscreen != null) {
                         Box(
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .clip(CircleShape)
-                                .clickable(onClick = onToggleFullscreen)
+                                .clickable {
+                                    if (is3DHidden) {
+                                        is3DHidden = false
+                                    }
+                                    onToggleFullscreen()
+                                }
                                 .testTag("toggle_fullscreen_showroom"),
                             contentAlignment = Alignment.Center
                         ) {
@@ -288,7 +342,11 @@ fun VehicleStage(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Visibility,
+                                    imageVector = if (isFullscreen) {
+                                        Icons.Default.CloseFullscreen
+                                    } else {
+                                        Icons.Default.OpenInFull
+                                    },
                                     contentDescription = if (isFullscreen) {
                                         "خروج از نمای تمام‌صفحه سه‌بعدی"
                                     } else {

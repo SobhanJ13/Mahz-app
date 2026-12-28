@@ -52,6 +52,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
@@ -1042,13 +1043,13 @@ private fun UnifiedMusicRhythmDeck(
                     )
                 }
                 IconButton(
-                    onClick = { onUpdateSettings { it.copy(repeatAll = !it.repeatAll) } },
+                    onClick = { onUpdateSettings { it.copy(repeatOne = !it.repeatOne) } },
                     modifier = Modifier.testTag("music_repeat_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Repeat,
-                        contentDescription = "تکرار لیست",
-                        tint = if (musicSettings.repeatAll) LedAmber else Color(0xFF94A3B8)
+                        imageVector = if (musicSettings.repeatOne) Icons.Default.RepeatOne else Icons.Default.Repeat,
+                        contentDescription = if (musicSettings.repeatOne) "تکرار آهنگ فعلی (روشن)" else "تکرار آهنگ فعلی (خاموش)",
+                        tint = if (musicSettings.repeatOne) LedAmber else Color(0xFF94A3B8)
                     )
                 }
             }

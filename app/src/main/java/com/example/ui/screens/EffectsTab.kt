@@ -1,16 +1,16 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -20,14 +20,20 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -40,43 +46,50 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -95,8 +108,8 @@ import com.example.ui.theme.LedCyan
 import com.example.ui.theme.LocalCockpitTokens
 import com.example.ui.theme.StatusOffline
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 private fun normalizeFaSearch(text: String): String =
     text.trim().lowercase().replace('چ', 'ج').replace('ی', 'ي').replace('ک', 'ك')
@@ -107,6 +120,7 @@ private enum class EffectsScope(val labelFa: String) {
     CUSTOM("افکت‌های شخصی‌سازی")
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun EffectsTab(
     ch0Name: String,
@@ -138,7 +152,6 @@ fun EffectsTab(
     var selectedScope by remember { mutableStateOf(EffectsScope.ALL) }
     var selectedCategory by remember { mutableStateOf("همه") }
     var searchQuery by remember { mutableStateOf("") }
-    var expandedSpeedEffectId by remember { mutableStateOf<Long?>(null) }
 
     val cleanQuery = normalizeFaSearch(searchQuery)
     val filteredCustom = remember(customEffects, cleanQuery) {
@@ -159,7 +172,54 @@ fun EffectsTab(
         }
     }
 
+    val listState = rememberLazyListState()
+    val searchBringIntoViewRequester = remember { BringIntoViewRequester() }
+    val density = LocalDensity.current
+    val imeBottomPx = WindowInsets.ime.getBottom(density)
+    val latestImeBottomPx by rememberUpdatedState(imeBottomPx)
+    var isSearchFocused by remember { mutableStateOf(false) }
+    var searchPillSize by remember { mutableStateOf(IntSize.Zero) }
+
+    val hasRealActiveEffect = activeEffectName != null &&
+        activeEffectName != "__handshake__" &&
+        activeEffectName != "__preview__"
+    val searchHeaderItemIndex = if (hasRealActiveEffect) 3 else 2
+
+    LaunchedEffect(isSearchFocused, hasRealActiveEffect) {
+        if (!isSearchFocused) return@LaunchedEffect
+        val viewportHeight = listState.layoutInfo.viewportEndOffset - listState.layoutInfo.viewportStartOffset
+        val headerItem = listState.layoutInfo.visibleItemsInfo.find { it.index == searchHeaderItemIndex }
+        val searchRowBottomEstimate = (headerItem?.offset ?: 0) + with(density) { 80.dp.roundToPx() }
+        if (headerItem == null || headerItem.offset < 0 ||
+            (viewportHeight > 0 && searchRowBottomEstimate > viewportHeight / 2)
+        ) {
+            listState.animateScrollToItem(searchHeaderItemIndex)
+        }
+        snapshotFlow { latestImeBottomPx }
+            .collectLatest { bottomPx ->
+                if (bottomPx > 0) {
+                    withFrameNanos { }
+                    val stillVisible = listState.layoutInfo.visibleItemsInfo.any { it.index == searchHeaderItemIndex }
+                    if (!stillVisible) {
+                        listState.animateScrollToItem(searchHeaderItemIndex)
+                        withFrameNanos { }
+                    }
+                    val padPx = with(density) { 16.dp.toPx() }
+                    val rect = if (searchPillSize.width > 0 && searchPillSize.height > 0) {
+                        Rect(
+                            left = 0f,
+                            top = -padPx,
+                            right = searchPillSize.width.toFloat(),
+                            bottom = searchPillSize.height.toFloat() + padPx
+                        )
+                    } else null
+                    searchBringIntoViewRequester.bringIntoView(rect)
+                }
+            }
+    }
+
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -225,9 +285,6 @@ fun EffectsTab(
         }
 
         // Active Effect Status Banner (clearly shows what is playing + one-tap Stop)
-        val hasRealActiveEffect = activeEffectName != null &&
-            activeEffectName != "__handshake__" &&
-            activeEffectName != "__preview__"
         if (hasRealActiveEffect) {
             item {
                 val activeLabel = if (activeEffectName == "__composer__") {
@@ -367,7 +424,9 @@ fun EffectsTab(
                     Surface(
                         modifier = Modifier
                             .weight(1f)
-                            .height(40.dp),
+                            .height(40.dp)
+                            .onSizeChanged { searchPillSize = it }
+                            .bringIntoViewRequester(searchBringIntoViewRequester),
                         shape = RoundedCornerShape(99.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
                         contentColor = MaterialTheme.colorScheme.onSurface,
@@ -413,6 +472,7 @@ fun EffectsTab(
                                     cursorBrush = SolidColor(LedCyan),
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .onFocusChanged { isSearchFocused = it.isFocused }
                                         .testTag("effects_search_input")
                                 )
                             }
@@ -555,17 +615,10 @@ fun EffectsTab(
                     effect = fx,
                     isActive = activeEffectName == fx.name,
                     speedMultiplier = fxSpeed,
-                    isSpeedExpanded = expandedSpeedEffectId == fx.id,
-                    onToggleSpeedPanel = {
-                        expandedSpeedEffectId = if (expandedSpeedEffectId == fx.id) null else fx.id
-                    },
-                    onSpeedChange = { newSpeed -> onEffectSpeedChange(fx, newSpeed) },
+                    onCycleSpeed = { onEffectSpeedChange(fx, nextEffectSpeed(fxSpeed)) },
                     onToggle = { onToggleEffect(fx) },
                     onEdit = { onEditEffect(fx) },
-                    onDelete = {
-                        if (expandedSpeedEffectId == fx.id) expandedSpeedEffectId = null
-                        onDeleteCustomEffect(fx)
-                    }
+                    onDelete = { onDeleteCustomEffect(fx) }
                 )
             }
         }
@@ -598,11 +651,7 @@ fun EffectsTab(
                     effect = fx,
                     isActive = activeEffectName == fx.name,
                     speedMultiplier = fxSpeed,
-                    isSpeedExpanded = expandedSpeedEffectId == fx.id,
-                    onToggleSpeedPanel = {
-                        expandedSpeedEffectId = if (expandedSpeedEffectId == fx.id) null else fx.id
-                    },
-                    onSpeedChange = { newSpeed -> onEffectSpeedChange(fx, newSpeed) },
+                    onCycleSpeed = { onEffectSpeedChange(fx, nextEffectSpeed(fxSpeed)) },
                     onToggle = { onToggleEffect(fx) },
                     onEdit = { onEditEffect(fx) },
                     onDelete = null
@@ -729,53 +778,39 @@ private fun QuickToggleButton(
     }
 }
 
-private data class SpeedPreset(
-    val multiplier: Float,
-    val label: String
-)
-
-private val speedPresets = listOf(
-    SpeedPreset(0.5f, "0.5×"),
-    SpeedPreset(0.75f, "0.75×"),
-    SpeedPreset(1.0f, "1×"),
-    SpeedPreset(1.5f, "1.5×"),
-    SpeedPreset(2.0f, "2×")
-)
+private fun nextEffectSpeed(current: Float): Float {
+    return when {
+        current < 0.625f -> 0.75f
+        current < 0.875f -> 1.0f
+        current < 1.25f -> 1.5f
+        current < 1.75f -> 2.0f
+        else -> 0.5f
+    }
+}
 
 @Composable
 private fun EffectSpeedPillButton(
     effectName: String,
     speedMultiplier: Float,
-    isExpanded: Boolean,
     onClick: () -> Unit
 ) {
     val isCustomized = abs(speedMultiplier - 1.0f) >= 0.01f
     val label = EffectSequenceItem.formatSpeedLabel(speedMultiplier)
 
     val bgColor by animateColorAsState(
-        targetValue = when {
-            isExpanded -> LedCyan.copy(alpha = 0.20f)
-            isCustomized -> LedAmber.copy(alpha = 0.16f)
-            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-        },
+        targetValue = if (isCustomized) LedAmber.copy(alpha = 0.18f)
+        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
         animationSpec = tween(150),
         label = "fxSpeedBtnBg"
     )
     val borderColor by animateColorAsState(
-        targetValue = when {
-            isExpanded -> LedCyan.copy(alpha = 0.85f)
-            isCustomized -> LedAmber.copy(alpha = 0.72f)
-            else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
-        },
+        targetValue = if (isCustomized) LedAmber.copy(alpha = 0.75f)
+        else MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
         animationSpec = tween(150),
         label = "fxSpeedBtnBorder"
     )
     val contentColor by animateColorAsState(
-        targetValue = when {
-            isExpanded -> LedCyan
-            isCustomized -> LedAmber
-            else -> MaterialTheme.colorScheme.onSurfaceVariant
-        },
+        targetValue = if (isCustomized) LedAmber else MaterialTheme.colorScheme.onSurfaceVariant,
         animationSpec = tween(150),
         label = "fxSpeedBtnContent"
     )
@@ -785,10 +820,14 @@ private fun EffectSpeedPillButton(
             .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(99.dp))
             .clickable(onClick = onClick)
+            .semantics {
+                contentDescription = "سرعت افکت $label، برای تغییر لمس کنید"
+            }
             .testTag("speed_effect_$effectName"),
         contentAlignment = Alignment.Center
     ) {
         Surface(
+            modifier = Modifier.widthIn(min = 52.dp),
             shape = RoundedCornerShape(99.dp),
             color = bgColor,
             border = BorderStroke(1.dp, borderColor)
@@ -797,229 +836,34 @@ private fun EffectSpeedPillButton(
                 Row(
                     modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Speed,
-                        contentDescription = "تنظیم سرعت افکت",
-                        tint = contentColor,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = if (isCustomized || isExpanded) FontWeight.Bold else FontWeight.SemiBold
-                        ),
-                        color = contentColor,
-                        maxLines = 1
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun InlineEffectSpeedPanel(
-    effectName: String,
-    speedMultiplier: Float,
-    baseDurationMs: Int,
-    scaledDurationMs: Int,
-    isActive: Boolean,
-    onSpeedChange: (Float) -> Unit
-) {
-    val tokens = LocalCockpitTokens.current
-    val isCustomized = abs(speedMultiplier - 1.0f) >= 0.01f
-    val accent = if (isActive || isCustomized) LedAmber else LedCyan
-    val panelBg = if (tokens.isDark) Color(0xFF0E131D) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-    val trackBg = if (tokens.isDark) Color(0xFF1E2532) else MaterialTheme.colorScheme.surfaceVariant
-    val activePillBg = if (tokens.isDark) accent.copy(alpha = 0.22f) else accent.copy(alpha = 0.16f)
-
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = panelBg,
-        border = BorderStroke(
-            width = 1.dp,
-            color = accent.copy(alpha = if (tokens.isDark) 0.34f else 0.42f)
-        ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("speed_panel_$effectName")
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            // Header row: Label + live indicator + current value + Reset
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.Center
                 ) {
                     Icon(
                         imageVector = Icons.Default.Speed,
                         contentDescription = null,
-                        tint = accent,
-                        modifier = Modifier.size(16.dp)
+                        tint = contentColor,
+                        modifier = Modifier.size(14.dp)
                     )
-                    Text(
-                        text = "سرعت افکت",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(99.dp),
-                        color = accent.copy(alpha = 0.18f)
-                    ) {
-                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                            Text(
-                                text = EffectSequenceItem.formatSpeedLabel(speedMultiplier),
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = accent,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                    if (isActive) {
-                        Text(
-                            text = "اعمال زنده",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = LedAmber
-                        )
-                    }
-                }
-
-                if (isCustomized) {
-                    Box(
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(99.dp))
-                            .clickable { onSpeedChange(1.0f) }
-                            .testTag("speed_reset_$effectName"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.RestartAlt,
-                                contentDescription = "بازنشانی سرعت به عادی",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = "عادی",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Segmented quick preset pills (LTR so slow -> fast reads left to right)
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = trackBg,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        speedPresets.forEach { preset ->
-                            val selected = abs(speedMultiplier - preset.multiplier) < 0.03f
-                            val pillBg by animateColorAsState(
-                                targetValue = if (selected) activePillBg else Color.Transparent,
-                                animationSpec = tween(140),
-                                label = "fxSpeedPresetBg_${preset.label}"
-                            )
-                            val txtColor by animateColorAsState(
-                                targetValue = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
-                                animationSpec = tween(140),
-                                label = "fxSpeedPresetTxt_${preset.label}"
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(9.dp))
-                                    .background(pillBg)
-                                    .clickable { onSpeedChange(preset.multiplier) }
-                                    .testTag("speed_preset_${preset.label}_$effectName"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = preset.label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = txtColor,
-                                    maxLines = 1
+                    Spacer(modifier = Modifier.width(3.dp))
+                    AnimatedContent(
+                        targetState = label,
+                        transitionSpec = {
+                            (fadeIn(tween(130)) + scaleIn(initialScale = 0.78f, animationSpec = tween(130)))
+                                .togetherWith(
+                                    fadeOut(tween(100)) + scaleOut(targetScale = 0.78f, animationSpec = tween(100))
                                 )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Fine-tune slider + cycle duration readout
-            Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    Slider(
-                        value = speedMultiplier.coerceIn(0.5f, 2.5f),
-                        onValueChange = { raw ->
-                            val snapped = (raw * 20f).roundToInt() / 20f
-                            onSpeedChange(snapped.coerceIn(0.5f, 2.5f))
                         },
-                        valueRange = 0.5f..2.5f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = accent,
-                            activeTrackColor = accent,
-                            inactiveTrackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(34.dp)
-                            .testTag("speed_slider_$effectName")
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "آرام (0.5×)",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        label = "fxSpeedLabelAnim"
+                    ) { speedText ->
                         Text(
-                            text = if (isCustomized) "${baseDurationMs}ms → ${scaledDurationMs}ms"
-                            else "${scaledDurationMs}ms",
+                            text = speedText,
                             style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = if (isCustomized) FontWeight.Bold else FontWeight.Medium
+                                fontWeight = if (isCustomized) FontWeight.Bold else FontWeight.SemiBold
                             ),
-                            color = if (isCustomized) accent else MaterialTheme.colorScheme.onSurfaceVariant
+                            color = contentColor,
+                            maxLines = 1
                         )
                     }
-                    Text(
-                        text = "سریع (2.5×)",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
             }
         }
@@ -1031,9 +875,7 @@ private fun EffectCard(
     effect: LightEffect,
     isActive: Boolean,
     speedMultiplier: Float,
-    isSpeedExpanded: Boolean,
-    onToggleSpeedPanel: () -> Unit,
-    onSpeedChange: (Float) -> Unit,
+    onCycleSpeed: () -> Unit,
     onToggle: () -> Unit,
     onEdit: () -> Unit,
     onDelete: (() -> Unit)?
@@ -1044,11 +886,7 @@ private fun EffectCard(
     val scaledDurationMs = remember(effect.steps, speedMultiplier) {
         effect.steps.sumOf { it.scaledDurationMs(speedMultiplier) }
     }
-    val borderColor = when {
-        isActive -> accent
-        isSpeedExpanded -> LedCyan.copy(alpha = 0.72f)
-        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.75f)
-    }
+    val borderColor = if (isActive) accent else MaterialTheme.colorScheme.outline.copy(alpha = 0.75f)
     val bgBrush = if (isActive) {
         Brush.verticalGradient(
             listOf(accent.copy(alpha = 0.20f), tokens.cardGlassBottom)
@@ -1068,7 +906,7 @@ private fun EffectCard(
         shape = RoundedCornerShape(18.dp),
         color = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onSurface,
-        border = BorderStroke(if (isActive || isSpeedExpanded) 1.4.dp else 1.dp, borderColor),
+        border = BorderStroke(if (isActive) 1.4.dp else 1.dp, borderColor),
         tonalElevation = if (isActive) 4.dp else 1.dp
     ) {
         Column(
@@ -1190,8 +1028,7 @@ private fun EffectCard(
                     EffectSpeedPillButton(
                         effectName = effect.name,
                         speedMultiplier = speedMultiplier,
-                        isExpanded = isSpeedExpanded,
-                        onClick = onToggleSpeedPanel
+                        onClick = onCycleSpeed
                     )
 
                     IconButton(
@@ -1219,32 +1056,6 @@ private fun EffectCard(
                             )
                         }
                     }
-                }
-            }
-
-            // Expandable per-effect inline speed adjuster
-            AnimatedVisibility(
-                visible = isSpeedExpanded,
-                enter = expandVertically(
-                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
-                ) + fadeIn(tween(150)),
-                exit = shrinkVertically(
-                    animationSpec = spring(stiffness = Spring.StiffnessMedium)
-                ) + fadeOut(tween(120))
-            ) {
-                Column(modifier = Modifier.padding(end = 4.dp, bottom = 10.dp)) {
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.28f),
-                        modifier = Modifier.padding(bottom = 10.dp)
-                    )
-                    InlineEffectSpeedPanel(
-                        effectName = effect.name,
-                        speedMultiplier = speedMultiplier,
-                        baseDurationMs = effect.totalDurationMs,
-                        scaledDurationMs = scaledDurationMs,
-                        isActive = isActive,
-                        onSpeedChange = onSpeedChange
-                    )
                 }
             }
 

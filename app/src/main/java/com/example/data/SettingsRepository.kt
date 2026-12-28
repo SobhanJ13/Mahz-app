@@ -42,7 +42,7 @@ data class StoredAppSettings(
     val wifiSsid: String = "",
     val wifiPassword: String = "",
     val wifiMaxUsers: Int = 4,
-    val showroomAutoRotate: Boolean = true,
+    val showroomAutoRotate: Boolean = false,
     val autoStopMusicOnEffect: Boolean = false,
     val lastActiveEffectName: String? = null,
     val introAnimationSeen: Boolean = false
@@ -72,7 +72,7 @@ class SettingsRepository(private val context: Context) {
         val MUS_SEPARATION = intPreferencesKey("mus_separation")
         val MUS_SWAP = booleanPreferencesKey("mus_swap")
         val MUS_SHUFFLE = booleanPreferencesKey("mus_shuffle")
-        val MUS_REPEAT = booleanPreferencesKey("mus_repeat")
+        val MUS_REPEAT_ONE = booleanPreferencesKey("mus_repeat_one")
         val WIFI_SSID = stringPreferencesKey("wifi_ap_ssid")
         val WIFI_PASSWORD = stringPreferencesKey("wifi_ap_password")
         val WIFI_MAX_USERS = intPreferencesKey("wifi_ap_max_users")
@@ -115,13 +115,13 @@ class SettingsRepository(private val context: Context) {
                     separation = (prefs[Keys.MUS_SEPARATION] ?: 60).coerceIn(0, 100),
                     swapChannels = prefs[Keys.MUS_SWAP] ?: false,
                     shuffle = prefs[Keys.MUS_SHUFFLE] ?: false,
-                    repeatAll = prefs[Keys.MUS_REPEAT] ?: true
+                    repeatOne = prefs[Keys.MUS_REPEAT_ONE] ?: false
                 )
             },
             wifiSsid = prefs[Keys.WIFI_SSID] ?: "",
             wifiPassword = prefs[Keys.WIFI_PASSWORD] ?: "",
             wifiMaxUsers = (prefs[Keys.WIFI_MAX_USERS] ?: 4).coerceIn(1, 8),
-            showroomAutoRotate = prefs[Keys.SHOWROOM_AUTO_ROTATE] ?: true,
+            showroomAutoRotate = prefs[Keys.SHOWROOM_AUTO_ROTATE] ?: false,
             autoStopMusicOnEffect = prefs[Keys.AUTO_STOP_MUSIC_ON_EFFECT] ?: false,
             lastActiveEffectName = prefs[Keys.LAST_ACTIVE_EFFECT_NAME]?.takeIf { it.isNotBlank() },
             introAnimationSeen = prefs[Keys.INTRO_ANIMATION_SEEN] ?: false
@@ -325,7 +325,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.MUS_SEPARATION] = ms.separation.coerceIn(0, 100)
             prefs[Keys.MUS_SWAP] = ms.swapChannels
             prefs[Keys.MUS_SHUFFLE] = ms.shuffle
-            prefs[Keys.MUS_REPEAT] = ms.repeatAll
+            prefs[Keys.MUS_REPEAT_ONE] = ms.repeatOne
         }
     }
 }

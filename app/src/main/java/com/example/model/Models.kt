@@ -72,7 +72,7 @@ data class ShowroomLightState(
     val brakeOn: Boolean = false,
     val reverseOn: Boolean = false,
     val driveOn: Boolean = false,
-    val autoRotate: Boolean = true,
+    val autoRotate: Boolean = false,
     val env: ShowroomEnv = ShowroomEnv.NIGHT,
     val camera: ShowroomCamera = ShowroomCamera.REAR_HERO,
     val flashNonce: Int = 0,
@@ -310,7 +310,7 @@ data class MusicSettings(
     val separation: Int = 60,
     val swapChannels: Boolean = false,
     val shuffle: Boolean = false,
-    val repeatAll: Boolean = true
+    val repeatOne: Boolean = false
 ) {
     val effectiveMode: RhythmEngineMode
         get() = if (stereoMode && rhythmMode != RhythmEngineMode.STEREO_LR) {
