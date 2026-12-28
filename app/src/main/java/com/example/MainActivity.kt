@@ -869,31 +869,13 @@ private fun CockpitHeader(
                     )
             )
             Column {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = "MAHZ",
-                        fontFamily = SpaceGroteskFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.5.sp,
-                        style = MaterialTheme.typography.titleLarge
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = LedCyan.copy(alpha = 0.14f)
-                    ) {
-                        Text(
-                            text = "PRO",
-                            fontFamily = SpaceGroteskFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 9.sp,
-                            color = LedCyan,
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                        )
-                    }
-                }
+                Text(
+                    text = "MAHZ",
+                    fontFamily = SpaceGroteskFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.5.sp,
+                    style = MaterialTheme.typography.titleLarge
+                )
                 Text(
                     text = "برای خاص بودن",
                     style = MaterialTheme.typography.labelSmall,

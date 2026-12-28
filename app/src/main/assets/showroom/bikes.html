@@ -965,12 +965,15 @@ function applyPaint(model, paintKey) {
 const cache = {};
 let current = null;
 let currentKey = null;
+let loadingKey = null;
 let loadToken = 0;
 
 async function showModel(key) {
   const cfg = MODELS[key];
   if (!cfg) return;
+  if ((currentKey === key && current) || loadingKey === key) return;
   const myToken = ++loadToken;
+  loadingKey = key;
   try { window.MahzBridge && window.MahzBridge.onModelLoading(key); } catch (_) {}
 
   try {
@@ -990,6 +993,7 @@ async function showModel(key) {
       cache[key] = m;
     }
     if (myToken !== loadToken) return;
+    loadingKey = null;
     if (current) scene.remove(current.holder);
     current = m;
     currentKey = key;
@@ -998,11 +1002,13 @@ async function showModel(key) {
     applyPaint(m, state.paint);
     applySignalColor();
     renderer.shadowMap.needsUpdate = true;
-    if (typeof markDirty === 'function') markDirty();
+    if (typeof flushLightsNow === 'function') flushLightsNow();
+    else if (typeof markDirty === 'function') markDirty();
     try { window.MahzBridge && window.MahzBridge.onModelLoaded(key); } catch (_) {}
   } catch (err) {
     console.error('Bike model load error:', err);
     if (myToken === loadToken) {
+      loadingKey = null;
       try { window.MahzBridge && window.MahzBridge.onModelError(key, String(err && err.message || err)); } catch (_) {}
     }
   }
@@ -1170,12 +1176,14 @@ window.mahzSetCamera = function(camKey) {
 };
 
 window.mahzSetPaused = function(paused) {
-  if (paused) {
+  isPaused = !!paused;
+  if (isPaused) {
     clearTimeout(resumeTimer);
     renderer.setAnimationLoop(null);
   } else {
     controls.autoRotate = desiredAutoRotate;
     lastT = performance.now();
+    if (typeof flushLightsNow === 'function') flushLightsNow();
     renderer.setAnimationLoop(tick);
   }
 };
@@ -1211,7 +1219,7 @@ window.mahzApplyState = function(cfg) {
   if (cfg.camera && cfg.camera !== curCamKey && CAM_VIEWS[cfg.camera]) {
     goCamera(cfg.camera, false);
   }
-  if (cfg.model && (cfg.model !== currentKey || !current)) {
+  if (cfg.model && cfg.model !== loadingKey && (cfg.model !== currentKey || !current)) {
     showModel(cfg.model);
   }
 };
@@ -1255,14 +1263,37 @@ let dirtyFrames = 3;
 function markDirty() { dirtyFrames = Math.max(dirtyFrames, 3); }
 controls.addEventListener('change', markDirty);
 
+let isPaused = false;
+let contextLost = false;
+function renderFrameNow() {
+  if (contextLost || isPaused) return;
+  renderer.render(scene, camera);
+}
+function flushLightsNow() {
+  try {
+    updateLights(performance.now(), 0.016);
+  } catch (_) {}
+  markDirty();
+  if (current) renderFrameNow();
+}
+
 const _origApplyState = window.mahzApplyState;
-window.mahzApplyState = function(cfg) { markDirty(); _origApplyState(cfg); };
+window.mahzApplyState = function(cfg) {
+  markDirty();
+  _origApplyState(cfg);
+  if (cfg && (typeof cfg.kitL === 'boolean' || typeof cfg.kitR === 'boolean')) {
+    flushLightsNow();
+  }
+};
 const _origSetFx = window.mahzSetEffectPattern;
 window.mahzSetEffectPattern = function(s, e) { markDirty(); _origSetFx(s, e); };
 const _origClearFx = window.mahzClearEffectPattern;
 window.mahzClearEffectPattern = function() { markDirty(); _origClearFx(); };
 const _origSetKit = window.mahzSetKitLamps;
-window.mahzSetKitLamps = function(l, r) { markDirty(); _origSetKit(l, r); };
+window.mahzSetKitLamps = function(l, r) {
+  _origSetKit(l, r);
+  flushLightsNow();
+};
 const _origFlash = window.mahzTriggerFlash;
 window.mahzTriggerFlash = function() { markDirty(); _origFlash(); };
 const _origShow = window.mahzTriggerShow;
@@ -1270,7 +1301,6 @@ window.mahzTriggerShow = function() { markDirty(); _origShow(); };
 const _origCam = window.mahzSetCamera;
 window.mahzSetCamera = function(k) { markDirty(); _origCam(k); };
 
-let contextLost = false;
 renderer.domElement.addEventListener('webglcontextlost', function(e) {
   e.preventDefault();
   contextLost = true;
@@ -1334,6 +1364,10 @@ try {
   const initPaint = qs.get('paint');
   const initSig = qs.get('signalColor');
   const initModel = qs.get('model');
+  const initKitL = qs.get('kitL');
+  const initKitR = qs.get('kitR');
+  if (initKitL === '1' || initKitL === '0') state.kitL = initKitL === '1';
+  if (initKitR === '1' || initKitR === '0') state.kitR = initKitR === '1';
   if (initEnv && initEnv !== state.env) {
     setEnvironment(initEnv);
   }

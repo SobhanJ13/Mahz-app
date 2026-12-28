@@ -1300,6 +1300,7 @@ const PAINTS = {
 let curPaint = PAINTS.white;
 let current = null;
 let currentKey = 'p405';
+let loadingKey = null;
 let token = 0;
 const cache = {};
 
@@ -2864,19 +2865,22 @@ const gltfLoader = new THREE.GLTFLoader();
 
 function showModel(key) {
   if (!MODELS[key]) key = 'p405';
-  if (currentKey === key && current) return;
+  if (currentKey === key && (current || loadingKey === key)) return;
   const my = ++token;
   currentKey = key;
+  loadingKey = key;
   if (current) scene.remove(current.root);
 
   const apply = m => {
+    loadingKey = null;
     current = m;
     applyEnvToCar(m);
     applySignalColorToRig(m);
     syncGroundLightCoords(m);
     scene.add(m.root);
     renderer.shadowMap.needsUpdate = true;
-    if (typeof markDirty === 'function') markDirty();
+    if (typeof flushLightsNow === 'function') flushLightsNow();
+    else if (typeof markDirty === 'function') markDirty();
     try { window.MahzBridge && window.MahzBridge.onModelLoaded(key); } catch (_) {}
   };
 
@@ -2896,10 +2900,12 @@ function showModel(key) {
         cache[key] = prepare(key, gltf);
         if (my === token) apply(cache[key]);
       }, err => {
+        if (my === token) loadingKey = null;
         try { window.MahzBridge && window.MahzBridge.onModelError(key, String(err)); } catch (_) {}
       });
     })
     .catch(err => {
+      if (my === token) loadingKey = null;
       try { window.MahzBridge && window.MahzBridge.onModelError(key, String(err)); } catch (_) {}
     });
 }
@@ -2953,12 +2959,14 @@ window.mahzSetCamera = function(camKey) {
 };
 
 window.mahzSetPaused = function(paused) {
-  if (paused) {
+  isPaused = !!paused;
+  if (isPaused) {
     clearTimeout(resumeTimer);
     renderer.setAnimationLoop(null);
   } else {
     controls.autoRotate = desiredAutoRotate;
     lastT = performance.now();
+    if (typeof flushLightsNow === 'function') flushLightsNow();
     renderer.setAnimationLoop(tick);
   }
 };
@@ -2998,7 +3006,7 @@ window.mahzApplyState = function(cfg) {
   if (cfg.camera && cfg.camera !== curCamKey && CAM_VIEWS[cfg.camera]) {
     goCamera(cfg.camera, false);
   }
-  if (cfg.model && (cfg.model !== currentKey || !current)) {
+  if (cfg.model && (cfg.model !== currentKey || (!current && loadingKey !== cfg.model))) {
     showModel(cfg.model);
   }
 };
@@ -3053,14 +3061,44 @@ let dirtyFrames = 3;
 function markDirty() { dirtyFrames = Math.max(dirtyFrames, 3); }
 controls.addEventListener('change', markDirty);
 
+let isPaused = false;
+let contextLost = false;
+function renderFrameNow() {
+  if (contextLost || isPaused) return;
+  // Bypass EffectComposer/UnrealBloomPass in Day mode for 2-3x faster rendering
+  if (useBloom && composer && state.env !== 'day') {
+    renderer.toneMapping = THREE.NoToneMapping;
+    composer.render();
+  } else {
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.render(scene, camera);
+  }
+}
+function flushLightsNow() {
+  try {
+    updateLights(performance.now(), 0.016);
+  } catch (_) {}
+  markDirty();
+  if (current) renderFrameNow();
+}
+
 const _origApplyState = window.mahzApplyState;
-window.mahzApplyState = function(cfg) { markDirty(); _origApplyState(cfg); };
+window.mahzApplyState = function(cfg) {
+  markDirty();
+  _origApplyState(cfg);
+  if (cfg && (typeof cfg.kitL === 'boolean' || typeof cfg.kitR === 'boolean')) {
+    flushLightsNow();
+  }
+};
 const _origSetFx = window.mahzSetEffectPattern;
 window.mahzSetEffectPattern = function(s, e) { markDirty(); _origSetFx(s, e); };
 const _origClearFx = window.mahzClearEffectPattern;
 window.mahzClearEffectPattern = function() { markDirty(); _origClearFx(); };
 const _origSetKit = window.mahzSetKitLamps;
-window.mahzSetKitLamps = function(l, r) { markDirty(); _origSetKit(l, r); };
+window.mahzSetKitLamps = function(l, r) {
+  _origSetKit(l, r);
+  flushLightsNow();
+};
 const _origFlash = window.mahzTriggerFlash;
 window.mahzTriggerFlash = function() { markDirty(); _origFlash(); };
 const _origShow = window.mahzTriggerShow;
@@ -3068,7 +3106,6 @@ window.mahzTriggerShow = function() { markDirty(); _origShow(); };
 const _origCam = window.mahzSetCamera;
 window.mahzSetCamera = function(k) { markDirty(); _origCam(k); };
 
-let contextLost = false;
 renderer.domElement.addEventListener('webglcontextlost', function(e) {
   e.preventDefault();
   contextLost = true;
@@ -3113,31 +3150,29 @@ function tick() {
   }
 
   const lv = state.lv;
-  const prevSum = lv.low + lv.high + lv.drl + lv.fog + lv.tail + lv.brake + lv.rev + lv.sigL + lv.sigR;
+  const pLow = lv.low, pHigh = lv.high, pDrl = lv.drl, pFog = lv.fog,
+        pTail = lv.tail, pBrake = lv.brake, pRev = lv.rev,
+        pSigL = lv.sigL, pSigR = lv.sigR;
   try {
     updateLights(now, dt);
   } catch (err) {
     // Prevent a transient light/effect error from terminating the render loop
   }
   controls.update();
-  const newSum = lv.low + lv.high + lv.drl + lv.fog + lv.tail + lv.brake + lv.rev + lv.sigL + lv.sigR;
 
   const camMoved = Math.abs(camera.position.x - prevCamX) + Math.abs(camera.position.y - prevCamY) + Math.abs(camera.position.z - prevCamZ) > 0.0005;
-  const lightsMoved = Math.abs(newSum - prevSum) > 0.001;
+  const lightsMoved = (
+    Math.abs(lv.low - pLow) + Math.abs(lv.high - pHigh) + Math.abs(lv.drl - pDrl) +
+    Math.abs(lv.fog - pFog) + Math.abs(lv.tail - pTail) + Math.abs(lv.brake - pBrake) +
+    Math.abs(lv.rev - pRev) + Math.abs(lv.sigL - pSigL) + Math.abs(lv.sigR - pSigR)
+  ) > 0.001;
   const flashActive = now < state.flashSeqEnd + 60;
   const showActive = state.showStart >= 0;
 
   if (camAnim || controls.autoRotate || state.wheelSpeed > 0.01 || camMoved || lightsMoved || flashActive || showActive || state.fxPattern || dirtyFrames > 0) {
     prevCamX = camera.position.x; prevCamY = camera.position.y; prevCamZ = camera.position.z;
     if (dirtyFrames > 0) dirtyFrames--;
-    // Bypass EffectComposer/UnrealBloomPass in Day mode for 2-3x faster rendering
-    if (useBloom && composer && state.env !== 'day') {
-      renderer.toneMapping = THREE.NoToneMapping;
-      composer.render();
-    } else {
-      renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.render(scene, camera);
-    }
+    renderFrameNow();
   }
 }
 
@@ -3148,6 +3183,10 @@ try {
   const initPaint = qs.get('paint');
   const initSig = qs.get('signalColor');
   const initModel = qs.get('model');
+  const initKitL = qs.get('kitL');
+  const initKitR = qs.get('kitR');
+  if (initKitL === '1' || initKitL === '0') state.kitL = initKitL === '1';
+  if (initKitR === '1' || initKitR === '0') state.kitR = initKitR === '1';
   if (initEnv && initEnv !== state.env) {
     setEnvironment(initEnv);
   }

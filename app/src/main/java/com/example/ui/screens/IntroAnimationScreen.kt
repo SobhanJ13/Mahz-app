@@ -35,6 +35,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.ui.components.ShowroomAssetCache
+import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -75,15 +77,35 @@ fun IntroAnimationScreen(
 
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
-    fun finishOnce() {
+    fun finishOnce(alreadyStoppedInJs: Boolean = false) {
         if (finishedOnce.compareAndSet(false, true)) {
-            webViewRef?.evaluateJavascript("window.mahzStopIntro && window.mahzStopIntro();", null)
-            latestOnFinished()
+            val wv = webViewRef
+            if (alreadyStoppedInJs || wv == null) {
+                latestOnFinished()
+            } else {
+                var notified = false
+                val trigger = {
+                    if (!notified) {
+                        notified = true
+                        latestOnFinished()
+                    }
+                }
+                mainHandler.postDelayed(trigger, 120L)
+                runCatching {
+                    wv.evaluateJavascript("window.mahzStopIntro && window.mahzStopIntro();") {
+                        mainHandler.removeCallbacks(trigger)
+                        trigger()
+                    }
+                }.onFailure {
+                    mainHandler.removeCallbacks(trigger)
+                    trigger()
+                }
+            }
         }
     }
 
     BackHandler {
-        finishOnce()
+        finishOnce(alreadyStoppedInJs = false)
     }
 
     Box(
@@ -113,14 +135,14 @@ fun IntroAnimationScreen(
                         mediaPlaybackRequiresUserGesture = false
                         allowFileAccess = false
                         allowContentAccess = false
-                        useWideViewPort = true
-                        loadWithOverviewMode = true
+                        useWideViewPort = false
+                        loadWithOverviewMode = false
                         cacheMode = WebSettings.LOAD_CACHE_ELSE_NETWORK
                     }
 
                     val bridge = IntroJsBridge(
                         mainHandler = mainHandler,
-                        onDone = { finishOnce() }
+                        onDone = { finishOnce(alreadyStoppedInJs = true) }
                     )
                     addJavascriptInterface(bridge, "MahzApp")
 
@@ -141,9 +163,15 @@ fun IntroAnimationScreen(
                                 return null
                             }
 
-                            val stream = runCatching {
-                                appCtx.assets.open(assetPath)
-                            }.getOrNull()
+                            val stream = if (assetPath.startsWith("showroom/")) {
+                                ShowroomAssetCache.readBytes(appCtx, assetPath)?.let {
+                                    ByteArrayInputStream(it)
+                                }
+                            } else {
+                                runCatching {
+                                    BufferedInputStream(appCtx.assets.open(assetPath), 32768)
+                                }.getOrNull()
+                            }
 
                             return if (stream != null) {
                                 val mime = guessIntroMimeType(assetPath)
@@ -207,9 +235,11 @@ fun IntroAnimationScreen(
                 runCatching {
                     wv.evaluateJavascript("window.mahzStopIntro && window.mahzStopIntro();", null)
                     wv.removeJavascriptInterface("MahzApp")
+                    wv.onPause()
                     wv.stopLoading()
                     wv.loadUrl("about:blank")
                     wv.clearHistory()
+                    (wv.parent as? ViewGroup)?.removeView(wv)
                     wv.destroy()
                 }
             }

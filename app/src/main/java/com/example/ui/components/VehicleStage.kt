@@ -35,10 +35,9 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Fullscreen
-import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Highlight
 import androidx.compose.material.icons.filled.TwoWheeler
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -272,30 +271,31 @@ fun VehicleStage(
                     }
 
                     if (is3DStage && onToggleFullscreen != null) {
-                        IconButton(
-                            onClick = onToggleFullscreen,
-                            modifier = Modifier.testTag("toggle_fullscreen_showroom")
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(CircleShape)
+                                .clickable(onClick = onToggleFullscreen)
+                                .testTag("toggle_fullscreen_showroom"),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = Color(0xBA0E1420),
-                                border = BorderStroke(1.dp, Color(0xFF2B3952))
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xBA0E1420))
+                                    .border(1.dp, Color(0xFF2B3952), CircleShape),
+                                contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = if (isFullscreen) {
-                                        Icons.Default.FullscreenExit
-                                    } else {
-                                        Icons.Default.Fullscreen
-                                    },
+                                    imageVector = Icons.Default.Visibility,
                                     contentDescription = if (isFullscreen) {
                                         "خروج از نمای تمام‌صفحه سه‌بعدی"
                                     } else {
                                         "بزرگ‌نمایی نمای سه‌بعدی"
                                     },
                                     tint = LedCyan,
-                                    modifier = Modifier
-                                        .padding(6.dp)
-                                        .size(18.dp)
+                                    modifier = Modifier.size(17.dp)
                                 )
                             }
                         }

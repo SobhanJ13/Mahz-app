@@ -275,6 +275,7 @@ private fun ShowroomWebView(
     var lastHandledShowNonce by remember { mutableIntStateOf(showroomLight.welcomeShowNonce) }
     var lastPushedLampKey by remember { mutableIntStateOf(-1) }
 
+    val latestEngineReady by rememberUpdatedState(engineReady)
     val latestLamp0 by rememberUpdatedState(lamp0On)
     val latestLamp1 by rememberUpdatedState(lamp1On)
     val latestAutoRotate by rememberUpdatedState(showroomLight.autoRotate)
@@ -286,6 +287,8 @@ private fun ShowroomWebView(
             .appendQueryParameter("paint", paintKey)
             .appendQueryParameter("signalColor", signalColor.id)
             .appendQueryParameter("env", showroomLight.env.id)
+            .appendQueryParameter("kitL", if (lamp0On) "1" else "0")
+            .appendQueryParameter("kitR", if (lamp1On) "1" else "0")
             .build()
             .toString()
     }
@@ -341,6 +344,7 @@ private fun ShowroomWebView(
                         onReady = {
                             engineReady = true
                             errorMessage = null
+                            lastPushedLampKey = -1
                         },
                         onLoading = {
                             isModelLoading = true
@@ -349,6 +353,10 @@ private fun ShowroomWebView(
                         onLoaded = {
                             isModelLoading = false
                             errorMessage = null
+                            val l0 = latestLamp0
+                            val l1 = latestLamp1
+                            lastPushedLampKey = (if (l0) 1 else 0) or (if (l1) 2 else 0)
+                            webViewRef?.evaluateJavascript("window.mahzSetKitLamps($l0, $l1);", null)
                         },
                         onError = { _, msg ->
                             isModelLoading = false
@@ -514,17 +522,19 @@ private fun ShowroomWebView(
             val wv = webViewRef ?: return@LifecycleEventObserver
             when (event) {
                 Lifecycle.Event.ON_PAUSE -> {
-                    if (engineReady) {
+                    if (latestEngineReady) {
                         wv.evaluateJavascript("window.mahzSetPaused(true);", null)
                     }
                     wv.onPause()
                 }
                 Lifecycle.Event.ON_RESUME -> {
                     wv.onResume()
-                    if (engineReady) {
-                        lastPushedLampKey = (if (latestLamp0) 1 else 0) or (if (latestLamp1) 2 else 0)
+                    if (latestEngineReady) {
+                        val l0 = latestLamp0
+                        val l1 = latestLamp1
+                        lastPushedLampKey = (if (l0) 1 else 0) or (if (l1) 2 else 0)
                         wv.evaluateJavascript(
-                            "window.mahzApplyState && window.mahzApplyState({autoRotate:$latestAutoRotate,kitL:$latestLamp0,kitR:$latestLamp1});window.mahzSetKitLamps($latestLamp0,$latestLamp1);window.mahzSetPaused(false);",
+                            "window.mahzApplyState && window.mahzApplyState({autoRotate:$latestAutoRotate,kitL:$l0,kitR:$l1});window.mahzSetKitLamps($l0,$l1);window.mahzSetPaused(false);",
                             null
                         )
                     }
