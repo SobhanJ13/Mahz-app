@@ -88,6 +88,7 @@ import com.example.model.ShowroomLightState
 import com.example.model.TurnSignalColor
 import com.example.model.VehicleType
 import com.example.ui.components.CockpitCard
+import com.example.ui.components.OfflineCarRunnerGame
 import com.example.ui.components.PulsingDot
 import com.example.ui.components.VehicleStage
 import com.example.ui.theme.LedAmber
@@ -124,48 +125,55 @@ fun ConnectionScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        // Radar beacon emblem
-        Box(
-            modifier = Modifier.size(124.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(116.dp)
-                    .scale(ringScale)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.radialGradient(
-                            listOf(accent.copy(alpha = 0.22f), Color.Transparent)
-                        )
-                    )
+        if (!isWifiConnected) {
+            OfflineCarRunnerGame(
+                modifier = Modifier.fillMaxWidth()
             )
-            Surface(
-                modifier = Modifier.size(86.dp),
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                border = BorderStroke(1.5.dp, accent.copy(alpha = 0.5f))
+            Spacer(modifier = Modifier.height(14.dp))
+        } else {
+            // Radar beacon emblem while actively searching for kit on Wi-Fi
+            Box(
+                modifier = Modifier.size(124.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    if (connectionMode == ConnectionMode.CHECKING) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(40.dp),
-                            color = LedCyan,
-                            strokeWidth = 3.dp
+                Box(
+                    modifier = Modifier
+                        .size(116.dp)
+                        .scale(ringScale)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.radialGradient(
+                                listOf(accent.copy(alpha = 0.22f), Color.Transparent)
+                            )
                         )
-                    } else {
-                        Icon(
-                            imageVector = if (isWifiConnected) Icons.Default.Wifi else Icons.Default.WifiOff,
-                            contentDescription = if (isWifiConnected) "وای‌فای متصل است" else "وای‌فای متصل نیست",
-                            tint = accent,
-                            modifier = Modifier.size(38.dp)
-                        )
+                )
+                Surface(
+                    modifier = Modifier.size(86.dp),
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.5.dp, accent.copy(alpha = 0.5f))
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (connectionMode == ConnectionMode.CHECKING) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(40.dp),
+                                color = LedCyan,
+                                strokeWidth = 3.dp
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.Wifi,
+                                contentDescription = "وای‌فای متصل است",
+                                tint = accent,
+                                modifier = Modifier.size(38.dp)
+                            )
+                        }
                     }
                 }
             }
-        }
 
-        Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(12.dp))
+        }
 
         Surface(
             shape = RoundedCornerShape(99.dp),
@@ -178,6 +186,14 @@ fun ConnectionScreen(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 PulsingDot(color = accent, animate = true, size = 7.dp)
+                if (!isWifiConnected) {
+                    Icon(
+                        imageVector = Icons.Default.WifiOff,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
                 Text(
                     text = if (isWifiConnected) "وای‌فای متصل است · در حال جستجوی کیت…" else "وای‌فای گوشی متصل نیست",
                     style = MaterialTheme.typography.labelMedium,

@@ -48,6 +48,7 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.OndemandVideo
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QueueMusic
@@ -70,6 +71,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -109,6 +111,7 @@ import com.example.model.MusicSettings
 import com.example.model.RhythmEngineMode
 import com.example.ui.components.CockpitCard
 import com.example.ui.components.CockpitSectionTitle
+import com.example.ui.components.MusicVideoBackdrop
 import com.example.ui.components.PulsingDot
 import com.example.ui.theme.LedAmber
 import com.example.ui.theme.LedCyan
@@ -202,13 +205,93 @@ fun MusicTab(
     }
 
     val activeTitle = playlist.getOrNull(activeTrackIndex)?.title ?: "آهنگی انتخاب نشده"
+    val bgVideoOn = musicSettings.backgroundVideoEnabled
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        if (!hasAudioPermission) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        MusicVideoBackdrop(
+            enabled = bgVideoOn,
+            modifier = Modifier.fillMaxSize()
+        )
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (bgVideoOn) Color(0xFF0A1220).copy(alpha = 0.78f)
+                    else MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                    contentColor = if (bgVideoOn) Color.White else MaterialTheme.colorScheme.onSurface,
+                    border = BorderStroke(
+                        1.dp,
+                        if (bgVideoOn) LedCyan.copy(alpha = 0.35f)
+                        else MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        if (bgVideoOn) LedCyan.copy(alpha = 0.16f)
+                                        else MaterialTheme.colorScheme.surfaceVariant
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.OndemandVideo,
+                                    contentDescription = null,
+                                    tint = if (bgVideoOn) LedCyan else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = "ویدیوی پس‌زمینه",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = if (bgVideoOn) "پخش حلقه‌ای و بی‌صدا فعال است" else "غیرفعال · پس‌زمینه ساده",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (bgVideoOn) Color(0xFFB5C5DC) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = bgVideoOn,
+                            onCheckedChange = { enabled ->
+                                onUpdateSettings { it.copy(backgroundVideoEnabled = enabled) }
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color(0xFF06151C),
+                                checkedTrackColor = LedCyan
+                            ),
+                            modifier = Modifier.testTag("music_bg_video_switch")
+                        )
+                    }
+                }
+            }
+
+            if (!hasAudioPermission) {
             item {
                 CockpitCard(accentGlow = LedCyan, contentPadding = 12.dp) {
                     Row(
@@ -406,22 +489,57 @@ fun MusicTab(
                 Text(
                     text = "${activePlaylistObj?.name ?: "لیست پخش"} (${playlist.size} آهنگ)",
                     style = MaterialTheme.typography.titleMedium,
+                    color = if (bgVideoOn) Color.White else MaterialTheme.colorScheme.onBackground,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = onPlayAll) { Text("پخش همه") }
-                    TextButton(onClick = onPlayShuffle) { Text("تصادفی") }
+                    TextButton(onClick = onPlayAll) {
+                        Text(
+                            text = "پخش همه",
+                            color = if (bgVideoOn) LedCyan else MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    TextButton(onClick = onPlayShuffle) {
+                        Text(
+                            text = "تصادفی",
+                            color = if (bgVideoOn) LedAmber else MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
             }
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = onSearchChange,
-                placeholder = { Text("جستجوی آهنگ…") },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                placeholder = {
+                    Text(
+                        text = "جستجوی آهنگ…",
+                        color = if (bgVideoOn) Color(0xFFB5C5DC) else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = null,
+                        tint = if (bgVideoOn) Color(0xFFB5C5DC) else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
+                colors = if (bgVideoOn) {
+                    OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        focusedContainerColor = Color(0xFF0A111E).copy(alpha = 0.78f),
+                        unfocusedContainerColor = Color(0xFF0A111E).copy(alpha = 0.68f),
+                        focusedBorderColor = LedCyan,
+                        unfocusedBorderColor = Color(0xFF2B3D59),
+                        cursorColor = LedCyan
+                    )
+                } else {
+                    OutlinedTextFieldDefaults.colors()
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("music_search_input")
@@ -452,8 +570,13 @@ fun MusicTab(
                         .clickable { onPlayTrack(origIdx) }
                         .testTag("track_item_$origIdx"),
                     shape = RoundedCornerShape(16.dp),
-                    color = if (isCurrent) LedAmber.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surface,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    color = when {
+                        isCurrent && bgVideoOn -> Color(0xFF241A0B).copy(alpha = 0.88f)
+                        isCurrent -> LedAmber.copy(alpha = 0.14f)
+                        bgVideoOn -> MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
+                        else -> MaterialTheme.colorScheme.surface
+                    },
+                    contentColor = if (isCurrent && bgVideoOn) Color.White else MaterialTheme.colorScheme.onSurface,
                     border = BorderStroke(
                         if (isCurrent) 1.3.dp else 1.dp,
                         if (isCurrent) LedAmber else MaterialTheme.colorScheme.outline.copy(alpha = 0.75f)
@@ -575,6 +698,7 @@ fun MusicTab(
         }
 
         item { Spacer(modifier = Modifier.height(14.dp)) }
+        }
     }
 
     if (showCreatePlaylistDialog) {
@@ -708,9 +832,10 @@ private fun UnifiedMusicRhythmDeck(
     val duration = playbackState.durationMs.coerceAtLeast(1L)
     val pos = playbackState.currentPositionMs.coerceIn(0L, duration)
 
+    val deckAlpha = if (musicSettings.backgroundVideoEnabled) 0.84f else 1f
     Surface(
         shape = RoundedCornerShape(22.dp),
-        color = Color(0xFF080C14),
+        color = Color(0xFF080C14).copy(alpha = deckAlpha),
         contentColor = Color.White,
         border = BorderStroke(if (isDrop && playbackState.isPlaying) 1.4.dp else 1.dp, borderColor),
         shadowElevation = 6.dp
@@ -721,10 +846,10 @@ private fun UnifiedMusicRhythmDeck(
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            if (playbackState.isPlaying && isDrop) LedAmber.copy(alpha = 0.08f)
-                            else LedCyan.copy(alpha = 0.05f),
-                            Color(0xFF080C14),
-                            Color(0xFF0B111C)
+                            if (playbackState.isPlaying && isDrop) LedAmber.copy(alpha = 0.10f)
+                            else LedCyan.copy(alpha = 0.06f),
+                            Color(0xFF080C14).copy(alpha = deckAlpha),
+                            Color(0xFF0B111C).copy(alpha = deckAlpha)
                         )
                     )
                 )

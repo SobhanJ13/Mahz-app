@@ -10,6 +10,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.BikeModel
 import com.example.model.CarBodyColor
 import com.example.model.CarModel
+import com.example.model.EffectsLayoutStyle
 import com.example.model.MusicSettings
 import com.example.model.RhythmEngineMode
 import com.example.model.ThemeMode
@@ -45,7 +46,8 @@ data class StoredAppSettings(
     val showroomAutoRotate: Boolean = false,
     val autoStopMusicOnEffect: Boolean = false,
     val lastActiveEffectName: String? = null,
-    val introAnimationSeen: Boolean = false
+    val introAnimationSeen: Boolean = false,
+    val effectsLayoutStyle: EffectsLayoutStyle = EffectsLayoutStyle.DETAILED_LIST
 )
 
 class SettingsRepository(private val context: Context) {
@@ -73,6 +75,7 @@ class SettingsRepository(private val context: Context) {
         val MUS_SWAP = booleanPreferencesKey("mus_swap")
         val MUS_SHUFFLE = booleanPreferencesKey("mus_shuffle")
         val MUS_REPEAT_ONE = booleanPreferencesKey("mus_repeat_one")
+        val MUS_BG_VIDEO = booleanPreferencesKey("mus_bg_video")
         val WIFI_SSID = stringPreferencesKey("wifi_ap_ssid")
         val WIFI_PASSWORD = stringPreferencesKey("wifi_ap_password")
         val WIFI_MAX_USERS = intPreferencesKey("wifi_ap_max_users")
@@ -80,6 +83,7 @@ class SettingsRepository(private val context: Context) {
         val AUTO_STOP_MUSIC_ON_EFFECT = booleanPreferencesKey("auto_stop_music_on_effect")
         val LAST_ACTIVE_EFFECT_NAME = stringPreferencesKey("last_active_effect_name")
         val INTRO_ANIMATION_SEEN = booleanPreferencesKey("intro_animation_seen")
+        val EFFECTS_LAYOUT_STYLE = stringPreferencesKey("effects_layout_style")
     }
 
     val settingsFlow: Flow<StoredAppSettings> = context.dataStore.data.map { prefs ->
@@ -115,7 +119,8 @@ class SettingsRepository(private val context: Context) {
                     separation = (prefs[Keys.MUS_SEPARATION] ?: 60).coerceIn(0, 100),
                     swapChannels = prefs[Keys.MUS_SWAP] ?: false,
                     shuffle = prefs[Keys.MUS_SHUFFLE] ?: false,
-                    repeatOne = prefs[Keys.MUS_REPEAT_ONE] ?: false
+                    repeatOne = prefs[Keys.MUS_REPEAT_ONE] ?: false,
+                    backgroundVideoEnabled = prefs[Keys.MUS_BG_VIDEO] ?: true
                 )
             },
             wifiSsid = prefs[Keys.WIFI_SSID] ?: "",
@@ -124,7 +129,8 @@ class SettingsRepository(private val context: Context) {
             showroomAutoRotate = prefs[Keys.SHOWROOM_AUTO_ROTATE] ?: false,
             autoStopMusicOnEffect = prefs[Keys.AUTO_STOP_MUSIC_ON_EFFECT] ?: false,
             lastActiveEffectName = prefs[Keys.LAST_ACTIVE_EFFECT_NAME]?.takeIf { it.isNotBlank() },
-            introAnimationSeen = prefs[Keys.INTRO_ANIMATION_SEEN] ?: false
+            introAnimationSeen = prefs[Keys.INTRO_ANIMATION_SEEN] ?: false,
+            effectsLayoutStyle = EffectsLayoutStyle.fromId(prefs[Keys.EFFECTS_LAYOUT_STYLE])
         )
     }
 
@@ -204,6 +210,12 @@ class SettingsRepository(private val context: Context) {
     suspend fun setThemeMode(mode: ThemeMode) {
         context.dataStore.edit { prefs ->
             prefs[Keys.THEME_MODE] = mode.id
+        }
+    }
+
+    suspend fun setEffectsLayoutStyle(style: EffectsLayoutStyle) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.EFFECTS_LAYOUT_STYLE] = style.id
         }
     }
 
@@ -326,6 +338,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.MUS_SWAP] = ms.swapChannels
             prefs[Keys.MUS_SHUFFLE] = ms.shuffle
             prefs[Keys.MUS_REPEAT_ONE] = ms.repeatOne
+            prefs[Keys.MUS_BG_VIDEO] = ms.backgroundVideoEnabled
         }
     }
 }

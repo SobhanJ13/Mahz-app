@@ -772,7 +772,8 @@ private fun MainDashboardContent(
                         onManualChannel = viewModel::toggleManualChannel,
                         onToggleBoth = viewModel::toggleBothManual,
                         onStopAll = { viewModel.stopAllOutputs(sendToDevice = true) },
-                        onEffectSpeedChange = viewModel::setEffectSpeed
+                        onEffectSpeedChange = viewModel::setEffectSpeed,
+                        layoutStyle = uiState.settings.effectsLayoutStyle
                     )
 
                     MainTab.BUILDER -> BuilderTab(
@@ -850,6 +851,7 @@ private fun MainDashboardContent(
                         onPingNow = viewModel::retryConnection,
                         onToggleDemo = viewModel::toggleDemoModeFromMain,
                         onThemeChange = viewModel::setThemeMode,
+                        onEffectsLayoutStyleChange = viewModel::setEffectsLayoutStyle,
                         onBodyColorChange = viewModel::selectCarBodyColor,
                         onBikePaintChange = viewModel::selectBikePaintId,
                         onSignalColorChange = viewModel::selectTurnSignalColor,

@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Highlight
 import androidx.compose.material.icons.filled.LightMode
@@ -85,6 +86,7 @@ import com.example.model.BikeModel
 import com.example.model.CarBodyColor
 import com.example.model.CarModel
 import com.example.model.ConnectionMode
+import com.example.model.EffectsLayoutStyle
 import com.example.model.ShowroomCamera
 import com.example.model.ShowroomEnv
 import com.example.model.ShowroomLightState
@@ -94,6 +96,7 @@ import com.example.model.VehicleType
 import com.example.ui.WifiSaveState
 import com.example.ui.components.CockpitCard
 import com.example.ui.components.CockpitSectionTitle
+import com.example.ui.components.EffectsLayoutPreviewGraphic
 import com.example.ui.components.PulsingDot
 import com.example.ui.components.ShowroomLightAndCameraPanel
 import com.example.ui.theme.LedAmber
@@ -113,6 +116,7 @@ fun SettingsTab(
     onPingNow: () -> Unit,
     onToggleDemo: () -> Unit,
     onThemeChange: (ThemeMode) -> Unit,
+    onEffectsLayoutStyleChange: (EffectsLayoutStyle) -> Unit = {},
     onBodyColorChange: (CarBodyColor) -> Unit = {},
     onBikePaintChange: (String) -> Unit = {},
     onSignalColorChange: (TurnSignalColor) -> Unit = {},
@@ -1040,6 +1044,140 @@ fun SettingsTab(
                         onCheckedChange = onAutoStopMusicChange,
                         modifier = Modifier.testTag("settings_auto_stop_music_switch")
                     )
+                }
+            }
+        }
+
+        // Effects Layout Style Selector
+        item {
+            CockpitCard(contentPadding = 14.dp) {
+                CockpitSectionTitle(
+                    title = "سبک چیدمان افکت‌ها",
+                    icon = Icons.Default.GridView,
+                    tint = LedAmber
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "نحوه نمایش کارت‌های افکت در تب افکت‌ها را انتخاب کنید.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                val rows = remember { EffectsLayoutStyle.entries.chunked(2) }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    rows.forEach { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            pair.forEach { style ->
+                                val selected = settings.effectsLayoutStyle == style
+                                val isDefault = style == EffectsLayoutStyle.DETAILED_LIST
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { onEffectsLayoutStyleChange(style) }
+                                        .testTag("effects_layout_${style.id}"),
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (selected) LedCyan.copy(alpha = 0.14f)
+                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                    border = BorderStroke(
+                                        if (selected) 1.5.dp else 1.dp,
+                                        if (selected) LedCyan else MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+                                    )
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(MaterialTheme.colorScheme.background.copy(alpha = 0.65f))
+                                                .border(
+                                                    width = 0.8.dp,
+                                                    color = if (selected) LedCyan.copy(alpha = 0.45f)
+                                                    else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+                                                    shape = RoundedCornerShape(10.dp)
+                                                )
+                                                .padding(4.dp)
+                                        ) {
+                                            EffectsLayoutPreviewGraphic(
+                                                style = style,
+                                                selected = selected,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(54.dp)
+                                            )
+                                            if (selected) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopEnd)
+                                                        .padding(2.dp)
+                                                        .size(18.dp)
+                                                        .clip(CircleShape)
+                                                        .background(LedCyan),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Check,
+                                                        contentDescription = "انتخاب شده",
+                                                        tint = Color(0xFF06151C),
+                                                        modifier = Modifier.size(12.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = style.labelFa,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                                color = if (selected) LedCyan else MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            if (isDefault) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(99.dp),
+                                                    color = LedAmber.copy(alpha = 0.18f),
+                                                    border = BorderStroke(0.8.dp, LedAmber.copy(alpha = 0.55f))
+                                                ) {
+                                                    Text(
+                                                        text = "پیش‌فرض",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = LedAmber,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        Text(
+                                            text = style.subtitleFa,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                            repeat(2 - pair.size) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
                 }
             }
         }

@@ -125,6 +125,38 @@ enum class ThemeMode(val id: String, val labelFa: String) {
     }
 }
 
+enum class EffectsLayoutStyle(
+    val id: String,
+    val labelFa: String,
+    val subtitleFa: String
+) {
+    DETAILED_LIST(
+        id = "detailed_list",
+        labelFa = "لیست کامل",
+        subtitleFa = "کارت‌های فعلی با دکمه پخش، مراحل و نوار رنگی"
+    ),
+    CERAMIC_TILES(
+        id = "ceramic_tiles",
+        labelFa = "سرامیکی",
+        subtitleFa = "کاشی‌های مربعی ۲ ستونه با نمای سریع"
+    ),
+    COMPACT_ROWS(
+        id = "compact_rows",
+        labelFa = "فشرده",
+        subtitleFa = "ردیف‌های جمع‌وجور برای اسکن سریع"
+    ),
+    GRID_3COL(
+        id = "grid_3col",
+        labelFa = "موزاییکی ۳تایی",
+        subtitleFa = "شبکه ۳ ستونه مناسب اجرای سریع"
+    );
+
+    companion object {
+        fun fromId(id: String?): EffectsLayoutStyle =
+            entries.firstOrNull { it.id == id } ?: DETAILED_LIST
+    }
+}
+
 enum class TurnSignalColor(val id: String, val labelFa: String) {
     YELLOW("yellow", "زرد"),
     WHITE("white", "سفید");
@@ -310,7 +342,8 @@ data class MusicSettings(
     val separation: Int = 60,
     val swapChannels: Boolean = false,
     val shuffle: Boolean = false,
-    val repeatOne: Boolean = false
+    val repeatOne: Boolean = false,
+    val backgroundVideoEnabled: Boolean = true
 ) {
     val effectiveMode: RhythmEngineMode
         get() = if (stereoMode && rhythmMode != RhythmEngineMode.STEREO_LR) {

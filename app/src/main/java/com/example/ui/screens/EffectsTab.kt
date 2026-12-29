@@ -96,11 +96,15 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.EffectSequenceItem
 import com.example.model.EffectStep
+import com.example.model.EffectsLayoutStyle
 import com.example.model.LightEffect
 import com.example.model.PresetEffects
 import com.example.ui.LampVisualState
 import com.example.ui.components.CockpitCard
 import com.example.ui.components.CockpitSectionTitle
+import com.example.ui.components.EffectCeramicTile
+import com.example.ui.components.EffectCompactRow
+import com.example.ui.components.EffectMosaicTile
 import com.example.ui.components.PulsingDot
 import com.example.ui.theme.LedAmber
 import com.example.ui.theme.LedCyan
@@ -134,7 +138,8 @@ fun EffectsTab(
     onManualChannel: (Int) -> Unit,
     onToggleBoth: () -> Unit,
     onStopAll: () -> Unit,
-    onEffectSpeedChange: (LightEffect, Float) -> Unit
+    onEffectSpeedChange: (LightEffect, Float) -> Unit,
+    layoutStyle: EffectsLayoutStyle = EffectsLayoutStyle.DETAILED_LIST
 ) {
     val presetCategories = remember {
         listOf("همه") + PresetEffects.builtIn.map { it.category }.distinct()
@@ -579,17 +584,90 @@ fun EffectsTab(
                     modifier = Modifier.padding(top = 2.dp, start = 4.dp)
                 )
             }
-            items(filteredCustom, key = { "custom_${it.id}" }) { fx ->
-                val fxSpeed = effectSpeeds[fx.id] ?: 1.0f
-                EffectCard(
-                    effect = fx,
-                    isActive = activeEffectName == fx.name,
-                    speedMultiplier = fxSpeed,
-                    onCycleSpeed = { onEffectSpeedChange(fx, nextEffectSpeed(fxSpeed)) },
-                    onToggle = { onToggleEffect(fx) },
-                    onEdit = { onEditEffect(fx) },
-                    onDelete = { onDeleteCustomEffect(fx) }
-                )
+            when (layoutStyle) {
+                EffectsLayoutStyle.DETAILED_LIST -> {
+                    items(filteredCustom, key = { "custom_${it.id}" }) { fx ->
+                        val fxSpeed = effectSpeeds[fx.id] ?: 1.0f
+                        EffectCard(
+                            effect = fx,
+                            isActive = activeEffectName == fx.name,
+                            speedMultiplier = fxSpeed,
+                            onCycleSpeed = { onEffectSpeedChange(fx, nextEffectSpeed(fxSpeed)) },
+                            onToggle = { onToggleEffect(fx) },
+                            onEdit = { onEditEffect(fx) },
+                            onDelete = { onDeleteCustomEffect(fx) }
+                        )
+                    }
+                }
+
+                EffectsLayoutStyle.COMPACT_ROWS -> {
+                    items(filteredCustom, key = { "custom_compact_${it.id}" }) { fx ->
+                        val fxSpeed = effectSpeeds[fx.id] ?: 1.0f
+                        EffectCompactRow(
+                            effect = fx,
+                            isActive = activeEffectName == fx.name,
+                            speedMultiplier = fxSpeed,
+                            onCycleSpeed = { onEffectSpeedChange(fx, nextEffectSpeed(fxSpeed)) },
+                            onToggle = { onToggleEffect(fx) },
+                            onEdit = { onEditEffect(fx) },
+                            onDelete = { onDeleteCustomEffect(fx) }
+                        )
+                    }
+                }
+
+                EffectsLayoutStyle.CERAMIC_TILES -> {
+                    items(
+                        filteredCustom.chunked(2),
+                        key = { row -> "custom_ceramic_${row.first().id}" }
+                    ) { row ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            row.forEach { fx ->
+                                val fxSpeed = effectSpeeds[fx.id] ?: 1.0f
+                                EffectCeramicTile(
+                                    effect = fx,
+                                    isActive = activeEffectName == fx.name,
+                                    speedMultiplier = fxSpeed,
+                                    onToggle = { onToggleEffect(fx) },
+                                    onEdit = { onEditEffect(fx) },
+                                    onDelete = { onDeleteCustomEffect(fx) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            repeat(2 - row.size) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+
+                EffectsLayoutStyle.GRID_3COL -> {
+                    items(
+                        filteredCustom.chunked(3),
+                        key = { row -> "custom_mosaic_${row.first().id}" }
+                    ) { row ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            row.forEach { fx ->
+                                val fxSpeed = effectSpeeds[fx.id] ?: 1.0f
+                                EffectMosaicTile(
+                                    effect = fx,
+                                    isActive = activeEffectName == fx.name,
+                                    speedMultiplier = fxSpeed,
+                                    onToggle = { onToggleEffect(fx) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            repeat(3 - row.size) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -615,17 +693,90 @@ fun EffectsTab(
                     }
                 }
             }
-            items(filteredPresets, key = { "preset_${it.id}" }) { fx ->
-                val fxSpeed = effectSpeeds[fx.id] ?: 1.0f
-                EffectCard(
-                    effect = fx,
-                    isActive = activeEffectName == fx.name,
-                    speedMultiplier = fxSpeed,
-                    onCycleSpeed = { onEffectSpeedChange(fx, nextEffectSpeed(fxSpeed)) },
-                    onToggle = { onToggleEffect(fx) },
-                    onEdit = { onEditEffect(fx) },
-                    onDelete = null
-                )
+            when (layoutStyle) {
+                EffectsLayoutStyle.DETAILED_LIST -> {
+                    items(filteredPresets, key = { "preset_${it.id}" }) { fx ->
+                        val fxSpeed = effectSpeeds[fx.id] ?: 1.0f
+                        EffectCard(
+                            effect = fx,
+                            isActive = activeEffectName == fx.name,
+                            speedMultiplier = fxSpeed,
+                            onCycleSpeed = { onEffectSpeedChange(fx, nextEffectSpeed(fxSpeed)) },
+                            onToggle = { onToggleEffect(fx) },
+                            onEdit = { onEditEffect(fx) },
+                            onDelete = null
+                        )
+                    }
+                }
+
+                EffectsLayoutStyle.COMPACT_ROWS -> {
+                    items(filteredPresets, key = { "preset_compact_${it.id}" }) { fx ->
+                        val fxSpeed = effectSpeeds[fx.id] ?: 1.0f
+                        EffectCompactRow(
+                            effect = fx,
+                            isActive = activeEffectName == fx.name,
+                            speedMultiplier = fxSpeed,
+                            onCycleSpeed = { onEffectSpeedChange(fx, nextEffectSpeed(fxSpeed)) },
+                            onToggle = { onToggleEffect(fx) },
+                            onEdit = { onEditEffect(fx) },
+                            onDelete = null
+                        )
+                    }
+                }
+
+                EffectsLayoutStyle.CERAMIC_TILES -> {
+                    items(
+                        filteredPresets.chunked(2),
+                        key = { row -> "preset_ceramic_${row.first().id}" }
+                    ) { row ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            row.forEach { fx ->
+                                val fxSpeed = effectSpeeds[fx.id] ?: 1.0f
+                                EffectCeramicTile(
+                                    effect = fx,
+                                    isActive = activeEffectName == fx.name,
+                                    speedMultiplier = fxSpeed,
+                                    onToggle = { onToggleEffect(fx) },
+                                    onEdit = { onEditEffect(fx) },
+                                    onDelete = null,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            repeat(2 - row.size) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+
+                EffectsLayoutStyle.GRID_3COL -> {
+                    items(
+                        filteredPresets.chunked(3),
+                        key = { row -> "preset_mosaic_${row.first().id}" }
+                    ) { row ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            row.forEach { fx ->
+                                val fxSpeed = effectSpeeds[fx.id] ?: 1.0f
+                                EffectMosaicTile(
+                                    effect = fx,
+                                    isActive = activeEffectName == fx.name,
+                                    speedMultiplier = fxSpeed,
+                                    onToggle = { onToggleEffect(fx) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            repeat(3 - row.size) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
             }
         }
 

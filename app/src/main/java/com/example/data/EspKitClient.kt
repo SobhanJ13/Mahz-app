@@ -8,6 +8,8 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.SystemClock
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -79,6 +81,9 @@ class EspKitClient(context: Context) {
     private val wifiNetworksLock = Any()
     private val trackedWifiNetworks = LinkedHashSet<Network>()
     private var networkCallbackRegistered = false
+
+    @Volatile
+    private var activeSocket: Socket? = null
 
     @Volatile
     private var onWifiChangedListener: ((connected: Boolean) -> Unit)? = null
@@ -161,6 +166,8 @@ class EspKitClient(context: Context) {
 
     fun release() {
         onWifiChangedListener = null
+        runCatching { activeSocket?.close() }
+        activeSocket = null
         val cm = connectivityManager ?: return
         if (networkCallbackRegistered) {
             runCatching { cm.unregisterNetworkCallback(wifiNetworkCallback) }
@@ -249,80 +256,100 @@ class EspKitClient(context: Context) {
      * Ultra-low-latency raw TCP HTTP GET for ESP-07 (/fx, /set, /stop, /ping).
      * Disables Nagle buffering (TCP_NODELAY) and drains headers/short body cleanly so
      * ESP8266WebServer never gets hit by premature RST packets that leak LwIP PCBs.
+     * Closes the socket immediately if the calling coroutine is cancelled so blocking
+     * I/O never leaks orphaned TCP connections against the single-threaded ESP-07.
      */
-    private fun executeFastGetTimed(
+    private suspend fun executeFastGetTimed(
         ip: String,
         path: String,
         bindWifi: Boolean,
         connectTimeoutMs: Int,
-        readTimeoutMs: Int
+        readTimeoutMs: Int,
+        drainTimeoutMs: Int = readTimeoutMs.coerceIn(100, 320),
+        singleAttemptOnly: Boolean = false
     ): FastGetResponse? {
         val (host, port) = parseHostPort(ip)
         val cleanPath = if (path.startsWith("/")) path else "/$path"
         val payload = "GET $cleanPath HTTP/1.1\r\nHost: $host\r\nConnection: close\r\n\r\n"
             .toByteArray(Charsets.US_ASCII)
+        val callingJob = currentCoroutineContext()[Job]
 
         var lastAttemptError: String? = null
 
         fun trySocket(socketFactory: SocketFactory?): FastGetResponse? {
             val socket = socketFactory?.createSocket() ?: Socket()
-            return socket.use { s ->
-                s.tcpNoDelay = true
-                s.soTimeout = readTimeoutMs
-                s.connect(InetSocketAddress(host, port), connectTimeoutMs)
-                val out = s.getOutputStream()
-                val sentAt = SystemClock.elapsedRealtime()
-                out.write(payload)
-                out.flush()
-                val input = s.getInputStream()
-                val reader = BufferedReader(InputStreamReader(input, Charsets.US_ASCII), 512)
-                val statusLine = reader.readLine()
-                if (statusLine == null) {
-                    lastAttemptError = "پاسخ خالی از برد (احتمال ریست یا بسته‌شدن ناگهانی)"
-                    return null
+            activeSocket = socket
+            val cancelHandle = callingJob?.invokeOnCompletion { cause ->
+                if (cause != null) {
+                    runCatching { socket.close() }
                 }
-                val ackAt = SystemClock.elapsedRealtime()
-                val rttMs = (ackAt - sentAt).coerceAtLeast(1L)
-                val prevRtt = lastCommandLatencyMs
-                lastCommandLatencyMs = if (prevRtt == null) rttMs else ((prevRtt * 3L + rttMs) / 4L).coerceAtLeast(1L)
-                val estimatedExecMs = sentAt + (rttMs / 2L)
-                // Parse "HTTP/1.1 200 OK" -> 200
-                val code = statusLine.split(' ').getOrNull(1)?.toIntOrNull()
-                if (code == null) {
-                    lastAttemptError = "پاسخ نامعتبر HTTP از برد"
-                    return null
-                }
-
-                // Cleanly drain response headers and a tiny body within a bounded timeout
-                // so the ESP8266 LwIP stack closes the PCB cleanly instead of receiving an RST.
-                runCatching {
-                    s.soTimeout = readTimeoutMs.coerceIn(120, 320)
-                    var contentLength = -1
-                    var linesRead = 0
-                    while (linesRead < 16) {
-                        val headerLine = reader.readLine() ?: break
-                        if (headerLine.isEmpty()) break
-                        if (headerLine.startsWith("content-length:", ignoreCase = true)) {
-                            contentLength = headerLine.substringAfter(':').trim().toIntOrNull() ?: -1
-                        }
-                        linesRead++
+            }
+            return try {
+                socket.use { s ->
+                    s.tcpNoDelay = true
+                    s.soTimeout = readTimeoutMs
+                    s.connect(InetSocketAddress(host, port), connectTimeoutMs)
+                    val out = s.getOutputStream()
+                    val sentAt = SystemClock.elapsedRealtime()
+                    out.write(payload)
+                    out.flush()
+                    val input = s.getInputStream()
+                    val reader = BufferedReader(InputStreamReader(input, Charsets.US_ASCII), 512)
+                    val statusLine = reader.readLine()
+                    if (statusLine == null) {
+                        lastAttemptError = "پاسخ خالی از برد (احتمال ریست یا بسته‌شدن ناگهانی)"
+                        return null
                     }
-                    val toRead = if (contentLength >= 0) contentLength.coerceAtMost(512) else 256
-                    if (toRead > 0) {
-                        val charBuf = CharArray(toRead)
-                        var remaining = toRead
-                        var offset = 0
-                        while (remaining > 0) {
-                            val read = reader.read(charBuf, offset, remaining)
-                            if (read <= 0) break
-                            offset += read
-                            remaining -= read
-                            if (contentLength < 0 && !reader.ready()) break
+                    val ackAt = SystemClock.elapsedRealtime()
+                    val rttMs = (ackAt - sentAt).coerceAtLeast(1L)
+                    val prevRtt = lastCommandLatencyMs
+                    lastCommandLatencyMs = if (prevRtt == null) rttMs else ((prevRtt * 3L + rttMs) / 4L).coerceAtLeast(1L)
+                    val estimatedExecMs = sentAt + (rttMs / 2L)
+                    // Parse "HTTP/1.1 200 OK" -> 200
+                    val code = statusLine.split(' ').getOrNull(1)?.toIntOrNull()
+                    if (code == null) {
+                        lastAttemptError = "پاسخ نامعتبر HTTP از برد"
+                        return null
+                    }
+
+                    // Cleanly drain response headers and a tiny body within a bounded timeout
+                    // so the ESP8266 LwIP stack closes the PCB cleanly instead of receiving an RST.
+                    runCatching {
+                        s.soTimeout = drainTimeoutMs.coerceIn(60, 320)
+                        var contentLength = -1
+                        var linesRead = 0
+                        while (linesRead < 16) {
+                            val headerLine = reader.readLine() ?: break
+                            if (headerLine.isEmpty()) break
+                            if (headerLine.startsWith("content-length:", ignoreCase = true)) {
+                                contentLength = headerLine.substringAfter(':').trim().toIntOrNull() ?: -1
+                            }
+                            linesRead++
+                        }
+                        if (contentLength != 0) {
+                            val toRead = if (contentLength > 0) contentLength.coerceAtMost(512) else 256
+                            if (contentLength > 0 || reader.ready()) {
+                                val charBuf = CharArray(toRead)
+                                var remaining = toRead
+                                var offset = 0
+                                while (remaining > 0) {
+                                    val read = reader.read(charBuf, offset, remaining)
+                                    if (read <= 0) break
+                                    offset += read
+                                    remaining -= read
+                                    if (contentLength < 0 && !reader.ready()) break
+                                }
+                            }
                         }
                     }
-                }
 
-                FastGetResponse(statusCode = code, estimatedDeviceExecMs = estimatedExecMs)
+                    FastGetResponse(statusCode = code, estimatedDeviceExecMs = estimatedExecMs)
+                }
+            } finally {
+                cancelHandle?.dispose()
+                if (activeSocket === socket) {
+                    activeSocket = null
+                }
             }
         }
 
@@ -332,8 +359,9 @@ class EspKitClient(context: Context) {
                 lastAttemptError = "شبکه وای‌فای فعال پیدا نشد"
                 null
             } else {
+                val networksToTry = if (singleAttemptOnly) candidates.take(1) else candidates
                 var found: FastGetResponse? = null
-                for (wifiNet in candidates) {
+                for (wifiNet in networksToTry) {
                     val attempt = runCatching { trySocket(wifiNet.socketFactory) }
                     val res = attempt.getOrNull()
                     if (res != null) {
@@ -355,6 +383,7 @@ class EspKitClient(context: Context) {
             attempt.getOrNull()
         }
 
+        lastRequestAtMs = SystemClock.elapsedRealtime()
         val ok = response != null && response.statusCode in 200..499
         recordOutcome(
             ok = ok,
@@ -363,13 +392,23 @@ class EspKitClient(context: Context) {
         return response
     }
 
-    private fun executeFastGet(
+    private suspend fun executeFastGet(
         ip: String,
         path: String,
         bindWifi: Boolean,
         connectTimeoutMs: Int,
-        readTimeoutMs: Int
-    ): Int? = executeFastGetTimed(ip, path, bindWifi, connectTimeoutMs, readTimeoutMs)?.statusCode
+        readTimeoutMs: Int,
+        drainTimeoutMs: Int = readTimeoutMs.coerceIn(100, 320),
+        singleAttemptOnly: Boolean = false
+    ): Int? = executeFastGetTimed(
+        ip = ip,
+        path = path,
+        bindWifi = bindWifi,
+        connectTimeoutMs = connectTimeoutMs,
+        readTimeoutMs = readTimeoutMs,
+        drainTimeoutMs = drainTimeoutMs,
+        singleAttemptOnly = singleAttemptOnly
+    )?.statusCode
 
     private fun buildUrl(ip: String, path: String): String {
         val cleanIp = ip.trim().removePrefix("http://").removePrefix("https://").trimEnd('/')
@@ -427,6 +466,82 @@ class EspKitClient(context: Context) {
             }
         }
 
+    /**
+     * Lightweight reconnect probe used by the music command queue with short timeouts.
+     * Serialized on [requestMutex] so it never collides with an active HTTP command.
+     */
+    suspend fun pingReconnect(ip: String, bindWifi: Boolean): EspPingResult =
+        withContext(Dispatchers.IO) {
+            val url = buildUrl(ip, "/ping")
+            if (bindWifi && !isWifiConnected()) {
+                recordOutcome(false, "وای‌فای گوشی متصل نیست")
+                return@withContext EspPingResult(
+                    online = false,
+                    wifiConnected = false,
+                    latencyMs = null,
+                    endpoint = url
+                )
+            }
+            requestMutex.withLock {
+                val start = SystemClock.elapsedRealtime()
+                val code = executeFastGet(
+                    ip = ip,
+                    path = "/ping",
+                    bindWifi = bindWifi,
+                    connectTimeoutMs = MUSIC_RECONNECT_CONNECT_TIMEOUT_MS,
+                    readTimeoutMs = MUSIC_RECONNECT_READ_TIMEOUT_MS,
+                    drainTimeoutMs = MUSIC_DRAIN_TIMEOUT_MS,
+                    singleAttemptOnly = false
+                )
+                val ok = code != null && code in 200..499
+                val latency = if (ok) (SystemClock.elapsedRealtime() - start).coerceAtLeast(1) else null
+                if (!ok) {
+                    refreshWifiNetwork()
+                }
+                EspPingResult(
+                    online = ok,
+                    wifiConnected = isWifiConnected(),
+                    latencyMs = latency,
+                    endpoint = url
+                )
+            }
+        }
+
+    /**
+     * Sends a single atomic music light command using short timeouts and single-network
+     * fast-path so the ESP-07 is never blocked behind multi-second retries or stale sockets.
+     */
+    suspend fun sendMusicState(
+        ip: String,
+        hw0On: Boolean,
+        hw1On: Boolean,
+        bindWifi: Boolean,
+        demoMode: Boolean
+    ): Boolean {
+        if (demoMode) return true
+        val path = when {
+            !hw0On && !hw1On -> "/stop"
+            hw0On && !hw1On -> PATH_MUSIC_FX_10
+            !hw0On && hw1On -> PATH_MUSIC_FX_01
+            else -> PATH_MUSIC_FX_11
+        }
+        return withContext(Dispatchers.IO) {
+            requestMutex.withLock {
+                lastRequestAtMs = SystemClock.elapsedRealtime()
+                val code = executeFastGet(
+                    ip = ip,
+                    path = path,
+                    bindWifi = bindWifi,
+                    connectTimeoutMs = MUSIC_CONNECT_TIMEOUT_MS,
+                    readTimeoutMs = MUSIC_READ_TIMEOUT_MS,
+                    drainTimeoutMs = MUSIC_DRAIN_TIMEOUT_MS,
+                    singleAttemptOnly = true
+                )
+                code != null && code in 200..299
+            }
+        }
+    }
+
     suspend fun sendFastPath(
         ip: String,
         path: String,
@@ -443,6 +558,18 @@ class EspKitClient(context: Context) {
                 code != null && code in 200..299
             }
         }
+    }
+
+    companion object {
+        const val MUSIC_CONNECT_TIMEOUT_MS = 250
+        const val MUSIC_READ_TIMEOUT_MS = 300
+        const val MUSIC_DRAIN_TIMEOUT_MS = 90
+        const val MUSIC_RECONNECT_CONNECT_TIMEOUT_MS = 300
+        const val MUSIC_RECONNECT_READ_TIMEOUT_MS = 350
+
+        private const val PATH_MUSIC_FX_10 = "/fx?d=1000%0A1%2C0"
+        private const val PATH_MUSIC_FX_01 = "/fx?d=1000%0A0%2C1"
+        private const val PATH_MUSIC_FX_11 = "/fx?d=1000%0A1%2C1"
     }
 
     suspend fun setChannel(
