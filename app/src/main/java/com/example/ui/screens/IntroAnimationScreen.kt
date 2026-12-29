@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,15 +31,19 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.ui.components.ShowroomAssetCache
-import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private const val INTRO_HOST = "appassets.androidplatform.net"
 private const val INTRO_ENTRY_URL = "https://$INTRO_HOST/assets/intro/index.html"
@@ -73,6 +78,45 @@ fun IntroAnimationScreen(
             .appendQueryParameter("insetTop", statusBarTopDp.toInt().toString())
             .build()
             .toString()
+    }
+
+    val context = LocalContext.current
+    val appCtx = remember(context) { context.applicationContext }
+    val introAssetCache = remember { ConcurrentHashMap<String, ByteArray>() }
+
+    LaunchedEffect(appCtx) {
+        withContext(Dispatchers.IO) {
+            listOf(
+                "intro/index.html",
+                "intro/models/head.glb",
+                "intro/models/body.glb"
+            ).forEach { path ->
+                launch {
+                    if (!introAssetCache.containsKey(path)) {
+                        runCatching {
+                            appCtx.assets.open(path).use { it.readBytes() }
+                        }.getOrNull()?.let { introAssetCache.putIfAbsent(path, it) }
+                    }
+                }
+            }
+            listOf(
+                "showroom/three/three.min.js",
+                "showroom/three/GLTFLoader.js",
+                "showroom/three/meshopt_decoder.js",
+                "showroom/three/CopyShader.js",
+                "showroom/three/LuminosityHighPassShader.js",
+                "showroom/three/EffectComposer.js",
+                "showroom/three/RenderPass.js",
+                "showroom/three/ShaderPass.js",
+                "showroom/three/UnrealBloomPass.js",
+                "showroom/models/pars.glb",
+                "showroom/models/saipa.glb"
+            ).forEach { path ->
+                launch {
+                    ShowroomAssetCache.readBytes(appCtx, path)
+                }
+            }
+        }
     }
 
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
@@ -168,9 +212,16 @@ fun IntroAnimationScreen(
                                     ByteArrayInputStream(it)
                                 }
                             } else {
-                                runCatching {
-                                    BufferedInputStream(appCtx.assets.open(assetPath), 32768)
-                                }.getOrNull()
+                                introAssetCache[assetPath]?.let {
+                                    ByteArrayInputStream(it)
+                                } ?: runCatching {
+                                    appCtx.assets.open(assetPath).use { it.readBytes() }
+                                }.getOrNull()?.let { bytes ->
+                                    if (bytes.size <= 4 * 1024 * 1024) {
+                                        introAssetCache.putIfAbsent(assetPath, bytes)
+                                    }
+                                    ByteArrayInputStream(bytes)
+                                }
                             }
 
                             return if (stream != null) {
@@ -231,6 +282,7 @@ fun IntroAnimationScreen(
 
     DisposableEffect(Unit) {
         onDispose {
+            introAssetCache.clear()
             webViewRef?.let { wv ->
                 runCatching {
                     wv.evaluateJavascript("window.mahzStopIntro && window.mahzStopIntro();", null)

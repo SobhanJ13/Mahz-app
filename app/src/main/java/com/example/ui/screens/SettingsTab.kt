@@ -90,6 +90,7 @@ import com.example.model.EffectsLayoutStyle
 import com.example.model.ShowroomCamera
 import com.example.model.ShowroomEnv
 import com.example.model.ShowroomLightState
+import com.example.model.SignalPosition
 import com.example.model.ThemeMode
 import com.example.model.TurnSignalColor
 import com.example.model.VehicleType
@@ -120,6 +121,8 @@ fun SettingsTab(
     onBodyColorChange: (CarBodyColor) -> Unit = {},
     onBikePaintChange: (String) -> Unit = {},
     onSignalColorChange: (TurnSignalColor) -> Unit = {},
+    onSignalPositionsChange: (Set<SignalPosition>) -> Unit = {},
+    onToggleSignalPosition: (SignalPosition) -> Unit = {},
     showroomLight: ShowroomLightState = ShowroomLightState(),
     onHeadModeChange: ((Int) -> Unit)? = null,
     onToggleFog: (() -> Unit)? = null,
@@ -807,6 +810,118 @@ fun SettingsTab(
                                     else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
+                        }
+                    }
+                }
+
+                if (vehicleChoice == VehicleType.CAR) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "محل پخش راهنما و افکت‌ها روی ماشین",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = LedAmber.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, LedAmber.copy(alpha = 0.45f))
+                        ) {
+                            Text(
+                                text = SignalPosition.summaryFa(settings.signalPositions),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = LedAmber,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                                    .testTag("settings_signal_pos_summary")
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "انتخاب کنید افکت‌ها و فرمان‌های راهنما روی کدام قسمت‌های خودرو پخش شوند (قابل ترکیب به دلخواه):",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SignalPosition.entries.forEach { position ->
+                            val selected = position in settings.signalPositions
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { onToggleSignalPosition(position) }
+                                    .testTag("settings_signal_pos_${position.id}"),
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (selected) LedAmber.copy(alpha = 0.16f)
+                                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                border = BorderStroke(
+                                    if (selected) 1.3.dp else 1.dp,
+                                    if (selected) LedAmber.copy(alpha = 0.85f)
+                                    else MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (selected) {
+                                        Icon(
+                                            imageVector = Icons.Default.Check,
+                                            contentDescription = null,
+                                            tint = LedAmber,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                    }
+                                    Text(
+                                        text = position.labelFa,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) MaterialTheme.colorScheme.onSurface
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val presets = listOf(
+                            Triple("all", "همه", SignalPosition.ALL),
+                            Triple("rear", "فقط عقب", setOf(SignalPosition.REAR)),
+                            Triple("front", "فقط جلو", setOf(SignalPosition.FRONT)),
+                            Triple("fender", "فقط گلگیر", setOf(SignalPosition.FENDER))
+                        )
+                        presets.forEach { (key, label, targetSet) ->
+                            FilterChip(
+                                selected = settings.signalPositions == targetSet,
+                                onClick = { onSignalPositionsChange(targetSet) },
+                                label = { Text(label) },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.testTag("settings_signal_pos_preset_$key")
+                            )
                         }
                     }
                 }

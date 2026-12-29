@@ -78,6 +78,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.BikeModel
 import com.example.model.CarBodyColor
 import com.example.model.CarModel
@@ -85,8 +86,10 @@ import com.example.model.ConnectionMode
 import com.example.model.ShowroomCamera
 import com.example.model.ShowroomEnv
 import com.example.model.ShowroomLightState
+import com.example.model.SignalPosition
 import com.example.model.TurnSignalColor
 import com.example.model.VehicleType
+import com.example.ui.LampVisualState
 import com.example.ui.components.CockpitCard
 import com.example.ui.components.OfflineCarRunnerGame
 import com.example.ui.components.PulsingDot
@@ -95,6 +98,10 @@ import com.example.ui.theme.LedAmber
 import com.example.ui.theme.LedCyan
 import com.example.ui.theme.LocalCockpitTokens
 import com.example.ui.theme.SpaceGroteskFontFamily
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 @Composable
 fun ConnectionScreen(
@@ -436,6 +443,28 @@ private fun VehicleChoiceCard(
     onClick: () -> Unit
 ) {
     val tokens = LocalCockpitTokens.current
+    val outlineColor = MaterialTheme.colorScheme.outline
+    val borderBrush = remember(accent, selected, outlineColor) {
+        Brush.verticalGradient(
+            listOf(
+                accent.copy(alpha = if (selected) 0.95f else 0.7f),
+                if (selected) accent.copy(alpha = 0.45f) else outlineColor
+            )
+        )
+    }
+    val cardBgBrush = remember(accent, tokens.isDark, tokens.cardGlassBottom) {
+        Brush.verticalGradient(
+            listOf(
+                accent.copy(alpha = if (tokens.isDark) 0.16f else 0.10f),
+                tokens.cardGlassBottom
+            )
+        )
+    }
+    val iconGlowBrush = remember(accent) {
+        Brush.radialGradient(
+            listOf(accent.copy(alpha = 0.30f), accent.copy(alpha = 0.08f))
+        )
+    }
     Surface(
         modifier = modifier
             .minimumInteractiveComponentSize()
@@ -446,26 +475,14 @@ private fun VehicleChoiceCard(
         contentColor = MaterialTheme.colorScheme.onSurface,
         border = BorderStroke(
             width = 1.5.dp,
-            brush = Brush.verticalGradient(
-                listOf(
-                    accent.copy(alpha = if (selected) 0.95f else 0.7f),
-                    if (selected) accent.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline
-                )
-            )
+            brush = borderBrush
         ),
         tonalElevation = 4.dp
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            accent.copy(alpha = if (tokens.isDark) 0.16f else 0.10f),
-                            tokens.cardGlassBottom
-                        )
-                    )
-                )
+                .background(cardBgBrush)
                 .padding(vertical = 26.dp, horizontal = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Top
@@ -488,11 +505,7 @@ private fun VehicleChoiceCard(
                 modifier = Modifier
                     .size(72.dp)
                     .clip(CircleShape)
-                    .background(
-                        Brush.radialGradient(
-                            listOf(accent.copy(alpha = 0.30f), accent.copy(alpha = 0.08f))
-                        )
-                    ),
+                    .background(iconGlowBrush),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -527,6 +540,7 @@ fun VehicleModelPickerScreen(
     bodyColor: CarBodyColor = CarBodyColor.WHITE,
     bikePaintId: String = "orig",
     signalColor: TurnSignalColor = TurnSignalColor.YELLOW,
+    signalPositions: Set<SignalPosition> = SignalPosition.ALL,
     showroomLight: ShowroomLightState = ShowroomLightState(),
     onSelectCarModel: (CarModel) -> Unit,
     onSelectBikeModel: (BikeModel) -> Unit,
@@ -594,6 +608,7 @@ fun VehicleModelPickerScreen(
             ch0Name = "چراغ چپ",
             ch1Name = "چراغ راست",
             signalColor = signalColor,
+            signalPositions = signalPositions,
             showroomLight = showroomLight,
             onSelectBodyColor = onSelectBodyColor,
             onSelectBikePaintId = onSelectBikePaintId,
@@ -775,11 +790,13 @@ fun ChannelNamingScreen(
     bikeModel: BikeModel = BikeModel.HONDA_CG125,
     bodyColor: CarBodyColor = CarBodyColor.WHITE,
     bikePaintId: String = "orig",
-    lamp0On: Boolean,
-    lamp1On: Boolean,
+    lamp0On: Boolean = false,
+    lamp1On: Boolean = false,
+    lampStateFlow: StateFlow<LampVisualState>? = null,
     ch0Name: String,
     ch1Name: String,
     signalColor: TurnSignalColor = TurnSignalColor.YELLOW,
+    signalPositions: Set<SignalPosition> = SignalPosition.ALL,
     showroomLight: ShowroomLightState = ShowroomLightState(),
     swapChannels: Boolean = false,
     commandStatus: String = "",
@@ -802,6 +819,13 @@ fun ChannelNamingScreen(
     onBack: () -> Unit
 ) {
     BackHandler(onBack = onBack)
+
+    val ch0OnFlow = remember(lampStateFlow) {
+        lampStateFlow?.map { it.lamp0On }?.distinctUntilChanged()
+    }
+    val ch1OnFlow = remember(lampStateFlow) {
+        lampStateFlow?.map { it.lamp1On }?.distinctUntilChanged()
+    }
 
     Column(
         modifier = Modifier
@@ -848,8 +872,10 @@ fun ChannelNamingScreen(
             ch0Name = ch0Name.ifBlank { "کانال ۱" },
             ch1Name = ch1Name.ifBlank { "کانال ۲" },
             signalColor = signalColor,
+            signalPositions = signalPositions,
             showroomLight = showroomLight,
             activeEffectLabel = commandStatus.ifBlank { null },
+            lampStateFlow = lampStateFlow,
             onToggleChannel = onTestChannel
         )
 
@@ -861,6 +887,7 @@ fun ChannelNamingScreen(
             placeholder = "مثلاً چراغ سمت چپ",
             value = ch0Name,
             isOn = lamp0On,
+            isOnFlow = ch0OnFlow,
             accent = LedCyan,
             onTest = { onTestChannel(0) },
             onValueChange = { onNameChange(0, it) }
@@ -881,6 +908,7 @@ fun ChannelNamingScreen(
             placeholder = "مثلاً چراغ سمت راست",
             value = ch1Name,
             isOn = lamp1On,
+            isOnFlow = ch1OnFlow,
             accent = LedAmber,
             onTest = { onTestChannel(1) },
             onValueChange = { onNameChange(1, it) }
@@ -1149,14 +1177,20 @@ private fun ChannelInputCard(
     placeholder: String,
     value: String,
     isOn: Boolean,
+    isOnFlow: Flow<Boolean>? = null,
     accent: Color,
     onTest: () -> Unit,
     onValueChange: (String) -> Unit
 ) {
+    val active = if (isOnFlow != null) {
+        isOnFlow.collectAsStateWithLifecycle(initialValue = isOn).value
+    } else {
+        isOn
+    }
     CockpitCard(
         shape = RoundedCornerShape(18.dp),
-        accentGlow = if (isOn) accent else null,
-        borderColor = if (isOn) accent else MaterialTheme.colorScheme.outline,
+        accentGlow = if (active) accent else null,
+        borderColor = if (active) accent else MaterialTheme.colorScheme.outline,
         contentPadding = 12.dp
     ) {
         Row(
@@ -1170,10 +1204,10 @@ private fun ChannelInputCard(
                     .minimumInteractiveComponentSize()
                     .testTag("test_channel_$channelIndex"),
                 shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.5.dp, if (isOn) accent else MaterialTheme.colorScheme.outline),
+                border = BorderStroke(1.5.dp, if (active) accent else MaterialTheme.colorScheme.outline),
                 colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = if (isOn) accent.copy(alpha = 0.18f) else Color.Transparent,
-                    contentColor = if (isOn) accent else MaterialTheme.colorScheme.onSurface
+                    containerColor = if (active) accent.copy(alpha = 0.18f) else Color.Transparent,
+                    contentColor = if (active) accent else MaterialTheme.colorScheme.onSurface
                 )
             ) {
                 Icon(
@@ -1182,7 +1216,7 @@ private fun ChannelInputCard(
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
-                Text(if (isOn) "روشن" else "تست")
+                Text(if (active) "روشن" else "تست")
             }
 
             OutlinedTextField(

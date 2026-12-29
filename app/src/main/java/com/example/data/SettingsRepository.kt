@@ -13,10 +13,13 @@ import com.example.model.CarModel
 import com.example.model.EffectsLayoutStyle
 import com.example.model.MusicSettings
 import com.example.model.RhythmEngineMode
+import com.example.model.SignalPosition
 import com.example.model.ThemeMode
 import com.example.model.TurnSignalColor
 import com.example.model.VehicleType
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import org.json.JSONObject
 import kotlin.math.abs
@@ -35,6 +38,7 @@ data class StoredAppSettings(
     val bindWifi: Boolean = true,
     val themeMode: ThemeMode = ThemeMode.DARK,
     val turnSignalColor: TurnSignalColor = TurnSignalColor.YELLOW,
+    val signalPositions: Set<SignalPosition> = SignalPosition.ALL,
     val carBodyColor: CarBodyColor = CarBodyColor.WHITE,
     val bikePaintId: String = "orig",
     val speedMultiplier: Float = 1.0f,
@@ -63,6 +67,7 @@ class SettingsRepository(private val context: Context) {
         val BIND_WIFI = booleanPreferencesKey("bind_wifi")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val TURN_SIGNAL_COLOR = stringPreferencesKey("turn_signal_color")
+        val SIGNAL_POSITIONS = stringPreferencesKey("signal_positions")
         val CAR_BODY_COLOR = stringPreferencesKey("car_body_color")
         val BIKE_PAINT_ID = stringPreferencesKey("bike_paint_id")
         val SPEED_MULTIPLIER = floatPreferencesKey("speed_multiplier")
@@ -99,6 +104,7 @@ class SettingsRepository(private val context: Context) {
             bindWifi = prefs[Keys.BIND_WIFI] ?: true,
             themeMode = ThemeMode.fromId(prefs[Keys.THEME_MODE]),
             turnSignalColor = TurnSignalColor.fromId(prefs[Keys.TURN_SIGNAL_COLOR]),
+            signalPositions = SignalPosition.parseSet(prefs[Keys.SIGNAL_POSITIONS]),
             carBodyColor = CarBodyColor.fromId(prefs[Keys.CAR_BODY_COLOR]),
             bikePaintId = prefs[Keys.BIKE_PAINT_ID] ?: "orig",
             speedMultiplier = (prefs[Keys.SPEED_MULTIPLIER] ?: 1.0f).coerceIn(0.25f, 3.0f),
@@ -132,7 +138,7 @@ class SettingsRepository(private val context: Context) {
             introAnimationSeen = prefs[Keys.INTRO_ANIMATION_SEEN] ?: false,
             effectsLayoutStyle = EffectsLayoutStyle.fromId(prefs[Keys.EFFECTS_LAYOUT_STYLE])
         )
-    }
+    }.flowOn(Dispatchers.Default)
 
     suspend fun saveOnboarding(
         vehicleType: VehicleType,
@@ -222,6 +228,12 @@ class SettingsRepository(private val context: Context) {
     suspend fun setTurnSignalColor(color: TurnSignalColor) {
         context.dataStore.edit { prefs ->
             prefs[Keys.TURN_SIGNAL_COLOR] = color.id
+        }
+    }
+
+    suspend fun setSignalPositions(positions: Set<SignalPosition>) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.SIGNAL_POSITIONS] = SignalPosition.encodeSet(positions)
         }
     }
 

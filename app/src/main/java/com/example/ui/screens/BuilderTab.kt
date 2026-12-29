@@ -104,7 +104,7 @@ fun BuilderTab(
     onSaveComposer: (String) -> Boolean,
     onPreviewBlocked: () -> Unit = {}
 ) {
-    val totalMs = builder.steps.sumOf { it.clampedDuration() }
+    val totalMs = remember(builder.steps) { builder.steps.sumOf { it.clampedDuration() } }
     val hasSteps = builder.steps.isNotEmpty()
     var showClearConfirmDialog by remember { mutableStateOf(false) }
 
@@ -298,7 +298,7 @@ fun BuilderTab(
             }
         }
 
-        itemsIndexed(builder.steps) { index, step ->
+        itemsIndexed(builder.steps, key = { index, _ -> index }) { index, step ->
             BuilderStepRow(
                 index = index,
                 step = step,
@@ -613,11 +613,12 @@ private fun BuilderStepRow(
 
         Spacer(modifier = Modifier.height(8.dp))
 
+        val quickDurations = remember { listOf(50, 100, 250, 500, 1000) }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            listOf(50, 100, 250, 500, 1000).forEach { ms ->
+            quickDurations.forEach { ms ->
                 val selected = step.durationMs == ms
                 Box(
                     modifier = Modifier

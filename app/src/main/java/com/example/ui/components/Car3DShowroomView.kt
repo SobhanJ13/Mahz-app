@@ -55,10 +55,13 @@ import com.example.model.BikeModel
 import com.example.model.CarBodyColor
 import com.example.model.CarModel
 import com.example.model.ShowroomLightState
+import com.example.model.SignalPosition
 import com.example.model.TurnSignalColor
 import com.example.ui.ActiveEffectPattern
+import com.example.ui.LampVisualState
 import com.example.ui.theme.LedCyan
 import com.example.ui.theme.StatusOffline
+import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.util.zip.GZIPInputStream
@@ -73,9 +76,9 @@ private const val BIKE_SHOWROOM_ENTRY_URL = "https://$SHOWROOM_HOST/assets/showr
  * decompressing APK assets.
  */
 object ShowroomAssetCache {
-    // 14 MB cap (enough for Three.js bundle + 2-3 active vehicle models)
-    private const val MAX_CACHE_BYTES = 14 * 1024 * 1024
-    private const val MAX_SINGLE_ITEM_BYTES = 6 * 1024 * 1024
+    // 24 MB cap (enough for Three.js bundle + all active car/bike models without eviction)
+    private const val MAX_CACHE_BYTES = 24 * 1024 * 1024
+    private const val MAX_SINGLE_ITEM_BYTES = 8 * 1024 * 1024
 
     private val cache = object : LruCache<String, ByteArray>(MAX_CACHE_BYTES) {
         override fun sizeOf(key: String, value: ByteArray): Int = value.size
@@ -173,11 +176,13 @@ fun Car3DShowroomView(
     carModel: CarModel,
     bodyColor: CarBodyColor,
     signalColor: TurnSignalColor,
+    signalPositions: Set<SignalPosition> = SignalPosition.ALL,
     lamp0On: Boolean,
     lamp1On: Boolean,
     showroomLight: ShowroomLightState,
     activeEffectPattern: ActiveEffectPattern? = null,
     isCompact: Boolean = true,
+    lampStateFlow: StateFlow<LampVisualState>? = null,
     modifier: Modifier = Modifier
 ) {
     key(SHOWROOM_ENTRY_URL) {
@@ -188,8 +193,10 @@ fun Car3DShowroomView(
             paintKey = bodyColor.id,
             hasFog = carModel.hasFog,
             signalColor = signalColor,
+            signalPositions = signalPositions,
             lamp0On = lamp0On,
             lamp1On = lamp1On,
+            lampStateFlow = lampStateFlow,
             showroomLight = showroomLight,
             activeEffectPattern = activeEffectPattern,
             isCompact = isCompact,
@@ -208,6 +215,7 @@ fun Bike3DShowroomView(
     showroomLight: ShowroomLightState,
     activeEffectPattern: ActiveEffectPattern? = null,
     isCompact: Boolean = true,
+    lampStateFlow: StateFlow<LampVisualState>? = null,
     modifier: Modifier = Modifier
 ) {
     val modelKey = bikeModel.glbKey
@@ -221,6 +229,7 @@ fun Bike3DShowroomView(
             signalColor = signalColor,
             lamp0On = lamp0On,
             lamp1On = lamp1On,
+            lampStateFlow = lampStateFlow,
             showroomLight = showroomLight,
             activeEffectPattern = activeEffectPattern,
             isCompact = isCompact,
@@ -238,8 +247,10 @@ private fun ShowroomWebView(
     paintKey: String,
     hasFog: Boolean,
     signalColor: TurnSignalColor,
+    signalPositions: Set<SignalPosition> = SignalPosition.ALL,
     lamp0On: Boolean,
     lamp1On: Boolean,
+    lampStateFlow: StateFlow<LampVisualState>? = null,
     showroomLight: ShowroomLightState,
     activeEffectPattern: ActiveEffectPattern? = null,
     isCompact: Boolean = true,
@@ -256,11 +267,22 @@ private fun ShowroomWebView(
     var lastHandledFlashNonce by remember { mutableIntStateOf(showroomLight.flashNonce) }
     var lastHandledShowNonce by remember { mutableIntStateOf(showroomLight.welcomeShowNonce) }
     var lastPushedLampKey by remember { mutableIntStateOf(-1) }
+    var lastAppliedPayload by remember { mutableStateOf<String?>(null) }
+
+    val initialLamps = lampStateFlow?.value
+    val effectiveLamp0 = initialLamps?.lamp0On ?: lamp0On
+    val effectiveLamp1 = initialLamps?.lamp1On ?: lamp1On
 
     val latestEngineReady by rememberUpdatedState(engineReady)
-    val latestLamp0 by rememberUpdatedState(lamp0On)
-    val latestLamp1 by rememberUpdatedState(lamp1On)
+    val latestLamp0 by rememberUpdatedState(effectiveLamp0)
+    val latestLamp1 by rememberUpdatedState(effectiveLamp1)
     val latestAutoRotate by rememberUpdatedState(showroomLight.autoRotate)
+    val sigFront = isBike || (SignalPosition.FRONT in signalPositions)
+    val sigFender = !isBike && (SignalPosition.FENDER in signalPositions)
+    val sigRear = isBike || (SignalPosition.REAR in signalPositions)
+    val latestSigFront by rememberUpdatedState(sigFront)
+    val latestSigFender by rememberUpdatedState(sigFender)
+    val latestSigRear by rememberUpdatedState(sigRear)
 
     // Build initial URL with query params so the WebView starts fetching the GLB immediately
     val initialUrl = remember(entryUrl) {
@@ -268,9 +290,12 @@ private fun ShowroomWebView(
             .appendQueryParameter("model", modelKey)
             .appendQueryParameter("paint", paintKey)
             .appendQueryParameter("signalColor", signalColor.id)
+            .appendQueryParameter("sigFront", if (sigFront) "1" else "0")
+            .appendQueryParameter("sigFender", if (sigFender) "1" else "0")
+            .appendQueryParameter("sigRear", if (sigRear) "1" else "0")
             .appendQueryParameter("env", showroomLight.env.id)
-            .appendQueryParameter("kitL", if (lamp0On) "1" else "0")
-            .appendQueryParameter("kitR", if (lamp1On) "1" else "0")
+            .appendQueryParameter("kitL", if (effectiveLamp0) "1" else "0")
+            .appendQueryParameter("kitR", if (effectiveLamp1) "1" else "0")
             .appendQueryParameter("autoRotate", if (showroomLight.autoRotate) "1" else "0")
             .build()
             .toString()
@@ -304,7 +329,7 @@ private fun ShowroomWebView(
                         allowContentAccess = false
                         useWideViewPort = true
                         loadWithOverviewMode = true
-                        cacheMode = WebSettings.LOAD_NO_CACHE
+                        cacheMode = WebSettings.LOAD_CACHE_ELSE_NETWORK
                     }
 
                     setOnTouchListener { v, event ->
@@ -370,7 +395,7 @@ private fun ShowroomWebView(
                                 val encoding = if (isTextMimeType(mime)) "UTF-8" else null
                                 val headers = mapOf(
                                     "Access-Control-Allow-Origin" to "*",
-                                    "Cache-Control" to "no-store"
+                                    "Cache-Control" to "private, max-age=86400, immutable"
                                 )
                                 WebResourceResponse(
                                     mime,
@@ -439,6 +464,9 @@ private fun ShowroomWebView(
         paintKey,
         hasFog,
         signalColor,
+        sigFront,
+        sigFender,
+        sigRear,
         showroomLight.headMode,
         showroomLight.fogOn,
         showroomLight.brakeOn,
@@ -452,11 +480,13 @@ private fun ShowroomWebView(
         if (!engineReady) return@LaunchedEffect
         val l0 = latestLamp0
         val l1 = latestLamp1
-        lastPushedLampKey = (if (l0) 1 else 0) or (if (l1) 2 else 0)
-        val payload = JSONObject().apply {
+        val stateJson = JSONObject().apply {
             put("model", modelKey)
             put("paint", paintKey)
             put("signalColor", signalColor.id)
+            put("sigFront", sigFront)
+            put("sigFender", sigFender)
+            put("sigRear", sigRear)
             put("headMode", showroomLight.headMode)
             put("fogOn", showroomLight.fogOn && hasFog)
             put("brakeOn", showroomLight.brakeOn)
@@ -465,21 +495,41 @@ private fun ShowroomWebView(
             put("autoRotate", showroomLight.autoRotate)
             put("env", showroomLight.env.id)
             put("camera", showroomLight.camera.id)
+        }.toString()
+        if (lastAppliedPayload == stateJson) return@LaunchedEffect
+        lastAppliedPayload = stateJson
+        lastPushedLampKey = (if (l0) 1 else 0) or (if (l1) 2 else 0)
+        val payload = JSONObject(stateJson).apply {
             put("kitL", l0)
             put("kitR", l1)
         }.toString()
         webView.evaluateJavascript("window.mahzApplyState($payload);", null)
     }
 
+    LaunchedEffect(engineReady, lampStateFlow) {
+        val flow = lampStateFlow ?: return@LaunchedEffect
+        val webView = webViewRef ?: return@LaunchedEffect
+        if (!engineReady) return@LaunchedEffect
+        flow.collect { lamps ->
+            val key = (if (lamps.lamp0On) 1 else 0) or (if (lamps.lamp1On) 2 else 0)
+            if (key != lastPushedLampKey) {
+                lastPushedLampKey = key
+                webView.evaluateJavascript("window.mahzSetKitLamps(${lamps.lamp0On}, ${lamps.lamp1On});", null)
+            }
+        }
+    }
+
     // Drive the 3D showroom directly from lamp0On/lamp1On (same single source of truth as the status chips)
     // synchronously on the exact frame Compose commits so there is zero divergence or dual-clock drift.
-    SideEffect {
-        val webView = webViewRef ?: return@SideEffect
-        if (!engineReady) return@SideEffect
-        val key = (if (lamp0On) 1 else 0) or (if (lamp1On) 2 else 0)
-        if (key != lastPushedLampKey) {
-            lastPushedLampKey = key
-            webView.evaluateJavascript("window.mahzSetKitLamps($lamp0On, $lamp1On);", null)
+    if (lampStateFlow == null) {
+        SideEffect {
+            val webView = webViewRef ?: return@SideEffect
+            if (!engineReady) return@SideEffect
+            val key = (if (lamp0On) 1 else 0) or (if (lamp1On) 2 else 0)
+            if (key != lastPushedLampKey) {
+                lastPushedLampKey = key
+                webView.evaluateJavascript("window.mahzSetKitLamps($lamp0On, $lamp1On);", null)
+            }
         }
     }
 
@@ -518,7 +568,7 @@ private fun ShowroomWebView(
                         val l1 = latestLamp1
                         lastPushedLampKey = (if (l0) 1 else 0) or (if (l1) 2 else 0)
                         wv.evaluateJavascript(
-                            "window.mahzClearEffectPattern&&window.mahzClearEffectPattern();window.mahzApplyState&&window.mahzApplyState({autoRotate:$latestAutoRotate,kitL:$l0,kitR:$l1});window.mahzSetPaused(false);",
+                            "window.mahzClearEffectPattern&&window.mahzClearEffectPattern();window.mahzApplyState&&window.mahzApplyState({autoRotate:$latestAutoRotate,sigFront:$latestSigFront,sigFender:$latestSigFender,sigRear:$latestSigRear,kitL:$l0,kitR:$l1});window.mahzSetPaused(false);",
                             null
                         )
                     }

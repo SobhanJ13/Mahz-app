@@ -31,6 +31,13 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
+import java.lang.ref.WeakReference
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /**
  * Muted, looping background video + dark readability scrim for the Music tab.
@@ -42,6 +49,15 @@ fun MusicVideoBackdrop(
     enabled: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val scrimBrush = remember {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color(0xFF050810).copy(alpha = 0.44f),
+                Color(0xFF070C16).copy(alpha = 0.56f),
+                Color(0xFF050810).copy(alpha = 0.70f)
+            )
+        )
+    }
     AnimatedVisibility(
         visible = enabled,
         enter = fadeIn(tween(260)),
@@ -58,19 +74,11 @@ fun MusicVideoBackdrop(
                 enabled = enabled,
                 modifier = Modifier.fillMaxSize()
             )
-            // Multi-stop dark gradient scrim so foreground controls, lyrics/titles, and meters stay readable
+            // Multi-stop dark gradient scrim so deck controls, meters, and text stay crisp & legible
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color(0xFF050810).copy(alpha = 0.54f),
-                                Color(0xFF070C16).copy(alpha = 0.66f),
-                                Color(0xFF050810).copy(alpha = 0.80f)
-                            )
-                        )
-                    )
+                    .background(scrimBrush)
             )
         }
     }
@@ -153,15 +161,22 @@ private fun MutedLoopingRawVideo(
     )
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 private class BgVideoPlayerController {
+    // Serialize all MediaPlayer and Surface operations on a single IO lane so tab switches
+    // never block the Main thread or race setup against teardown.
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+    private val generation = AtomicLong(0L)
+    private val transformMatrix = Matrix()
+
     private var mediaPlayer: MediaPlayer? = null
     private var surface: Surface? = null
-    private var isPrepared: Boolean = false
-    private var shouldPlay: Boolean = false
-    private var videoWidth: Int = 0
-    private var videoHeight: Int = 0
-    private var viewWidth: Int = 0
-    private var viewHeight: Int = 0
+    @Volatile private var isPrepared: Boolean = false
+    @Volatile private var shouldPlay: Boolean = false
+    @Volatile private var videoWidth: Int = 0
+    @Volatile private var videoHeight: Int = 0
+    @Volatile private var viewWidth: Int = 0
+    @Volatile private var viewHeight: Int = 0
 
     fun attachSurface(
         textureView: TextureView,
@@ -172,39 +187,62 @@ private class BgVideoPlayerController {
         context: android.content.Context,
         shouldPlayNow: Boolean
     ) {
-        release()
+        val token = generation.incrementAndGet()
+        isPrepared = false
+        videoWidth = 0
+        videoHeight = 0
         this.viewWidth = viewWidth
         this.viewHeight = viewHeight
         this.shouldPlay = shouldPlayNow
 
         val createdSurface = Surface(surfaceTexture)
-        surface = createdSurface
+        val viewRef = WeakReference(textureView)
 
-        runCatching {
-            val mp = MediaPlayer()
-            mediaPlayer = mp
-            mp.setDataSource(context, uri)
-            mp.setSurface(createdSurface)
-            mp.isLooping = true
-            mp.setVolume(0f, 0f)
-            mp.setOnVideoSizeChangedListener { _, w, h ->
-                videoWidth = w
-                videoHeight = h
-                applyCenterCropTransform(textureView)
+        ioScope.launch {
+            releaseInternal()
+            if (token != generation.get()) {
+                runCatching { createdSurface.release() }
+                return@launch
             }
-            mp.setOnPreparedListener { preparedMp ->
-                isPrepared = true
-                runCatching { preparedMp.setVolume(0f, 0f) }
-                applyCenterCropTransform(textureView)
-                syncPlaybackState()
+            surface = createdSurface
+            runCatching {
+                val mp = MediaPlayer()
+                mediaPlayer = mp
+                mp.setDataSource(context, uri)
+                if (token != generation.get()) {
+                    releaseInternal()
+                    return@launch
+                }
+                mp.setSurface(createdSurface)
+                mp.isLooping = true
+                mp.setVolume(0f, 0f)
+                mp.setOnVideoSizeChangedListener { _, w, h ->
+                    if (token != generation.get()) return@setOnVideoSizeChangedListener
+                    videoWidth = w
+                    videoHeight = h
+                    viewRef.get()?.let { tv -> tv.post { applyCenterCropTransform(tv) } }
+                }
+                mp.setOnPreparedListener { preparedMp ->
+                    if (token != generation.get()) return@setOnPreparedListener
+                    isPrepared = true
+                    runCatching { preparedMp.setVolume(0f, 0f) }
+                    viewRef.get()?.let { tv -> tv.post { applyCenterCropTransform(tv) } }
+                    ioScope.launch { syncPlaybackStateInternal(token) }
+                }
+                mp.setOnErrorListener { _, _, _ ->
+                    if (token == generation.get()) {
+                        isPrepared = false
+                    }
+                    true
+                }
+                mp.prepareAsync()
+            }.onFailure {
+                if (token == generation.get()) {
+                    releaseInternal()
+                } else {
+                    runCatching { createdSurface.release() }
+                }
             }
-            mp.setOnErrorListener { _, _, _ ->
-                isPrepared = false
-                true
-            }
-            mp.prepareAsync()
-        }.onFailure {
-            release()
         }
     }
 
@@ -216,10 +254,14 @@ private class BgVideoPlayerController {
 
     fun setShouldPlay(play: Boolean) {
         shouldPlay = play
-        syncPlaybackState()
+        val token = generation.get()
+        ioScope.launch {
+            syncPlaybackStateInternal(token)
+        }
     }
 
-    private fun syncPlaybackState() {
+    private fun syncPlaybackStateInternal(token: Long) {
+        if (token != generation.get()) return
         val mp = mediaPlayer ?: return
         if (!isPrepared) return
         runCatching {
@@ -237,11 +279,15 @@ private class BgVideoPlayerController {
     }
 
     private fun applyCenterCropTransform(textureView: TextureView) {
-        if (videoWidth <= 0 || videoHeight <= 0 || viewWidth <= 0 || viewHeight <= 0) return
-        val vw = viewWidth.toFloat()
-        val vh = viewHeight.toFloat()
+        val vwInt = viewWidth
+        val vhInt = viewHeight
+        val vidW = videoWidth
+        val vidH = videoHeight
+        if (vidW <= 0 || vidH <= 0 || vwInt <= 0 || vhInt <= 0) return
+        val vw = vwInt.toFloat()
+        val vh = vhInt.toFloat()
         val viewRatio = vw / vh
-        val videoRatio = videoWidth.toFloat() / videoHeight.toFloat()
+        val videoRatio = vidW.toFloat() / vidH.toFloat()
         val scaleX: Float
         val scaleY: Float
         if (videoRatio > viewRatio) {
@@ -251,15 +297,22 @@ private class BgVideoPlayerController {
             scaleX = 1f
             scaleY = viewRatio / videoRatio
         }
-        val matrix = Matrix()
-        matrix.setScale(scaleX, scaleY, vw / 2f, vh / 2f)
-        textureView.setTransform(matrix)
+        transformMatrix.reset()
+        transformMatrix.setScale(scaleX, scaleY, vw / 2f, vh / 2f)
+        textureView.setTransform(transformMatrix)
     }
 
     fun release() {
+        generation.incrementAndGet()
         isPrepared = false
         videoWidth = 0
         videoHeight = 0
+        ioScope.launch {
+            releaseInternal()
+        }
+    }
+
+    private fun releaseInternal() {
         mediaPlayer?.let { mp ->
             runCatching {
                 if (mp.isPlaying) mp.stop()

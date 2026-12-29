@@ -139,6 +139,8 @@ import com.example.ui.theme.MahzTheme
 import com.example.ui.theme.SpaceGroteskFontFamily
 import com.example.ui.theme.StatusOffline
 import com.example.ui.theme.StatusOnline
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -209,14 +211,20 @@ private fun MahzRootApp(
     val lifecycleOwner = LocalLifecycleOwner.current
     val tokens = LocalCockpitTokens.current
     val context = LocalContext.current
-    val playbackStateForPerm by viewModel.musicEngine.state.collectAsStateWithLifecycle()
+    val isMusicPlayingForPerm by remember(viewModel) {
+        viewModel.musicEngine.state.map { it.isPlaying }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = viewModel.musicEngine.state.value.isPlaying)
     var askedNotifPerm by rememberSaveable { mutableStateOf(false) }
     val notifPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { }
 
-    LaunchedEffect(playbackStateForPerm.isPlaying) {
-        if (playbackStateForPerm.isPlaying &&
+    val isAnyPlaybackActive = isMusicPlayingForPerm ||
+        (uiState.destination == AppDestination.MAIN &&
+            uiState.activeEffectName != null &&
+            uiState.activeEffectName != "__handshake__")
+    LaunchedEffect(isAnyPlaybackActive) {
+        if (isAnyPlaybackActive &&
             !askedNotifPerm &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
         ) {
@@ -284,14 +292,14 @@ private fun MahzRootApp(
         )
     }
 
+    val rootBackdropBrush = remember(tokens.backdropTop, tokens.backdropBottom) {
+        Brush.verticalGradient(listOf(tokens.backdropTop, tokens.backdropBottom))
+    }
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(tokens.backdropTop, tokens.backdropBottom)
-                )
-            )
+            .background(rootBackdropBrush)
     ) {
         val useSideRail = maxWidth >= 700.dp &&
             uiState.destination == AppDestination.MAIN &&
@@ -430,6 +438,7 @@ private fun MahzRootApp(
                                     bodyColor = uiState.settings.carBodyColor,
                                     bikePaintId = uiState.settings.bikePaintId,
                                     signalColor = uiState.settings.turnSignalColor,
+                                    signalPositions = uiState.settings.signalPositions,
                                     showroomLight = uiState.showroomLight,
                                     onSelectCarModel = viewModel::selectPendingCarModel,
                                     onSelectBikeModel = viewModel::selectPendingBikeModel,
@@ -451,18 +460,17 @@ private fun MahzRootApp(
                                 )
 
                                 AppDestination.CHANNEL_NAME -> {
-                                    val lamps by viewModel.lampState.collectAsStateWithLifecycle()
                                     ChannelNamingScreen(
                                         vehicleType = uiState.pendingVehicle,
                                         carModel = uiState.pendingCarModel,
                                         bikeModel = uiState.pendingBikeModel,
                                         bodyColor = uiState.settings.carBodyColor,
                                         bikePaintId = uiState.settings.bikePaintId,
-                                        lamp0On = lamps.lamp0On,
-                                        lamp1On = lamps.lamp1On,
+                                        lampStateFlow = viewModel.lampState,
                                         ch0Name = uiState.pendingCh0Name,
                                         ch1Name = uiState.pendingCh1Name,
                                         signalColor = uiState.settings.turnSignalColor,
+                                        signalPositions = uiState.settings.signalPositions,
                                         showroomLight = uiState.showroomLight,
                                         swapChannels = uiState.pendingSwapChannels,
                                         commandStatus = uiState.lastCommandLog,
@@ -673,20 +681,25 @@ private fun LiveVehicleStageBanner(
     onToggleFullscreen: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val lamps by viewModel.lampState.collectAsStateWithLifecycle()
-    val effectPattern by viewModel.activeEffectPattern.collectAsStateWithLifecycle()
-    val playbackState by viewModel.musicEngine.state.collectAsStateWithLifecycle()
-    val stageLabel = when {
-        playbackState.isPlaying -> {
-            val pat = playbackState.activePattern.labelFa
-            if (playbackState.detectedBpm > 0) "$pat · ${playbackState.detectedBpm} BPM"
-            else "ریتم هوشمند · $pat"
-        }
+    val staticStageLabel = when {
         uiState.builder.isPreviewing -> "پیش‌نمایش سازنده"
         uiState.activeEffectName == "__handshake__" -> "متصل شد ✓"
         uiState.activeEffectName == "__composer__" -> "افکت ترکیبی (${uiState.composerItems.size})"
         uiState.activeEffectName != null -> uiState.activeEffectName
         else -> null
+    }
+    val stageLabelFlow = remember(viewModel, staticStageLabel) {
+        viewModel.musicEngine.state
+            .map { playback ->
+                if (playback.isPlaying) {
+                    val pat = playback.activePattern.labelFa
+                    if (playback.detectedBpm > 0) "$pat · ${playback.detectedBpm} BPM"
+                    else "ریتم هوشمند · $pat"
+                } else {
+                    staticStageLabel
+                }
+            }
+            .distinctUntilChanged()
     }
     Box(
         modifier = modifier.padding(
@@ -700,14 +713,15 @@ private fun LiveVehicleStageBanner(
             bikeModel = uiState.settings.bikeModel,
             bodyColor = uiState.settings.carBodyColor,
             bikePaintId = uiState.settings.bikePaintId,
-            lamp0On = lamps.lamp0On,
-            lamp1On = lamps.lamp1On,
             ch0Name = uiState.settings.channel0Name,
             ch1Name = uiState.settings.channel1Name,
             signalColor = uiState.settings.turnSignalColor,
+            signalPositions = uiState.settings.signalPositions,
             showroomLight = uiState.showroomLight,
-            activeEffectPattern = effectPattern,
-            activeEffectLabel = stageLabel,
+            activeEffectLabel = staticStageLabel,
+            lampStateFlow = viewModel.lampState,
+            activeEffectPatternFlow = viewModel.activeEffectPattern,
+            activeEffectLabelFlow = stageLabelFlow,
             isFullscreen = isFullscreen,
             onToggleFullscreen = onToggleFullscreen,
             onToggleChannel = viewModel::toggleManualChannel,
@@ -754,7 +768,7 @@ private fun MainDashboardContent(
                 AnimatedContent(
                     targetState = uiState.activeTab,
                     transitionSpec = {
-                        fadeIn(tween(200)) togetherWith fadeOut(tween(150))
+                        fadeIn(tween(120)) togetherWith fadeOut(tween(90))
                     },
                     label = "mainTab"
                 ) { activeTab ->
@@ -764,6 +778,7 @@ private fun MainDashboardContent(
                         ch1Name = uiState.settings.channel1Name,
                         lampStateFlow = viewModel.lampState,
                         activeEffectName = uiState.activeEffectName,
+                        speedMultiplier = uiState.settings.speedMultiplier,
                         effectSpeeds = uiState.settings.effectSpeeds,
                         customEffects = uiState.customEffects,
                         onToggleEffect = viewModel::toggleOrRunEffect,
@@ -772,6 +787,7 @@ private fun MainDashboardContent(
                         onManualChannel = viewModel::toggleManualChannel,
                         onToggleBoth = viewModel::toggleBothManual,
                         onStopAll = { viewModel.stopAllOutputs(sendToDevice = true) },
+                        onSpeedChange = viewModel::setSpeedMultiplier,
                         onEffectSpeedChange = viewModel::setEffectSpeed,
                         layoutStyle = uiState.settings.effectsLayoutStyle
                     )
@@ -805,7 +821,6 @@ private fun MainDashboardContent(
                     )
 
                     MainTab.MUSIC -> {
-                        val playbackState by viewModel.musicEngine.state.collectAsStateWithLifecycle()
                         val analysisStatuses by viewModel.trackAnalysisStatuses.collectAsStateWithLifecycle()
                         MusicTab(
                             playlists = uiState.playlists,
@@ -813,7 +828,7 @@ private fun MainDashboardContent(
                             playlist = uiState.playlist,
                             activeTrackIndex = uiState.activeTrackIndex,
                             searchQuery = uiState.searchQuery,
-                            playbackState = playbackState,
+                            playbackStateFlow = viewModel.musicEngine.state,
                             analysisStatuses = analysisStatuses,
                             musicSettings = uiState.settings.musicSettings,
                             hasAudioPermission = viewModel.musicEngine.hasAudioPermission(),
@@ -855,6 +870,8 @@ private fun MainDashboardContent(
                         onBodyColorChange = viewModel::selectCarBodyColor,
                         onBikePaintChange = viewModel::selectBikePaintId,
                         onSignalColorChange = viewModel::selectTurnSignalColor,
+                        onSignalPositionsChange = viewModel::setSignalPositions,
+                        onToggleSignalPosition = viewModel::toggleSignalPosition,
                         showroomLight = uiState.showroomLight,
                         onHeadModeChange = viewModel::setShowroomHeadlightMode,
                         onToggleFog = viewModel::toggleShowroomFogLight,

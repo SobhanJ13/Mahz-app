@@ -2,12 +2,16 @@ package com.example.data
 
 import com.example.model.AudioTrackItem
 import com.example.model.MusicPlaylist
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 
 class PlaylistRepository(private val dao: PlaylistDao) {
     val playlists: Flow<List<MusicPlaylist>> =
-        dao.getAllPlaylistsWithTracks().map { list -> list.map { it.toDomain() } }
+        dao.getAllPlaylistsWithTracks()
+            .map { list -> list.map { it.toDomain() } }
+            .flowOn(Dispatchers.Default)
 
     suspend fun createPlaylist(name: String): Long {
         return dao.insertPlaylist(PlaylistEntity(name = name.trim()))

@@ -1,12 +1,18 @@
 package com.example.audio
 
 import android.Manifest
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.audiofx.Visualizer
 import android.net.Uri
+import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
@@ -58,15 +64,35 @@ class MusicSyncEngine(
     private val scope: CoroutineScope,
     private val onLampStateChanged: (ch0: Boolean, ch1: Boolean) -> Unit,
     private val onTrackEnded: () -> Unit,
-    private val onError: (String) -> Unit = {}
+    private val onError: (String) -> Unit = {},
+    private val onAudioFocusLostPause: () -> Unit = {}
 ) {
+    @Volatile
     private var mediaPlayer: MediaPlayer? = null
     private var visualizer: Visualizer? = null
     private var tickerJob: Job? = null
     private var wavEnvelopeJob: Job? = null
     private var pulseFlushJob: Job? = null
+    private var prepareJob: Job? = null
+    @Volatile
+    private var repeatFallbackJob: Job? = null
+    @Volatile
+    private var playRequestToken: Long = 0L
+    private val playerLock = Any()
+    private val zeroSpectrumBars: List<Float> = List(24) { 0f }
 
+    private val transitionWakeLock: PowerManager.WakeLock? by lazy {
+        runCatching {
+            val pm = context.applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "mahz:music_transition_wake_lock")?.apply {
+                setReferenceCounted(false)
+            }
+        }.getOrNull()
+    }
+
+    @Volatile
     private var currentSettings = MusicSettings()
+    @Volatile
     private var currentTrack: AudioTrackItem? = null
 
     private val _state = MutableStateFlow(MusicPlaybackState())
@@ -74,6 +100,7 @@ class MusicSyncEngine(
 
     private val smartEngine = SmartRhythmEngine()
     private val smartLock = Any()
+    private val posLock = Any()
 
     // FFT & WAV previous frame tracking for clean transient flux calculation
     private var prevSpectrum = FloatArray(512)
@@ -115,13 +142,220 @@ class MusicSyncEngine(
     @Volatile
     private var lastUiUpdateMs: Long = 0L
 
+    @Volatile
+    private var lastSampledPosMs: Long = 0L
+
+    @Volatile
+    private var isPrepared: Boolean = false
+
+    @Volatile
+    private var pendingRepeatSeekRestart: Boolean = false
+
+    @Volatile
+    private var loopingWasEnabledOnPlayer: Boolean = false
+
+    @Volatile
+    private var ghostAdvanceTriggered: Boolean = false
+
+    @Volatile
+    private var lastManualSeekElapsedMs: Long = 0L
+
+    @Volatile
+    private var hasAudioFocus: Boolean = false
+
+    @Volatile
+    private var resumeOnAudioFocusGain: Boolean = false
+
+    @Volatile
+    private var noisyReceiverRegistered: Boolean = false
+
+    private val appContext = context.applicationContext
+    private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    private val mediaAudioAttributes: AudioAttributes by lazy {
+        AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+            .build()
+    }
+    private var audioFocusRequestObj: AudioFocusRequest? = null
+
+    private val becomingNoisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(ctx: Context?, intent: Intent?) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && _state.value.isPlaying) {
+                pause()
+                scope.launch(Dispatchers.Main.immediate) {
+                    onAudioFocusLostPause()
+                }
+            }
+        }
+    }
+
+    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        when (focusChange) {
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                resumeOnAudioFocusGain = false
+                hasAudioFocus = false
+                pause()
+                scope.launch(Dispatchers.Main.immediate) {
+                    onAudioFocusLostPause()
+                }
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                val mp = mediaPlayer
+                if (mp != null && runCatching { mp.isPlaying }.getOrDefault(false)) {
+                    resumeOnAudioFocusGain = true
+                    runCatching { mp.pause() }
+                    runCatching { visualizer?.enabled = false }
+                    clockAnchorElapsedMs = -1L
+                    _state.value = _state.value.copy(
+                        isPlaying = false,
+                        lamp0Active = false,
+                        lamp1Active = false,
+                        activePattern = ChoreoPattern.IDLE
+                    )
+                    setLampsIfChanged(false, false, forceEmit = true)
+                }
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                runCatching { mediaPlayer?.setVolume(0.25f, 0.25f) }
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                hasAudioFocus = true
+                val mp = mediaPlayer
+                if (mp != null) {
+                    runCatching { mp.setVolume(1.0f, 1.0f) }
+                    if (resumeOnAudioFocusGain && isPrepared) {
+                        resumeOnAudioFocusGain = false
+                        runCatching {
+                            resetClockAnchor(runCatching { mp.currentPosition.toLong() }.getOrDefault(0L))
+                            lastFftCallbackMs = SystemClock.elapsedRealtime()
+                            applyLoopingMode(mp)
+                            mp.start()
+                            runCatching { visualizer?.enabled = true }
+                            _state.value = _state.value.copy(isPlaying = true)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private companion object {
         const val UI_UPDATE_INTERVAL_MS = 33L
         const val ANALYSIS_LOOP_DELAY_MS = 12L
+        const val TRANSITION_WAKE_LOCK_TIMEOUT_MS = 5000L
+        const val REPEAT_SEEK_FALLBACK_DELAY_MS = 600L
+        const val MANUAL_SEEK_GUARD_MS = 1500L
+    }
+
+    private fun requestAudioFocus(): Boolean {
+        val am = audioManager ?: return true
+        if (hasAudioFocus) return true
+        val granted = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = audioFocusRequestObj ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(mediaAudioAttributes)
+                    .setAcceptsDelayedFocusGain(true)
+                    .setWillPauseWhenDucked(false)
+                    .setOnAudioFocusChangeListener(audioFocusListener)
+                    .build().also { audioFocusRequestObj = it }
+                am.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(
+                    audioFocusListener,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN
+                ) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            }
+        }.getOrDefault(true)
+        hasAudioFocus = granted
+        return granted
+    }
+
+    private fun abandonAudioFocus() {
+        resumeOnAudioFocusGain = false
+        if (!hasAudioFocus) return
+        val am = audioManager ?: return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                audioFocusRequestObj?.let { am.abandonAudioFocusRequest(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(audioFocusListener)
+            }
+        }
+        hasAudioFocus = false
+    }
+
+    private fun registerBecomingNoisy() {
+        if (noisyReceiverRegistered) return
+        runCatching {
+            ContextCompat.registerReceiver(
+                appContext,
+                becomingNoisyReceiver,
+                IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            noisyReceiverRegistered = true
+        }
+    }
+
+    private fun unregisterBecomingNoisy() {
+        if (!noisyReceiverRegistered) return
+        runCatching {
+            appContext.unregisterReceiver(becomingNoisyReceiver)
+        }
+        noisyReceiverRegistered = false
+    }
+
+    private fun acquireTransitionWakeLock() {
+        runCatching {
+            transitionWakeLock?.acquire(TRANSITION_WAKE_LOCK_TIMEOUT_MS)
+        }
+    }
+
+    private fun releaseTransitionWakeLock() {
+        runCatching {
+            if (transitionWakeLock?.isHeld == true) {
+                transitionWakeLock?.release()
+            }
+        }
+    }
+
+    private fun cancelRepeatFallback() {
+        repeatFallbackJob?.cancel()
+        repeatFallbackJob = null
+    }
+
+    private fun dispatchTrackEnded() {
+        scope.launch(Dispatchers.Main.immediate) {
+            onTrackEnded()
+        }
+    }
+
+    private fun applyLoopingMode(mp: MediaPlayer?) {
+        if (mp == null || !isPrepared) return
+        val desired = currentSettings.repeatOne
+        runCatching {
+            if (mp.isLooping != desired) {
+                mp.isLooping = desired
+            }
+            if (desired) {
+                loopingWasEnabledOnPlayer = true
+            }
+        }
     }
 
     fun updateSettings(settings: MusicSettings) {
+        val wasRepeat = currentSettings.repeatOne
         currentSettings = settings
+        if (wasRepeat && !settings.repeatOne) {
+            cancelRepeatFallback()
+            pendingRepeatSeekRestart = false
+            releaseTransitionWakeLock()
+        }
+        applyLoopingMode(mediaPlayer)
     }
 
     /**
@@ -141,8 +375,49 @@ class MusicSyncEngine(
         clockAnchorElapsedMs = SystemClock.elapsedRealtime()
     }
 
+    private fun handleLoopWrapIfDetected(reportedMs: Long) {
+        if (pendingRepeatSeekRestart || !isPrepared) return
+        val durationMs = _state.value.durationMs
+        var wrappedForRepeat = false
+        var ghostWrapForNext = false
+        synchronized(posLock) {
+            val prev = lastSampledPosMs
+            lastSampledPosMs = reportedMs
+            if (currentSettings.repeatOne && prev > 1500L && reportedMs + 1000L < prev) {
+                wrappedForRepeat = true
+            } else if (!currentSettings.repeatOne && loopingWasEnabledOnPlayer && !ghostAdvanceTriggered) {
+                val sinceManualSeek = SystemClock.elapsedRealtime() - lastManualSeekElapsedMs
+                if (sinceManualSeek > MANUAL_SEEK_GUARD_MS &&
+                    durationMs > 2000L &&
+                    prev >= durationMs - 2500L &&
+                    reportedMs < 1500L
+                ) {
+                    ghostAdvanceTriggered = true
+                    ghostWrapForNext = true
+                }
+            }
+        }
+        if (wrappedForRepeat) {
+            resetClockAnchor(reportedMs)
+            resetAnalysisBuffers()
+            activeAnalysisMap?.let { map ->
+                synchronized(smartLock) {
+                    smartEngine.setTrackHints(map.globalBpm, map.dropTimesMs)
+                }
+            }
+        } else if (ghostWrapForNext) {
+            // NuPlayer may still wrap silently after repeatOne was toggled OFF near EOF.
+            acquireTransitionWakeLock()
+            resetAnalysisBuffers()
+            _state.value = MusicPlaybackState(isPlaying = false)
+            setLampsIfChanged(false, false, forceEmit = true)
+            dispatchTrackEnded()
+        }
+    }
+
     private fun sampleSmoothPositionMs(mp: MediaPlayer): Long {
         val reportedMs = runCatching { mp.currentPosition.toLong() }.getOrDefault(0L)
+        handleLoopWrapIfDetected(reportedMs)
         val now = SystemClock.elapsedRealtime()
         val anchorElapsed = clockAnchorElapsedMs
         if (anchorElapsed < 0L) {
@@ -153,7 +428,7 @@ class MusicSyncEngine(
         val predictedMs = clockAnchorTrackMs + (now - anchorElapsed).coerceAtLeast(0L)
         val driftMs = reportedMs - predictedMs
         return if (abs(driftMs) > 35L) {
-            // Re-anchor cleanly on seek, buffer stall, or startup
+            // Re-anchor cleanly on seek, loop wrap, buffer stall, or startup
             clockAnchorTrackMs = reportedMs
             clockAnchorElapsedMs = now
             reportedMs
@@ -205,10 +480,19 @@ class MusicSyncEngine(
     }
 
     fun playTrack(track: AudioTrackItem, preAnalyzedMap: TrackAnalysisMap? = null) {
-        stopInternal(resetLamps = false)
+        val token = ++playRequestToken
+        prepareJob?.cancel()
+        prepareJob = null
+        acquireTransitionWakeLock()
+        stopInternal(resetLamps = false, releaseWakeLock = false)
         currentTrack = track
         activeTrackUriStr = track.uri.toString()
         activeAnalysisMap = preAnalyzedMap
+        isPrepared = false
+        pendingRepeatSeekRestart = false
+        loopingWasEnabledOnPlayer = false
+        ghostAdvanceTriggered = false
+        lastManualSeekElapsedMs = 0L
         resetAnalysisBuffers()
         if (preAnalyzedMap != null) {
             synchronized(smartLock) {
@@ -216,59 +500,157 @@ class MusicSyncEngine(
             }
         }
 
-        val player = MediaPlayer().apply {
-            setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build()
-            )
-            setWakeMode(context, PowerManager.PARTIAL_WAKE_LOCK)
-        }
-        mediaPlayer = player
-
-        runCatching {
-            player.setDataSource(context, track.uri)
-            player.setOnPreparedListener { mp ->
-                val started = runCatching {
-                    val dur = mp.duration.toLong().coerceAtLeast(0L)
-                    _state.value = _state.value.copy(
-                        durationMs = dur,
-                        currentPositionMs = 0L,
-                        isPlaying = true,
-                        usingPreAnalysis = activeAnalysisMap != null
-                    )
-                    resetClockAnchor(0L)
-                    mp.start()
-                    true
-                }.getOrDefault(false)
-                if (!started) {
+        prepareJob = scope.launch(Dispatchers.IO) {
+            var player: MediaPlayer? = null
+            runCatching {
+                if (!isActive || token != playRequestToken) return@launch
+                val mpInstance = MediaPlayer().apply {
+                    setAudioAttributes(mediaAudioAttributes)
+                    setWakeMode(appContext, PowerManager.PARTIAL_WAKE_LOCK)
+                }
+                player = mpInstance
+                mpInstance.setDataSource(appContext, track.uri)
+                if (!isActive || token != playRequestToken) {
+                    runCatching { mpInstance.release() }
+                    return@launch
+                }
+                mpInstance.setOnPreparedListener { mp ->
+                    if (mediaPlayer !== mp || token != playRequestToken) return@setOnPreparedListener
+                    val started = runCatching {
+                        isPrepared = true
+                        val dur = mp.duration.toLong().coerceAtLeast(0L)
+                        synchronized(posLock) { lastSampledPosMs = 0L }
+                        applyLoopingMode(mp)
+                        requestAudioFocus()
+                        registerBecomingNoisy()
+                        mp.setVolume(1.0f, 1.0f)
+                        _state.value = _state.value.copy(
+                            durationMs = dur,
+                            currentPositionMs = 0L,
+                            isPlaying = true,
+                            usingPreAnalysis = activeAnalysisMap != null
+                        )
+                        resetClockAnchor(0L)
+                        mp.start()
+                        true
+                    }.getOrDefault(false)
+                    releaseTransitionWakeLock()
+                    if (!started) {
+                        stopInternal(resetLamps = true)
+                        onError("خطا در شروع پخش موزیک")
+                        return@setOnPreparedListener
+                    }
+                    if (activeAnalysisMap != null) {
+                        startPreAnalysisLoop()
+                    } else {
+                        attachAnalysis(mp, track.uri)
+                    }
+                    startPositionTicker()
+                }
+                mpInstance.setOnSeekCompleteListener { mp ->
+                    if (mediaPlayer !== mp || !pendingRepeatSeekRestart) return@setOnSeekCompleteListener
+                    pendingRepeatSeekRestart = false
+                    cancelRepeatFallback()
+                    if (currentSettings.repeatOne) {
+                        val restarted = runCatching {
+                            synchronized(posLock) { lastSampledPosMs = 0L }
+                            resetClockAnchor(0L)
+                            applyLoopingMode(mp)
+                            mp.start()
+                            _state.value = _state.value.copy(
+                                isPlaying = true,
+                                currentPositionMs = 0L
+                            )
+                            true
+                        }.getOrDefault(false)
+                        releaseTransitionWakeLock()
+                        if (!restarted) {
+                            acquireTransitionWakeLock()
+                            dispatchTrackEnded()
+                        }
+                    } else {
+                        // Repeat was toggled OFF while awaiting seek completion.
+                        acquireTransitionWakeLock()
+                        resetAnalysisBuffers()
+                        _state.value = MusicPlaybackState(isPlaying = false)
+                        setLampsIfChanged(false, false, forceEmit = true)
+                        dispatchTrackEnded()
+                    }
+                }
+                mpInstance.setOnCompletionListener { mp ->
+                    if (mediaPlayer !== mp) return@setOnCompletionListener
+                    acquireTransitionWakeLock()
+                    if (currentSettings.repeatOne) {
+                        // Fallback for devices/codecs where native isLooping still emits completion.
+                        cancelRepeatFallback()
+                        pendingRepeatSeekRestart = true
+                        resetClockAnchor(0L)
+                        synchronized(posLock) { lastSampledPosMs = 0L }
+                        resetAnalysisBuffers()
+                        activeAnalysisMap?.let { map ->
+                            synchronized(smartLock) {
+                                smartEngine.setTrackHints(map.globalBpm, map.dropTimesMs)
+                            }
+                        }
+                        val seekIssued = runCatching {
+                            applyLoopingMode(mp)
+                            mp.seekTo(0)
+                            true
+                        }.getOrDefault(false)
+                        if (seekIssued) {
+                            repeatFallbackJob = scope.launch(Dispatchers.Main.immediate) {
+                                delay(REPEAT_SEEK_FALLBACK_DELAY_MS)
+                                if (mediaPlayer !== mp || !currentSettings.repeatOne) return@launch
+                                val playingNow = runCatching { mp.isPlaying }.getOrDefault(false)
+                                if (pendingRepeatSeekRestart || !playingNow) {
+                                    pendingRepeatSeekRestart = false
+                                    acquireTransitionWakeLock()
+                                    dispatchTrackEnded()
+                                }
+                            }
+                            return@setOnCompletionListener
+                        }
+                        pendingRepeatSeekRestart = false
+                        dispatchTrackEnded()
+                        return@setOnCompletionListener
+                    }
+                    resetAnalysisBuffers()
+                    _state.value = MusicPlaybackState(isPlaying = false)
+                    setLampsIfChanged(false, false, forceEmit = true)
+                    dispatchTrackEnded()
+                }
+                mpInstance.setOnErrorListener { mp, what, extra ->
+                    if (mediaPlayer !== mp) return@setOnErrorListener true
                     stopInternal(resetLamps = true)
-                    onError("خطا در شروع پخش موزیک")
-                    return@setOnPreparedListener
+                    onError("خطا در پخش موزیک (کد $what/$extra)")
+                    true
                 }
-                if (activeAnalysisMap != null) {
-                    startPreAnalysisLoop()
-                } else {
-                    attachAnalysis(mp, track.uri)
+                val accepted = synchronized(playerLock) {
+                    if (!isActive || token != playRequestToken) {
+                        false
+                    } else {
+                        mediaPlayer = mpInstance
+                        true
+                    }
                 }
-                startPositionTicker()
+                if (!accepted) {
+                    runCatching { mpInstance.release() }
+                    return@launch
+                }
+                mpInstance.prepareAsync()
+            }.onFailure { err ->
+                if (err is CancellationException) {
+                    runCatching { player?.release() }
+                    throw err
+                }
+                runCatching { player?.release() }
+                if (token == playRequestToken) {
+                    stopInternal(resetLamps = true)
+                    scope.launch(Dispatchers.Main.immediate) {
+                        onError("امکان پخش فایل صوتی انتخاب‌شده وجود ندارد")
+                    }
+                }
             }
-            player.setOnCompletionListener {
-                resetAnalysisBuffers()
-                _state.value = MusicPlaybackState(isPlaying = false)
-                setLampsIfChanged(false, false, forceEmit = true)
-                onTrackEnded()
-            }
-            player.setOnErrorListener { _, what, extra ->
-                stopInternal(resetLamps = true)
-                onError("خطا در پخش موزیک (کد $what/$extra)")
-                true
-            }
-            player.prepareAsync()
-        }.onFailure {
-            stopInternal(resetLamps = true)
-            onError("امکان پخش فایل صوتی انتخاب‌شده وجود ندارد")
         }
     }
 
@@ -276,12 +658,17 @@ class MusicSyncEngine(
         val mp = mediaPlayer ?: return
         runCatching {
             if (mp.isPlaying) {
+                cancelRepeatFallback()
+                pendingRepeatSeekRestart = false
+                releaseTransitionWakeLock()
+                unregisterBecomingNoisy()
+                abandonAudioFocus()
                 mp.pause()
                 runCatching { visualizer?.enabled = false }
                 clockAnchorElapsedMs = -1L
                 _state.value = _state.value.copy(
                     isPlaying = false,
-                    spectrumBars = List(24) { 0f },
+                    spectrumBars = zeroSpectrumBars,
                     bassLevel = 0f,
                     midLevel = 0f,
                     trebleLevel = 0f,
@@ -292,8 +679,12 @@ class MusicSyncEngine(
                 )
                 setLampsIfChanged(false, false, forceEmit = true)
             } else {
+                requestAudioFocus()
+                registerBecomingNoisy()
+                mp.setVolume(1.0f, 1.0f)
                 resetClockAnchor(runCatching { mp.currentPosition.toLong() }.getOrDefault(0L))
                 lastFftCallbackMs = SystemClock.elapsedRealtime()
+                applyLoopingMode(mp)
                 mp.start()
                 runCatching { visualizer?.enabled = true }
                 _state.value = _state.value.copy(isPlaying = true)
@@ -302,15 +693,21 @@ class MusicSyncEngine(
     }
 
     fun pause() {
-        val mp = mediaPlayer ?: return
+        val mp = mediaPlayer
+        releaseTransitionWakeLock()
+        unregisterBecomingNoisy()
+        abandonAudioFocus()
+        if (mp == null) return
         runCatching {
-            if (mp.isPlaying) {
-                mp.pause()
+            if (mp.isPlaying || pendingRepeatSeekRestart) {
+                cancelRepeatFallback()
+                pendingRepeatSeekRestart = false
+                if (mp.isPlaying) mp.pause()
                 runCatching { visualizer?.enabled = false }
                 clockAnchorElapsedMs = -1L
                 _state.value = _state.value.copy(
                     isPlaying = false,
-                    spectrumBars = List(24) { 0f },
+                    spectrumBars = zeroSpectrumBars,
                     bassLevel = 0f,
                     midLevel = 0f,
                     trebleLevel = 0f,
@@ -325,16 +722,23 @@ class MusicSyncEngine(
     }
 
     fun seekTo(positionMs: Long) {
+        val clamped = positionMs.coerceAtLeast(0L)
         runCatching {
-            mediaPlayer?.seekTo(positionMs.toInt())
-            resetClockAnchor(positionMs)
+            cancelRepeatFallback()
+            pendingRepeatSeekRestart = false
+            lastManualSeekElapsedMs = SystemClock.elapsedRealtime()
+            ghostAdvanceTriggered = false
+            applyLoopingMode(mediaPlayer)
+            mediaPlayer?.seekTo(clamped.toInt())
+            synchronized(posLock) { lastSampledPosMs = clamped }
+            resetClockAnchor(clamped)
             resetAnalysisBuffers()
             activeAnalysisMap?.let { map ->
                 synchronized(smartLock) {
                     smartEngine.setTrackHints(map.globalBpm, map.dropTimesMs)
                 }
             }
-            _state.value = _state.value.copy(currentPositionMs = positionMs)
+            _state.value = _state.value.copy(currentPositionMs = clamped)
         }
     }
 
@@ -349,10 +753,18 @@ class MusicSyncEngine(
     }
 
     fun stop() {
-        stopInternal(resetLamps = true)
+        playRequestToken++
+        prepareJob?.cancel()
+        prepareJob = null
+        stopInternal(resetLamps = true, releaseWakeLock = true)
     }
 
-    private fun stopInternal(resetLamps: Boolean) {
+    private fun stopInternal(resetLamps: Boolean, releaseWakeLock: Boolean = true) {
+        cancelRepeatFallback()
+        pendingRepeatSeekRestart = false
+        isPrepared = false
+        loopingWasEnabledOnPlayer = false
+        ghostAdvanceTriggered = false
         tickerJob?.cancel()
         tickerJob = null
         wavEnvelopeJob?.cancel()
@@ -361,18 +773,29 @@ class MusicSyncEngine(
         pulseFlushJob = null
         wavPcmSamples = null
         clockAnchorElapsedMs = -1L
+        synchronized(posLock) { lastSampledPosMs = 0L }
 
-        runCatching {
-            visualizer?.enabled = false
-            visualizer?.release()
+        val oldVis: Visualizer?
+        val oldMp: MediaPlayer?
+        synchronized(playerLock) {
+            oldVis = visualizer
+            visualizer = null
+            oldMp = mediaPlayer
+            mediaPlayer = null
         }
-        visualizer = null
+        if (oldVis != null || oldMp != null) {
+            scope.launch(Dispatchers.IO) {
+                runCatching {
+                    oldVis?.enabled = false
+                    oldVis?.release()
+                }
+                runCatching {
+                    oldMp?.stop()
+                    oldMp?.release()
+                }
+            }
+        }
 
-        runCatching {
-            mediaPlayer?.stop()
-            mediaPlayer?.release()
-        }
-        mediaPlayer = null
         activeAnalysisMap = null
         activeTrackUriStr = null
 
@@ -380,6 +803,11 @@ class MusicSyncEngine(
         _state.value = MusicPlaybackState()
         if (resetLamps) {
             setLampsIfChanged(false, false, forceEmit = true)
+        }
+        if (releaseWakeLock) {
+            unregisterBecomingNoisy()
+            abandonAudioFocus()
+            releaseTransitionWakeLock()
         }
     }
 
@@ -397,14 +825,15 @@ class MusicSyncEngine(
                         val targetPosMs = posMs + lookaheadOffsetMs
                         val frame = map.sampleAt(targetPosMs, SystemClock.elapsedRealtime())
                         if (frame != null) {
-                            val bars = buildSimulatedBars(
-                                frame.bassEnergy,
-                                frame.midEnergy,
-                                frame.highEnergy,
-                                frame.leftEnergy,
-                                frame.rightEnergy
-                            )
-                            applySmartDecision(frame, bars, trackPositionMs = targetPosMs)
+                            applySmartDecision(frame, trackPositionMs = targetPosMs) {
+                                buildSimulatedBars(
+                                    frame.bassEnergy,
+                                    frame.midEnergy,
+                                    frame.highEnergy,
+                                    frame.leftEnergy,
+                                    frame.rightEnergy
+                                )
+                            }
                         }
                     }
                 } catch (e: CancellationException) {
@@ -430,10 +859,16 @@ class MusicSyncEngine(
                         val stalledMs = now - lastFftCallbackMs
                         val silentMs = now - lastNonZeroFftMs
                         if (stalledMs > 1200L || silentMs > 1100L) {
-                            // Some Android ROMs (e.g., MIUI/HyperOS) emit all-zero FFT frames or stall callbacks.
-                            // Switch smoothly to PCM/dynamic analyzer until offline TrackAnalysisMap attaches.
-                            if (!_state.value.usingPreAnalysis && silentMs > 1100L && stalledMs <= 1200L) {
-                                Log.i("MusicSyncEngine", "Visualizer FFT appears silent for ${silentMs}ms; switching to fallback analyzer")
+                            // Some Android ROMs (e.g., MIUI/HyperOS) emit all-zero FFT frames or stall Visualizer
+                            // callbacks when the screen turns off. Release Visualizer cleanly and switch to the
+                            // PCM / rhythmic choreography analyzer so music-synced lights keep running smoothly.
+                            if (!_state.value.usingPreAnalysis) {
+                                Log.i("MusicSyncEngine", "Visualizer inactive/stalled (stalled=${stalledMs}ms, silent=${silentMs}ms); switching to fallback analyzer")
+                                runCatching {
+                                    visualizer?.enabled = false
+                                    visualizer?.release()
+                                }
+                                visualizer = null
                                 _state.value = _state.value.copy(usingLiveVisualizer = false)
                                 startFallbackAnalyzer(uri)
                                 return@launch
@@ -675,8 +1110,9 @@ class MusicSyncEngine(
             rightEnergy = rightEnergy,
             totalEnergy = totalEnergy
         )
-        val bars = buildSimulatedBars(bassEnergy, midEnergy, highEnergy, leftEnergy, rightEnergy)
-        applySmartDecision(frame, bars)
+        applySmartDecision(frame) {
+            buildSimulatedBars(bassEnergy, midEnergy, highEnergy, leftEnergy, rightEnergy)
+        }
     }
 
     private fun analyzeDynamicFallbackFrame(posMs: Long) {
@@ -718,8 +1154,9 @@ class MusicSyncEngine(
             rightEnergy = rightE,
             totalEnergy = (bassE + midE + highE) / 3f
         )
-        val bars = buildSimulatedBars(bassE, midE, highE, leftE, rightE)
-        applySmartDecision(frame, bars)
+        applySmartDecision(frame) {
+            buildSimulatedBars(bassE, midE, highE, leftE, rightE)
+        }
     }
 
     private fun buildSimulatedBars(
@@ -793,16 +1230,6 @@ class MusicSyncEngine(
             lastNonZeroFftMs = SystemClock.elapsedRealtime()
         }
 
-        // Build 24 visual spectrum bars covering musically active spectrum
-        val bars = List(24) { idx ->
-            val start = (idx * (n / 3) / 24).coerceIn(1, n - 1)
-            val end = (((idx + 1) * (n / 3)) / 24).coerceIn(start, n - 1)
-            var sum = 0f
-            for (j in start..end) sum += magnitudes[j]
-            val avg = sum / (end - start + 1)
-            (avg / 75f).coerceIn(0.05f, 1f)
-        }
-
         prevSpectrum = magnitudes
 
         val frame = AudioFrameFeatures(
@@ -817,13 +1244,22 @@ class MusicSyncEngine(
             rightEnergy = highFlux * 0.72f + midFlux * 0.45f,
             totalEnergy = totalEnergy
         )
-        applySmartDecision(frame, bars)
+        applySmartDecision(frame) {
+            List(24) { idx ->
+                val start = (idx * (n / 3) / 24).coerceIn(1, n - 1)
+                val end = (((idx + 1) * (n / 3)) / 24).coerceIn(start, n - 1)
+                var sum = 0f
+                for (j in start..end) sum += magnitudes[j]
+                val avg = sum / (end - start + 1)
+                (avg / 75f).coerceIn(0.05f, 1f)
+            }
+        }
     }
 
-    private fun applySmartDecision(
+    private inline fun applySmartDecision(
         frame: AudioFrameFeatures,
-        rawBars: List<Float>,
-        trackPositionMs: Long = -1L
+        trackPositionMs: Long = -1L,
+        barsProvider: () -> List<Float>
     ) {
         if (!_state.value.isPlaying) return
         val decision = synchronized(smartLock) {
@@ -834,8 +1270,9 @@ class MusicSyncEngine(
         val lampChanged = lampActive[0] != decision.ch0On || lampActive[1] != decision.ch1On
         if (lampChanged || now - lastUiUpdateMs >= UI_UPDATE_INTERVAL_MS) {
             lastUiUpdateMs = now
+            val bars = barsProvider()
             _state.value = _state.value.copy(
-                spectrumBars = rawBars,
+                spectrumBars = bars,
                 bassLevel = (frame.bassEnergy / 85f).coerceIn(0f, 1f),
                 midLevel = (frame.midEnergy / 80f).coerceIn(0f, 1f),
                 trebleLevel = (frame.highEnergy / 80f).coerceIn(0f, 1f),
@@ -877,16 +1314,22 @@ class MusicSyncEngine(
 
     private fun startPositionTicker() {
         tickerJob?.cancel()
-        tickerJob = scope.launch {
+        tickerJob = scope.launch(Dispatchers.IO) {
             while (isActive) {
                 val mp = mediaPlayer
                 if (mp != null) {
                     runCatching {
                         if (mp.isPlaying) {
-                            _state.value = _state.value.copy(
-                                currentPositionMs = mp.currentPosition.toLong(),
-                                durationMs = mp.duration.toLong().coerceAtLeast(0L)
-                            )
+                            val currentPos = mp.currentPosition.toLong()
+                            val duration = mp.duration.toLong().coerceAtLeast(0L)
+                            handleLoopWrapIfDetected(currentPos)
+                            val prev = _state.value
+                            if (prev.currentPositionMs != currentPos || prev.durationMs != duration) {
+                                _state.value = prev.copy(
+                                    currentPositionMs = currentPos,
+                                    durationMs = duration
+                                )
+                            }
                         }
                     }
                 }

@@ -45,11 +45,11 @@ const stage = document.getElementById('stage');
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
 let isCompactMode = true;
 function getTargetDpr(w, h) {
-  const raw = Math.min(window.devicePixelRatio || 1, 2.5);
+  const raw = Math.min(window.devicePixelRatio || 1, 2.2);
   const vw = Math.max(1, w || stage.clientWidth || 360);
   const vh = Math.max(1, h || stage.clientHeight || 280);
-  const maxDpr = isCompactMode ? Math.min(raw, 2.0) : Math.min(raw, 1.85);
-  const maxPixels = isCompactMode ? 720000 : 1650000;
+  const maxDpr = isCompactMode ? Math.min(raw, 1.65) : Math.min(raw, 1.75);
+  const maxPixels = isCompactMode ? 520000 : 1200000;
   const budgetDpr = Math.sqrt(maxPixels / (vw * vh));
   return Math.max(1.0, Math.min(maxDpr, budgetDpr));
 }
@@ -157,10 +157,11 @@ controls.addEventListener('end', () => {
 // 2. PROCEDURAL ENVIRONMENTS (NIGHT / SUNSET / DAY)
 // ============================================================================
 const envCache = {};
+let _pmremGen = null;
 function makeEnvMap(mode) {
   if (envCache[mode]) return envCache[mode];
   const env = new THREE.Scene();
-  const g = new THREE.SphereGeometry(50, 24, 16);
+  const g = new THREE.SphereGeometry(50, 20, 14);
   const col = [], pos = g.attributes.position;
   const pal = mode === 'night'
     ? { top: '#04060c', hor: '#0f1626', bot: '#020306', strips: [0x6078a8, 0x3b4e70, 0x4b5f80], stripI: [0.9, 0.55, 0.45] }
@@ -193,10 +194,11 @@ function makeEnvMap(mode) {
     env.add(m);
   });
 
-  const pm = new THREE.PMREMGenerator(renderer);
-  pm.compileEquirectangularShader();
-  const tex = pm.fromScene(env, mode === 'night' ? 0.05 : 0.035).texture;
-  pm.dispose();
+  if (!_pmremGen) {
+    _pmremGen = new THREE.PMREMGenerator(renderer);
+    _pmremGen.compileEquirectangularShader();
+  }
+  const tex = _pmremGen.fromScene(env, mode === 'night' ? 0.05 : 0.035).texture;
   envCache[mode] = tex;
   return tex;
 }
@@ -448,8 +450,7 @@ function setEnvironment(name) {
   keyLight.intensity = e.key;
   keyLight.color.setHex(e.keyC);
   rimLight.intensity = e.rim;
-  topSpot.intensity = e.spot;
-  topSpot.visible = e.spot > 0.01;
+  topSpot.intensity = e.spot > 0.01 ? e.spot : 0;
   floorMat.color.setHex(e.floor);
   floorMat.roughness = e.floorRough;
   ringMat.opacity = e.ringOp;
@@ -1079,8 +1080,8 @@ function updateLights(now, dt) {
   auraMat.uniforms.uI.value = vol;
   floorLight.uniforms.uHead.value = [0, 0.08, 0.82, 1.15][mode] || 0;
   floorLight.uniforms.uHigh.value = hi ? 1 : 0;
-  beamSpot.intensity = ([0, 0.4, 2.2, 4.2][mode] || 0) * day;
-  beamSpot.visible = beamSpot.intensity > 0.01;
+  const spBeamI = ([0, 0.4, 2.2, 4.2][mode] || 0) * day;
+  beamSpot.intensity = spBeamI > 0.01 ? spBeamI : 0;
   beamSpot.angle = hi ? 0.36 : 0.46;
   beamSpot.target.position.set(beamSpot.position.x, hi ? 0.42 : 0.0, beamSpot.position.z + (hi ? 8.5 : 4.0));
 
@@ -1096,8 +1097,8 @@ function updateLights(now, dt) {
 
   tailMat.opacity = state.lvTail;
   floorLight.uniforms.uTail.value = state.brakeOn ? 0.78 : state.lvTail * 0.34;
-  tailGlow.intensity = (state.brakeOn ? 1.1 : state.lvTail * 0.32) * day;
-  tailGlow.visible = tailGlow.intensity > 0.01;
+  const spTailI = (state.brakeOn ? 1.1 : state.lvTail * 0.32) * day;
+  tailGlow.intensity = spTailI > 0.01 ? spTailI : 0;
 
   sigLMat.opacity = state.lvSigL;
   sigRMat.opacity = state.lvSigR;
@@ -1105,10 +1106,10 @@ function updateLights(now, dt) {
   haloRMat.opacity = state.lvSigR;
   floorLight.uniforms.uL.value = state.lvSigL;
   floorLight.uniforms.uR.value = state.lvSigR;
-  glowL.intensity = state.lvSigL * 0.85;
-  glowL.visible = glowL.intensity > 0.01;
-  glowR.intensity = state.lvSigR * 0.85;
-  glowR.visible = glowR.intensity > 0.01;
+  const spGL = state.lvSigL * 0.85;
+  const spGR = state.lvSigR * 0.85;
+  glowL.intensity = spGL > 0.01 ? spGL : 0;
+  glowR.intensity = spGR > 0.01 ? spGR : 0;
 
   throwMesh.visible = (
     floorLight.uniforms.uHead.value > 0.005 ||

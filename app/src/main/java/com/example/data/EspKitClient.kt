@@ -678,8 +678,8 @@ class EspKitClient(context: Context) {
         if (demoMode) {
             return EspCommandResult(ok = true, estimatedDeviceStartMs = SystemClock.elapsedRealtime())
         }
-        val encoded = URLEncoder.encode(csv, "UTF-8").replace("+", "%20")
         return withContext(Dispatchers.IO) {
+            val encoded = URLEncoder.encode(csv, "UTF-8").replace("+", "%20")
             requestMutex.withLock {
                 lastRequestAtMs = SystemClock.elapsedRealtime()
                 val response = executeFastGetTimed(
@@ -779,13 +779,13 @@ class EspKitClient(context: Context) {
         if (demoMode) {
             return EspWifiConfigResult(ok = true, statusCode = 200)
         }
-        val cleanSsid = ssid.trim()
-        val encSsid = URLEncoder.encode(cleanSsid, "UTF-8").replace("+", "%20")
-        val encPass = URLEncoder.encode(password, "UTF-8").replace("+", "%20")
-        val clampedMax = maxUsers.coerceIn(1, 8)
-        val query = "ssid=$encSsid&pass=$encPass&max=$clampedMax"
-        val primaryPath = "/wifi?$query"
         return withContext(Dispatchers.IO) {
+            val cleanSsid = ssid.trim()
+            val encSsid = URLEncoder.encode(cleanSsid, "UTF-8").replace("+", "%20")
+            val encPass = URLEncoder.encode(password, "UTF-8").replace("+", "%20")
+            val clampedMax = maxUsers.coerceIn(1, 8)
+            val query = "ssid=$encSsid&pass=$encPass&max=$clampedMax"
+            val primaryPath = "/wifi?$query"
             requestMutex.withLock {
                 lastRequestAtMs = SystemClock.elapsedRealtime()
                 var code = executeFastGet(

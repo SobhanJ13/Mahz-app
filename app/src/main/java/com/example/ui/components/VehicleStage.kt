@@ -51,6 +51,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -67,18 +68,23 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.BikeModel
 import com.example.model.CarBodyColor
 import com.example.model.CarModel
 import com.example.model.ShowroomCamera
 import com.example.model.ShowroomEnv
 import com.example.model.ShowroomLightState
+import com.example.model.SignalPosition
 import com.example.model.TurnSignalColor
 import com.example.model.VehicleType
 import com.example.ui.ActiveEffectPattern
+import com.example.ui.LampVisualState
 import com.example.ui.theme.LedAmber
 import com.example.ui.theme.LedCyan
 import com.example.ui.theme.LocalCockpitTokens
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 
 @Composable
 fun VehicleStage(
@@ -87,14 +93,18 @@ fun VehicleStage(
     bikeModel: BikeModel = BikeModel.HONDA_CG125,
     bodyColor: CarBodyColor = CarBodyColor.WHITE,
     bikePaintId: String = "orig",
-    lamp0On: Boolean,
-    lamp1On: Boolean,
+    lamp0On: Boolean = false,
+    lamp1On: Boolean = false,
     ch0Name: String,
     ch1Name: String,
     signalColor: TurnSignalColor = TurnSignalColor.YELLOW,
+    signalPositions: Set<SignalPosition> = SignalPosition.ALL,
     showroomLight: ShowroomLightState = ShowroomLightState(),
     activeEffectPattern: ActiveEffectPattern? = null,
     activeEffectLabel: String? = null,
+    lampStateFlow: StateFlow<LampVisualState>? = null,
+    activeEffectPatternFlow: StateFlow<ActiveEffectPattern?>? = null,
+    activeEffectLabelFlow: Flow<String?>? = null,
     isFullscreen: Boolean = false,
     onToggleFullscreen: (() -> Unit)? = null,
     onToggleChannel: ((Int) -> Unit)? = null,
@@ -116,6 +126,15 @@ fun VehicleStage(
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalCockpitTokens.current
+    val stageBorderBrush = remember(tokens.rimHighlight) {
+        Brush.verticalGradient(listOf(tokens.rimHighlight, Color(0xFF233047)))
+    }
+    val stageBackdropBrush3D = remember {
+        Brush.verticalGradient(listOf(Color(0xFF050810), Color(0xFF0B111C)))
+    }
+    val stageBackdropBrush2D = remember {
+        Brush.verticalGradient(listOf(Color(0xFF0C121E), Color(0xFF05080E)))
+    }
     val is3DBike = vehicleType == VehicleType.BIKE && bikeModel.is3D
     val is3DStage = vehicleType == VehicleType.CAR || is3DBike
     val vehicleStageTag = when {
@@ -151,12 +170,7 @@ fun VehicleStage(
         contentColor = Color.White,
         border = BorderStroke(
             width = 1.dp,
-            brush = Brush.verticalGradient(
-                listOf(
-                    tokens.rimHighlight,
-                    Color(0xFF233047)
-                )
-            )
+            brush = stageBorderBrush
         ),
         shadowElevation = 6.dp
     ) {
@@ -178,53 +192,25 @@ fun VehicleStage(
                         }
                     )
                     .clip(RoundedCornerShape(18.dp))
-                    .background(
-                        if (is3DStage) {
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    Color(0xFF050810),
-                                    Color(0xFF0B111C)
-                                )
-                            )
-                        } else {
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    Color(0xFF0C121E),
-                                    Color(0xFF05080E)
-                                )
-                            )
-                        }
-                    )
+                    .background(if (is3DStage) stageBackdropBrush3D else stageBackdropBrush2D)
             ) {
                 if (!hide3DView) {
-                    when {
-                        vehicleType == VehicleType.CAR -> {
-                            Car3DShowroomView(
-                                carModel = carModel,
-                                bodyColor = bodyColor,
-                                signalColor = signalColor,
-                                lamp0On = lamp0On,
-                                lamp1On = lamp1On,
-                                showroomLight = showroomLight,
-                                activeEffectPattern = activeEffectPattern,
-                                isCompact = !isFullscreen,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                        else -> {
-                            Bike3DShowroomView(
-                                bikeModel = bikeModel,
-                                paintKey = bikePaintId,
-                                signalColor = signalColor,
-                                lamp0On = lamp0On,
-                                lamp1On = lamp1On,
-                                showroomLight = showroomLight,
-                                activeEffectPattern = activeEffectPattern,
-                                isCompact = !isFullscreen,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                    }
+                    ShowroomStageCanvas(
+                        vehicleType = vehicleType,
+                        carModel = carModel,
+                        bikeModel = bikeModel,
+                        bodyColor = bodyColor,
+                        bikePaintId = bikePaintId,
+                        signalColor = signalColor,
+                        signalPositions = signalPositions,
+                        lamp0On = lamp0On,
+                        lamp1On = lamp1On,
+                        lampStateFlow = lampStateFlow,
+                        showroomLight = showroomLight,
+                        activeEffectPattern = activeEffectPattern,
+                        activeEffectPatternFlow = activeEffectPatternFlow,
+                        isFullscreen = isFullscreen
+                    )
                 }
 
                 // Subtle vehicle model + color tag in top-start corner
@@ -254,29 +240,10 @@ fun VehicleStage(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    if (!activeEffectLabel.isNullOrBlank()) {
-                        Surface(
-                            shape = RoundedCornerShape(99.dp),
-                            color = Color(0xC4131926),
-                            border = BorderStroke(1.dp, LedAmber.copy(alpha = 0.55f))
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                PulsingDot(color = LedAmber, animate = true, size = 6.dp)
-                                Text(
-                                    text = activeEffectLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = LedAmber,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
+                    StageEffectLabelBadge(
+                        staticLabel = activeEffectLabel,
+                        labelFlow = activeEffectLabelFlow
+                    )
 
                     if (is3DStage) {
                         Box(
@@ -439,31 +406,141 @@ fun VehicleStage(
             }
 
             // Keep spatial Left (ch0) -> Right (ch1) alignment directly beneath left/right turn signals
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    ChannelStagePill(
-                        name = ch0Name,
-                        isOn = lamp0On,
-                        accent = signalPillAccent,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("stage_channel_0"),
-                        onClick = onToggleChannel?.let { { it(0) } }
-                    )
-                    ChannelStagePill(
-                        name = ch1Name,
-                        isOn = lamp1On,
-                        accent = signalPillAccent,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("stage_channel_1"),
-                        onClick = onToggleChannel?.let { { it(1) } }
-                    )
-                }
+            StageChannelPillsRow(
+                ch0Name = ch0Name,
+                ch1Name = ch1Name,
+                lamp0On = lamp0On,
+                lamp1On = lamp1On,
+                lampStateFlow = lampStateFlow,
+                signalPillAccent = signalPillAccent,
+                onToggleChannel = onToggleChannel
+            )
+        }
+    }
+}
+
+@Composable
+private fun ShowroomStageCanvas(
+    vehicleType: VehicleType,
+    carModel: CarModel,
+    bikeModel: BikeModel,
+    bodyColor: CarBodyColor,
+    bikePaintId: String,
+    signalColor: TurnSignalColor,
+    signalPositions: Set<SignalPosition>,
+    lamp0On: Boolean,
+    lamp1On: Boolean,
+    lampStateFlow: StateFlow<LampVisualState>?,
+    showroomLight: ShowroomLightState,
+    activeEffectPattern: ActiveEffectPattern?,
+    activeEffectPatternFlow: StateFlow<ActiveEffectPattern?>?,
+    isFullscreen: Boolean
+) {
+    val resolvedPattern = if (activeEffectPatternFlow != null) {
+        activeEffectPatternFlow.collectAsStateWithLifecycle().value
+    } else {
+        activeEffectPattern
+    }
+    when (vehicleType) {
+        VehicleType.CAR -> Car3DShowroomView(
+            carModel = carModel,
+            bodyColor = bodyColor,
+            signalColor = signalColor,
+            signalPositions = signalPositions,
+            lamp0On = lamp0On,
+            lamp1On = lamp1On,
+            showroomLight = showroomLight,
+            activeEffectPattern = resolvedPattern,
+            isCompact = !isFullscreen,
+            lampStateFlow = lampStateFlow,
+            modifier = Modifier.fillMaxSize()
+        )
+        else -> Bike3DShowroomView(
+            bikeModel = bikeModel,
+            paintKey = bikePaintId,
+            signalColor = signalColor,
+            lamp0On = lamp0On,
+            lamp1On = lamp1On,
+            showroomLight = showroomLight,
+            activeEffectPattern = resolvedPattern,
+            isCompact = !isFullscreen,
+            lampStateFlow = lampStateFlow,
+            modifier = Modifier.fillMaxSize()
+        )
+    }
+}
+
+@Composable
+private fun StageEffectLabelBadge(
+    staticLabel: String?,
+    labelFlow: Flow<String?>?
+) {
+    val resolvedLabel = if (labelFlow != null) {
+        labelFlow.collectAsStateWithLifecycle(initialValue = staticLabel).value
+    } else {
+        staticLabel
+    }
+    if (!resolvedLabel.isNullOrBlank()) {
+        Surface(
+            shape = RoundedCornerShape(99.dp),
+            color = Color(0xC4131926),
+            border = BorderStroke(1.dp, LedAmber.copy(alpha = 0.55f))
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                PulsingDot(color = LedAmber, animate = true, size = 6.dp)
+                Text(
+                    text = resolvedLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = LedAmber,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
+        }
+    }
+}
+
+@Composable
+private fun StageChannelPillsRow(
+    ch0Name: String,
+    ch1Name: String,
+    lamp0On: Boolean,
+    lamp1On: Boolean,
+    lampStateFlow: StateFlow<LampVisualState>?,
+    signalPillAccent: Color,
+    onToggleChannel: ((Int) -> Unit)?
+) {
+    val lamps = lampStateFlow?.collectAsStateWithLifecycle()?.value
+    val ch0On = lamps?.lamp0On ?: lamp0On
+    val ch1On = lamps?.lamp1On ?: lamp1On
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            ChannelStagePill(
+                name = ch0Name,
+                isOn = ch0On,
+                accent = signalPillAccent,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("stage_channel_0"),
+                onClick = onToggleChannel?.let { { it(0) } }
+            )
+            ChannelStagePill(
+                name = ch1Name,
+                isOn = ch1On,
+                accent = signalPillAccent,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("stage_channel_1"),
+                onClick = onToggleChannel?.let { { it(1) } }
+            )
         }
     }
 }

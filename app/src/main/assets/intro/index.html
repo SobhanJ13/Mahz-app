@@ -867,6 +867,7 @@ tr.is-highlight > :last-child { box-shadow: 12px 0 var(--fill-tertiary); }
         position: absolute; inset: 0; display: grid; place-items: center; z-index: 4;
         font-size: var(--size-body); color: rgb(255 255 255 / 0.8); background: #000;
       }
+      .x-loading[hidden] { display: none; }
       .x-fade { position: absolute; inset: 0; background: #000; opacity: 0; pointer-events: none; z-index: 2; }
       .x-title {
         position: absolute; inset: 0; z-index: 3; pointer-events: none; opacity: 0;
@@ -893,7 +894,7 @@ tr.is-highlight > :last-child { box-shadow: 12px 0 var(--fill-tertiary); }
   </head>
   <body>
     <div class="x-stage" id="stage">
-      <div class="x-loading" id="loading">در حال بارگذاری…</div>
+      <div class="x-loading" id="loading" hidden></div>
       <div class="x-fade" id="fade" style="background:radial-gradient(ellipse at 50% 45%,#161d2a 0%,#0d121b 55%,#090c12 100%)"></div>
       <div class="x-fade" id="flash" style="background:#fff;z-index:2"></div>
       <div class="x-title" id="title" dir="ltr" lang="en"><div class="halo"></div><div class="w">MAHZ</div><div class="ln" id="tln"></div><div class="tag" id="ttag" dir="rtl" lang="fa">برای خاص بودن</div></div>
@@ -971,7 +972,7 @@ tr.is-highlight > :last-child { box-shadow: 12px 0 var(--fill-tertiary); }
     if (!window.WebGLRenderingContext || !(tc.getContext("webgl2") || tc.getContext("webgl"))) throw new Error("no webgl");
     renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: "high-performance" }); }
   catch (e) {
-    $("loading").textContent = "این دستگاه نمایش سه‌بعدی را پشتیبانی نمی‌کند";
+    const ld = $("loading"); if (ld) { ld.hidden = false; ld.textContent = "این دستگاه نمایش سه‌بعدی را پشتیبانی نمی‌کند"; }
     $("skip").addEventListener("click", () => { showEnd(); $("skip").hidden = true; __notifyDone(); }); setTimeout(__notifyDone, 3500);
     return;
   }
@@ -1100,18 +1101,18 @@ tr.is-highlight > :last-child { box-shadow: 12px 0 var(--fill-tertiary); }
       g.putImageData(img, 0, 0);
     }, srgb);
   }
-  // asphalt tile: 12.5 m wide (whole road) x 12 m long, 256 x 512 (fast startup + 4x lower texture RAM)
-  const RW = 256, RH = 512, rm = RW / 12.5, rH = new Float32Array(RW * RH), rRough = new Float32Array(RW * RH), rAO = new Float32Array(RW * RH), rCol = new Float32Array(RW * RH * 3);
+  // asphalt tile: 12.5 m wide (whole road) x 12 m long, 128 x 256 (fast startup)
+  const RW = 128, RH = 256, rm = RW / 12.5, rH = new Float32Array(RW * RH), rRough = new Float32Array(RW * RH), rAO = new Float32Array(RW * RH), rCol = new Float32Array(RW * RH * 3);
   for (let y = 0, i = 0; y < RH; y++) for (let x = 0; x < RW; x++, i++) {
     const fx = x / RW, fy = y / RH, m = x / rm;
     const patch = fbm(fx * 4, fy * 8, 4, 8, 3, 3);                   // repaired patches, stains
-    const grain = vnoise(fx * 220, fy * 440, 220, 440, 9);            // aggregate stones
-    const fine = fbm(fx * 64, fy * 128, 64, 128, 2, 21);
-    const crackN = fbm(fx * 6, fy * 12, 6, 12, 4, 41), crack = Math.max(0, 1 - Math.abs(crackN - 0.5) / 0.006) * (patch > 0.63 ? 1 : 0);
+    const grain = vnoise(fx * 110, fy * 220, 110, 220, 9);            // aggregate stones
+    const fine = fbm(fx * 32, fy * 64, 32, 64, 2, 21);
+    const crackN = fbm(fx * 6, fy * 12, 6, 12, 3, 41), crack = Math.max(0, 1 - Math.abs(crackN - 0.5) / 0.008) * (patch > 0.63 ? 1 : 0);
     // wheel paths: two polished, darker strips in each lane
     let wheel = 0; [2.75, 6.25, 9.7].forEach((c) => [-0.85, 0.85].forEach((o) => { wheel = Math.max(wheel, Math.exp(-Math.pow((m - c - o) / 0.32, 2))); }));
     // markings with worn edges
-    const wear = fbm(fx * 40, fy * 80, 40, 80, 3, 61);
+    const wear = fbm(fx * 24, fy * 48, 24, 48, 2, 61);
     let paint = 0, yellow = 0;
     if (Math.abs(m - 1.0) < 0.08) yellow = 1;
     if (Math.abs(m - 11.5) < 0.08) paint = 1;
@@ -1133,14 +1134,14 @@ tr.is-highlight > :last-child { box-shadow: 12px 0 var(--fill-tertiary); }
   // roughness in G, AO in R (three.js reads aoMap.r and roughnessMap.g)
   const roadRA = fieldTex(RW, RH, (x, y, i, d, o) => { d[o] = rAO[i] * 255; d[o + 1] = rRough[i] * 255; d[o + 2] = 0; });
   // sand tile: 8 m, wind ripples warped by noise plus coarse fBm drifts
-  const SW = 256, sH = new Float32Array(SW * SW);
+  const SW = 128, sH = new Float32Array(SW * SW);
   for (let y = 0, i = 0; y < SW; y++) for (let x = 0; x < SW; x++, i++) {
-    const fx = x / SW, fy = y / SW, warp = fbm(fx * 3, fy * 3, 3, 3, 3, 71);
+    const fx = x / SW, fy = y / SW, warp = fbm(fx * 3, fy * 3, 3, 3, 2, 71);
     const ripple = 0.5 + 0.5 * Math.sin((fy * 22 + warp * 2.5 + fx * 2) * P2);
-    sH[i] = 0.45 * Math.pow(ripple, 1.6) + 0.4 * fbm(fx * 8, fy * 8, 8, 8, 4, 81) + 0.15 * vnoise(fx * 256, fy * 256, 256, 256, 91);
+    sH[i] = 0.45 * Math.pow(ripple, 1.6) + 0.4 * fbm(fx * 8, fy * 8, 8, 8, 3, 81) + 0.15 * vnoise(fx * 128, fy * 128, 128, 128, 91);
   }
   const sandTex = fieldTex(SW, SW, (x, y, i, d, o) => {
-    const h = sH[i], c = fbm(x / SW * 2, y / SW * 2, 2, 2, 3, 101), sp = vnoise(x * 0.7, y * 0.7, Math.max(1, (SW * 0.7) | 0), Math.max(1, (SW * 0.7) | 0), 111);
+    const h = sH[i], c = fbm(x / SW * 2, y / SW * 2, 2, 2, 2, 101), sp = vnoise(x * 0.7, y * 0.7, Math.max(1, (SW * 0.7) | 0), Math.max(1, (SW * 0.7) | 0), 111);
     const k = 0.78 + 0.32 * h + 0.12 * (c - 0.5) + (sp > 0.93 ? 0.18 : sp < 0.06 ? -0.15 : 0);
     d[o] = Math.min(255, 182 * k); d[o + 1] = Math.min(255, 146 * k); d[o + 2] = Math.min(255, 92 * k * (0.95 + 0.1 * c));
   }, true);
@@ -1151,24 +1152,24 @@ tr.is-highlight > :last-child { box-shadow: 12px 0 var(--fill-tertiary); }
   [roadTex, roadNrm, roadRA].forEach((t) => t.repeat.set(1, 600 / 12));
   [sandTex, sandNrm, sandRA].forEach((t) => t.repeat.set(75, 75));
   // orange-peel micro-normal for the clear coat
-  const PS = 128, peelH = new Float32Array(PS * PS); for (let i = 0; i < peelH.length; i++) peelH[i] = fbm((i % PS) / PS * 24, Math.floor(i / PS) / PS * 24, 24, 24, 2, 131);
+  const PS = 64, peelH = new Float32Array(PS * PS); for (let i = 0; i < peelH.length; i++) peelH[i] = fbm((i % PS) / PS * 16, Math.floor(i / PS) / PS * 16, 16, 16, 2, 131);
   const peelNrm = normalTex(peelH, PS, PS, 1.2); peelNrm.wrapS = peelNrm.wrapT = THREE.RepeatWrapping; peelNrm.repeat.set(6, 6);
 
   // world: sky, stars, moon, ground, road, roadside posts
   const sky = new THREE.Group(); scene.add(sky);
-  const skyGeo = new THREE.SphereGeometry(500, 40, 20), cols = [], hc = new THREE.Color(SKY), zc = new THREE.Color(0x01030b), tc = new THREE.Color();
+  const skyGeo = new THREE.SphereGeometry(500, 24, 12), cols = [], hc = new THREE.Color(SKY), zc = new THREE.Color(0x01030b), tc = new THREE.Color();
   for (let i = 0; i < skyGeo.attributes.position.count; i++) { tc.copy(hc).lerp(zc, clamp(skyGeo.attributes.position.getY(i) / 260)); cols.push(tc.r, tc.g, tc.b); }
   skyGeo.setAttribute("color", new THREE.Float32BufferAttribute(cols, 3));
   sky.add(new THREE.Mesh(skyGeo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false })));
   const sp = [];
-  for (let i = 0; i < 700; i++) { const d = V3(Math.random() - 0.5, Math.random() * 0.9 + 0.04, Math.random() - 0.5).normalize().multiplyScalar(460); sp.push(d.x, d.y, d.z); }
+  for (let i = 0; i < 360; i++) { const d = V3(Math.random() - 0.5, Math.random() * 0.9 + 0.04, Math.random() - 0.5).normalize().multiplyScalar(460); sp.push(d.x, d.y, d.z); }
   const starGeo = new THREE.BufferGeometry(); starGeo.setAttribute("position", new THREE.Float32BufferAttribute(sp, 3));
   sky.add(new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xdfe6ff, size: 1.6, sizeAttenuation: false, fog: false, transparent: true, opacity: 0.9 })));
   const moon = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: new THREE.Color(0.22, 0.27, 0.42), blending: THREE.AdditiveBlending, fog: false, depthWrite: false }));
   moon.position.set(-75, 105, -400); moon.scale.set(70, 70, 1); sky.add(moon);
 
   const ridge = (rad, base, amp, col, seed) => {
-    const g = new THREE.CylinderGeometry(rad, rad, 1, 96, 1, true), p = g.attributes.position;
+    const g = new THREE.CylinderGeometry(rad, rad, 1, 64, 1, true), p = g.attributes.position;
     for (let i = 0; i < p.count; i++) {
       const a = Math.atan2(p.getZ(i), p.getX(i));
       p.setY(i, p.getY(i) > 0 ? base + amp * Math.abs(Math.sin(a * 5 + seed) * 0.6 + Math.sin(a * 13 + seed * 2) * 0.3 + Math.sin(a * 31 + seed) * 0.1) : -20);
@@ -1176,13 +1177,13 @@ tr.is-highlight > :last-child { box-shadow: 12px 0 var(--fill-tertiary); }
     sky.add(new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: col, side: THREE.BackSide, fog: false })));
   };
   ridge(440, 8, 34, 0x0c1b3c, 1.3); ridge(420, 2, 17, 0x070f22, 4.1);
-  const disc = new THREE.Mesh(new THREE.CircleGeometry(9, 48), new THREE.MeshBasicMaterial({ fog: false, map: cnv(256, 256, (g, w) => {
+  const disc = new THREE.Mesh(new THREE.CircleGeometry(9, 28), new THREE.MeshBasicMaterial({ fog: false, map: cnv(128, 128, (g, w) => {
     g.fillStyle = "#e9e8da"; g.fillRect(0, 0, w, w); g.fillStyle = "rgba(120,125,140,0.3)";
-    [[80, 90, 28], [160, 70, 16], [150, 160, 36], [90, 180, 14], [190, 120, 11]].forEach(([x, y, r]) => { g.beginPath(); g.arc(x, y, r, 0, P2); g.fill(); });
+    [[40, 45, 14], [80, 35, 8], [75, 80, 18], [45, 90, 7], [95, 60, 5.5]].forEach(([x, y, r]) => { g.beginPath(); g.arc(x, y, r, 0, P2); g.fill(); });
   }, true) }));
   disc.position.set(-73, 102, -389); disc.lookAt(0, 0, 0); sky.add(disc);
   // sand: a displaced mesh (real dunes away from the road), moved with the ground in 40 m steps
-  const SAND_P = 40, sandGeo = new THREE.PlaneGeometry(600, 600, 88, 88), sgp = sandGeo.attributes.position;
+  const SAND_P = 40, sandGeo = new THREE.PlaneGeometry(600, 600, 44, 44), sgp = sandGeo.attributes.position;
   for (let i = 0; i < sgp.count; i++) {
     const x = sgp.getX(i), y = sgp.getY(i), d = Math.abs(x - RC), k = clamp((d - 10) / 30);
     const h = k * k * (3 - 2 * k) * (fbm(x / 60 + 5, y / 10, 10, 4, 3, 151) * 3.2 - 0.6) + k * 0.25 * Math.sin(y / SAND_P * P2 * 3 + x * 0.2);
@@ -1476,8 +1477,10 @@ tr.is-highlight > :last-child { box-shadow: 12px 0 var(--fill-tertiary); }
     }
   }
 
-  // build cars
-  Promise.all([loadCar("/assets/showroom/models/pars.glb"), loadCar("/assets/showroom/models/saipa.glb"), loadCar("/assets/intro/models/head.glb").catch(() => null), loadCar("/assets/intro/models/body.glb").catch(() => null)]).then(([pg, sg, hg, bg]) => {
+  // build cars immediately; stream driver head/body asynchronously so frame 1 starts without blocking
+  const headPromise = loadCar("/assets/intro/models/head.glb").catch(() => null);
+  const bodyPromise = loadCar("/assets/intro/models/body.glb").catch(() => null);
+  Promise.all([loadCar("/assets/showroom/models/pars.glb"), loadCar("/assets/showroom/models/saipa.glb")]).then(([pg, sg]) => {
     pars = prep(pg, 4.4, FLIP_PARS); pride = prep(sg, 3.8, FLIP_PRIDE);
     const parsBody = new THREE.MeshPhysicalMaterial({ color: 0x07080a, metalness: 0.6, roughness: 0.22, clearcoat: 1, clearcoatRoughness: 0.03, clearcoatNormalMap: peelNrm, clearcoatNormalScale: new THREE.Vector2(0.12, 0.12), envMap: env, envMapIntensity: 1.6 });
     const prideBody = new THREE.MeshPhysicalMaterial({ color: 0xc2c5ca, metalness: 0.1, roughness: 0.32, clearcoat: 0.8, clearcoatRoughness: 0.08, clearcoatNormalMap: peelNrm, clearcoatNormalScale: new THREE.Vector2(0.18, 0.18), envMap: env, envMapIntensity: 0.8 });
@@ -1724,8 +1727,9 @@ tr.is-highlight > :last-child { box-shadow: 12px 0 var(--fill-tertiary); }
     [[pride, /^chrome$/i], [pars, /^mirror$/i]].forEach(([car, re]) => car.traverse((o) => { if (o.isMesh && under(o, re)) o.material = glassy; }));
     // the strobe coming through the windshield onto his face
     faceLight = new THREE.PointLight(0xff2010, 0, 1.6, 1.2); faceLight.position.set(0.05, 0.12, -0.5); face.add(faceLight);
-    // realistic scanned head with ARKit face shapes (52 blendshapes) replaces the cartoon head
-    if (hg) {
+    // realistic scanned head with ARKit face shapes (52 blendshapes) replaces the cartoon head asynchronously
+    headPromise.then((hg) => {
+      if (!hg || __disposed || __told) return;
       const hs = hg.scene; let morphMesh = null;
       box.setFromObject(hs); const hsz = box.getSize(V3()), hc = box.getCenter(V3());
       const k = 0.285 / hsz.y; hs.scale.setScalar(k); hs.position.set(-hc.x * k, -hc.y * k - 0.01, -hc.z * k);
@@ -1748,7 +1752,6 @@ tr.is-highlight > :last-child { box-shadow: 12px 0 var(--fill-tertiary); }
         const col = new Float32Array(P.count * 3), sm = (a, b, x) => { const k = clamp((x - a) / (b - a)); return k * k * (3 - 2 * k); };
         for (let i = 0; i < P.count; i++) {
           const nx = (P.getX(i) - bb.min.x) / sz.x - 0.5, ny = (P.getY(i) - bb.min.y) / sz.y, nz = (P.getZ(i) - bb.min.z) / sz.z;
-          let c = 1;
           const hair = Math.max(sm(0.74, 0.8, ny + 0.12 * (0.6 - nz)), sm(0.5, 0.56, ny) * sm(0.42, 0.3, nz));
           const brow = sm(0.012, 0.0, Math.abs(ny - 0.645)) * sm(0.8, 0.88, nz) * sm(0.05, 0.09, Math.abs(nx)) * sm(0.3, 0.24, Math.abs(nx));
           const beard = sm(0.38, 0.3, ny) * sm(0.06, 0.12, ny) * sm(0.55, 0.7, nz) * (1 - sm(0.36, 0.42, Math.abs(nx)));
@@ -1760,9 +1763,11 @@ tr.is-highlight > :last-child { box-shadow: 12px 0 var(--fill-tertiary); }
       head.children.forEach((c) => { if (c !== holder) c.visible = false; });
       [...eyes, ...lids, ...brows, mouth, lips, teeth].forEach((o) => { o.visible = false; });
       realHead = { mesh: morphMesh, set: (n, v) => { const i = morphMesh && morphMesh.morphTargetDictionary[n]; if (i != null) morphMesh.morphTargetInfluences[i] = v; } };
-    }
+      if (driver) driver(t);
+    });
     // realistic rigged full body (avatar); its own head is hidden and the scanned head sits on it
-    if (bg) {
+    bodyPromise.then((bg) => {
+      if (!bg || __disposed || __told) return;
       const av = bg.scene, bones = {};
       av.traverse((o) => { if (o.isBone) bones[o.name] = o; if (o.isMesh) { o.frustumCulled = false; if (/Head|Eye|Teeth|Beard|^Mesh$/.test(o.name)) o.visible = false; else if (o.material) { o.material.envMap = env; o.material.envMapIntensity = /Outfit/.test(o.name) ? 0.08 : 0.3; if (/Outfit_Top/.test(o.name)) { o.material.map = null; o.material.color.setRGB(0.035, 0.038, 0.045); o.material.roughness = 0.85; o.material.metalness = 0; o.material.needsUpdate = true; } if (/Outfit_Bottom/.test(o.name)) { o.material.map = null; o.material.color.setRGB(0.12, 0.13, 0.17); o.material.needsUpdate = true; } } } });
       av.rotation.y = Math.PI; av.scale.setScalar(0.92); face.add(av);
@@ -1821,20 +1826,15 @@ tr.is-highlight > :last-child { box-shadow: 12px 0 var(--fill-tertiary); }
       };
       // the simple stand-in body is no longer needed
       face.children.forEach((c) => { if (c !== head && c !== av && !c.isLight) c.visible = false; });
+      lastBodyCover = -1;
       body(0);
-    }
+      if (driver) driver(t);
+    });
     scene.add(pars, pride);
     if (__disposed || __told) { if (__cleanupFn) __cleanupFn(); return; }
     const sk = t; reset();
     if (sk < 13.5) {
       update(0);
-      const prevRigVis = rig.visible, prevHandVis = hand.visible;
-      rig.visible = true; hand.visible = true;
-      dust.forEach((d) => { d.visible = true; });
-      try { renderer.compile(scene, camera); renderReflection(); composer.render(0.016); } catch (e) {}
-      rig.visible = prevRigVis; hand.visible = prevHandVis;
-      dust.forEach((d) => { d.visible = false; });
-      reset(); update(0);
       try { renderReflection(); composer.render(0); } catch (e) {}
     } else {
       t = 13.5; update(0);
@@ -1843,7 +1843,7 @@ tr.is-highlight > :last-child { box-shadow: 12px 0 var(--fill-tertiary); }
     startAudioWhenReady();
     last = performance.now();
     if (!__paused && !__disposed && !__told) __rafId = requestAnimationFrame(loop);
-  }).catch((e) => { if (__disposed || __told) return; const ld = $("loading"); if (ld) ld.textContent = "بارگذاری ناموفق بود"; console.error(e); __endTimer = setTimeout(__notifyDone, 1500); });
+  }).catch((e) => { if (__disposed || __told) return; const ld = $("loading"); if (ld) { ld.hidden = false; ld.textContent = "بارگذاری ناموفق بود"; } console.error(e); __endTimer = setTimeout(__notifyDone, 1500); });
 
   // sound design: everything synthesized with Web Audio, plus one short voice clip (the driver's "آخ")
   const GASP = "data:audio/mpeg;base64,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";

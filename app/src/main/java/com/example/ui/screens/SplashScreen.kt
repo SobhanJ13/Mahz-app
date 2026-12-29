@@ -11,6 +11,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -41,7 +42,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -78,25 +78,41 @@ fun SplashScreen(onSkip: () -> Unit) {
 
     LaunchedEffect(Unit) {
         launch {
-            screenAlpha.animateTo(1f, tween(durationMillis = 550, easing = FastOutSlowInEasing))
+            screenAlpha.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 550, easing = FastOutSlowInEasing)
+            )
         }
         launch {
-            logoProgress.animateTo(1f, tween(durationMillis = 950, easing = FinaleEaseOutExpo))
+            logoProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 950, easing = FinaleEaseOutExpo)
+            )
         }
         launch {
             delay(350L)
-            dividerProgress.animateTo(1f, tween(durationMillis = 900, easing = FinaleDividerEase))
+            dividerProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 900, easing = FinaleDividerEase)
+            )
         }
         launch {
             delay(650L)
-            sloganProgress.animateTo(1f, tween(durationMillis = 900, easing = FinaleEaseOutExpo))
+            sloganProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 900, easing = FinaleEaseOutExpo)
+            )
         }
         launch {
-            loadingProgress.animateTo(1f, tween(durationMillis = 2600, easing = FastOutSlowInEasing))
+            loadingProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 2600, easing = FastOutSlowInEasing)
+            )
         }
     }
 
-    val infiniteTransition = rememberInfiniteTransition(label = "finaleInfinite")
+    val infiniteTransition = rememberInfiniteTransition(label = "finaleSplash")
+
     val orbScale by infiniteTransition.animateFloat(
         initialValue = 0.85f,
         targetValue = 1.25f,
@@ -120,10 +136,20 @@ fun SplashScreen(onSkip: () -> Unit) {
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 5000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
+            repeatMode = RepeatMode.Reverse
         ),
         label = "metallicShift"
     )
+
+    val bgColorStops = remember {
+        arrayOf(
+            0.0f to FinaleBgCenter.copy(alpha = 0.96f),
+            1.0f to FinaleBgEdge.copy(alpha = 0.98f)
+        )
+    }
+    val loadingBarBrush = remember {
+        Brush.horizontalGradient(listOf(FinaleNeonCyan, FinaleNeonBlue))
+    }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -133,10 +159,7 @@ fun SplashScreen(onSkip: () -> Unit) {
                 drawRect(color = FinaleBgEdge)
                 drawRect(
                     brush = Brush.radialGradient(
-                        colorStops = arrayOf(
-                            0.0f to FinaleBgCenter.copy(alpha = 0.96f),
-                            1.0f to FinaleBgEdge.copy(alpha = 0.98f)
-                        ),
+                        colorStops = bgColorStops,
                         center = center,
                         radius = (size.maxDimension * 0.65f).coerceAtLeast(1f)
                     )
@@ -154,15 +177,14 @@ fun SplashScreen(onSkip: () -> Unit) {
         val logoLetterSpacing = if (isWide) 12.sp else 9.sp
         val maxDividerWidth = (maxWidth - 64.dp).coerceAtMost(280.dp)
 
-        // Pulsing dual-tone radial glow orb + soft logo halo behind the brand centerpiece (unclipped)
         Canvas(modifier = Modifier.fillMaxSize()) {
             val baseOrbRadius = 190.dp.toPx() * orbScale
             drawCircle(
                 brush = Brush.radialGradient(
                     colorStops = arrayOf(
-                        0.00f to FinaleOrbCyan.copy(alpha = 0.28f * orbAlpha),
-                        0.45f to FinaleOrbCrimson.copy(alpha = 0.20f * orbAlpha),
-                        0.76f to FinaleOrbCrimson.copy(alpha = 0.05f * orbAlpha),
+                        0.00f to FinaleOrbCyan.copy(alpha = 0.24f * orbAlpha),
+                        0.45f to FinaleOrbCrimson.copy(alpha = 0.16f * orbAlpha),
+                        0.76f to FinaleOrbCrimson.copy(alpha = 0.04f * orbAlpha),
                         1.00f to Color.Transparent
                     ),
                     center = center,
@@ -171,28 +193,23 @@ fun SplashScreen(onSkip: () -> Unit) {
                 radius = baseOrbRadius,
                 center = center
             )
-            // Soft cyan atmospheric halo centered behind the MAHZ wordmark
-            val logoHaloAlpha = logoProgress.value
-            if (logoHaloAlpha > 0.01f) {
-                val haloCenter = Offset(center.x, center.y - 26.dp.toPx())
-                val haloRadius = 175.dp.toPx()
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colorStops = arrayOf(
-                            0.00f to FinaleLogoShadowCyan.copy(alpha = 0.22f * logoHaloAlpha),
-                            0.50f to FinaleNeonBlue.copy(alpha = 0.08f * logoHaloAlpha),
-                            1.00f to Color.Transparent
-                        ),
-                        center = haloCenter,
-                        radius = haloRadius
+            val haloCenter = Offset(center.x, center.y - 26.dp.toPx())
+            val haloRadius = 175.dp.toPx()
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.00f to FinaleLogoShadowCyan.copy(alpha = 0.20f * logoProgress.value),
+                        0.50f to FinaleNeonBlue.copy(alpha = 0.07f * logoProgress.value),
+                        1.00f to Color.Transparent
                     ),
-                    radius = haloRadius,
-                    center = haloCenter
-                )
-            }
+                    center = haloCenter,
+                    radius = haloRadius
+                ),
+                radius = haloRadius,
+                center = haloCenter
+            )
         }
 
-        // Centered brand showcase matching the HTML Grand Finale slide
         Column(
             modifier = Modifier
                 .align(Alignment.Center)
@@ -200,21 +217,21 @@ fun SplashScreen(onSkip: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                val p = logoProgress.value
                 val logoText = stringResource(R.string.brand_name_mahz)
-                val shiftFactor = (metallicShift * 2f) - 0.5f
+                val shiftFactor = metallicShift * 2f - 1f
 
                 Text(
                     text = logoText,
                     modifier = Modifier
-                        .padding(start = logoLetterSpacing.value.dp)
                         .graphicsLayer {
-                            val p = logoProgress.value
                             alpha = p
                             translationY = (1f - p) * 28.dp.toPx()
-                            val scale = 0.88f + (0.12f * p)
+                            val scale = 0.88f + 0.12f * p
                             scaleX = scale
                             scaleY = scale
-                        },
+                        }
+                        .padding(start = logoLetterSpacing.value.dp),
                     style = TextStyle(
                         fontFamily = VazirmatnFontFamily,
                         fontWeight = FontWeight.Black,
@@ -236,7 +253,6 @@ fun SplashScreen(onSkip: () -> Unit) {
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Animated neon cyan divider with soft glow halo
             Box(
                 modifier = Modifier
                     .width(maxDividerWidth)
@@ -244,29 +260,28 @@ fun SplashScreen(onSkip: () -> Unit) {
                 contentAlignment = Alignment.Center
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val w = size.width * dividerProgress.value
-                    if (w > 1f) {
-                        val left = (size.width - w) / 2f
+                    val divP = dividerProgress.value
+                    if (divP > 0.005f) {
+                        val lineW = size.width * divP
+                        val startX = (size.width - lineW) / 2f
                         val centerY = size.height / 2f
 
-                        // Outer neon glow
                         drawRoundRect(
                             brush = Brush.horizontalGradient(
                                 colors = listOf(
                                     Color.Transparent,
-                                    FinaleNeonCyan.copy(alpha = 0.32f),
-                                    FinaleNeonBlue.copy(alpha = 0.28f),
+                                    FinaleNeonCyan.copy(alpha = 0.32f * divP),
+                                    FinaleNeonBlue.copy(alpha = 0.28f * divP),
                                     Color.Transparent
                                 ),
-                                startX = left,
-                                endX = left + w
+                                startX = startX,
+                                endX = startX + lineW
                             ),
-                            topLeft = Offset(left, centerY - 6.dp.toPx()),
-                            size = Size(w, 12.dp.toPx()),
+                            topLeft = Offset(startX, centerY - 6.dp.toPx()),
+                            size = Size(lineW, 12.dp.toPx()),
                             cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
                         )
 
-                        // Crisp neon core beam (3.dp)
                         drawRoundRect(
                             brush = Brush.horizontalGradient(
                                 colors = listOf(
@@ -275,11 +290,11 @@ fun SplashScreen(onSkip: () -> Unit) {
                                     FinaleNeonBlue,
                                     Color.Transparent
                                 ),
-                                startX = left,
-                                endX = left + w
+                                startX = startX,
+                                endX = startX + lineW
                             ),
-                            topLeft = Offset(left, centerY - 1.5.dp.toPx()),
-                            size = Size(w, 3.dp.toPx()),
+                            topLeft = Offset(startX, centerY - 1.5.dp.toPx()),
+                            size = Size(lineW, 3.dp.toPx()),
                             cornerRadius = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx())
                         )
                     }
@@ -288,13 +303,12 @@ fun SplashScreen(onSkip: () -> Unit) {
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Brand slogan: برای خاص بودن
+            val spP = sloganProgress.value
             Text(
                 text = stringResource(R.string.brand_slogan),
                 modifier = Modifier.graphicsLayer {
-                    val p = sloganProgress.value
-                    alpha = p
-                    translationY = (1f - p) * 18.dp.toPx()
+                    alpha = spP
+                    translationY = (1f - spP) * 18.dp.toPx()
                 },
                 style = TextStyle(
                     fontFamily = VazirmatnFontFamily,
@@ -305,7 +319,6 @@ fun SplashScreen(onSkip: () -> Unit) {
             )
         }
 
-        // Subtle loading bar & skip hint at the bottom
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -317,26 +330,20 @@ fun SplashScreen(onSkip: () -> Unit) {
                 modifier = Modifier
                     .width(156.dp)
                     .height(3.5.dp)
-                    .clip(RoundedCornerShape(99.dp))
-                    .drawBehind {
-                        drawRect(Color.White.copy(alpha = 0.08f))
-                    }
+                    .clip(RoundedCornerShape(50))
+                    .background(FinaleSloganWhite.copy(alpha = 0.08f))
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(loadingProgress.value)
                         .height(3.5.dp)
-                        .clip(RoundedCornerShape(99.dp))
-                        .drawBehind {
-                            drawRect(
-                                Brush.horizontalGradient(
-                                    listOf(FinaleNeonCyan, FinaleNeonBlue)
-                                )
-                            )
-                        }
+                        .clip(RoundedCornerShape(50))
+                        .background(loadingBarBrush)
                 )
             }
+
             Spacer(modifier = Modifier.height(12.dp))
+
             Text(
                 text = stringResource(R.string.splash_tap_to_enter),
                 style = MaterialTheme.typography.labelSmall,

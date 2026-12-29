@@ -166,6 +166,41 @@ enum class TurnSignalColor(val id: String, val labelFa: String) {
     }
 }
 
+enum class SignalPosition(val id: String, val labelFa: String) {
+    FRONT("front", "جلو"),
+    FENDER("fender", "گلگیر (بغل)"),
+    REAR("rear", "عقب");
+
+    companion object {
+        val ALL: Set<SignalPosition> = entries.toSet()
+
+        fun fromId(id: String?): SignalPosition? =
+            entries.firstOrNull { it.id == id?.trim()?.lowercase() }
+
+        fun parseSet(raw: String?): Set<SignalPosition> {
+            if (raw.isNullOrBlank()) return ALL
+            val parsed = raw.split(',')
+                .mapNotNull { fromId(it) }
+                .toSet()
+            return parsed.ifEmpty { ALL }
+        }
+
+        fun encodeSet(positions: Set<SignalPosition>): String {
+            val normalized = positions.ifEmpty { ALL }
+            return entries.filter { it in normalized }.joinToString(",") { it.id }
+        }
+
+        fun summaryFa(positions: Set<SignalPosition>): String {
+            val normalized = positions.ifEmpty { ALL }
+            return when {
+                normalized.size == entries.size -> "همه (جلو، گلگیر و عقب)"
+                normalized.size == 1 -> "فقط ${normalized.first().labelFa}"
+                else -> entries.filter { it in normalized }.joinToString(" + ") { it.labelFa }
+            }
+        }
+    }
+}
+
 enum class ConnectionMode {
     CHECKING,
     ONLINE,

@@ -7,4 +7,17 @@
     <string name="fg_service_channel_desc">ادامه پخش موزیک و همگام‌سازی افکت چراغ‌ها هنگام خاموش بودن صفحه</string>
     <string name="fg_service_default_title">شکارچی جاده فعال است</string>
     <string name="fg_service_default_subtitle">پخش و کنترل کیت در پس‌زمینه</string>
+    <string name="notif_action_prev">قبلی</string>
+    <string name="notif_action_pause">مکث</string>
+    <string name="notif_action_next">بعدی</string>
+    <string name="notif_action_stop">توقف</string>
+    <string name="quick_control_label">کنترل سریع</string>
+    <string name="speed_control_label">سرعت</string>
+    <string name="speed_panel_title">سرعت اجرا</string>
+    <string name="speed_slow_label">آهسته</string>
+    <string name="speed_normal_label">عادی</string>
+    <string name="speed_fast_label">سریع</string>
+    <string name="speed_reset_cd">بازنشانی سرعت به عادی</string>
+    <string name="quick_control_toggle_cd">نمایش یا مخفی کردن پنل کنترل سریع</string>
+    <string name="speed_control_toggle_cd">نمایش یا مخفی کردن پنل سرعت</string>
 </resources>

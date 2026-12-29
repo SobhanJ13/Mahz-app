@@ -25,6 +25,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,16 +53,26 @@ fun CockpitCard(
     val resolvedBorder = borderColor ?: MaterialTheme.colorScheme.outline.copy(
         alpha = if (tokens.isDark) 0.72f else 0.9f
     )
-    val bgBrush = if (accentGlow != null) {
+    val bgBrush = remember(tokens.isDark, tokens.cardGlassTop, tokens.cardGlassBottom, accentGlow) {
+        if (accentGlow != null) {
+            Brush.verticalGradient(
+                listOf(
+                    accentGlow.copy(alpha = if (tokens.isDark) 0.14f else 0.08f),
+                    tokens.cardGlassBottom
+                )
+            )
+        } else {
+            Brush.verticalGradient(
+                listOf(tokens.cardGlassTop, tokens.cardGlassBottom)
+            )
+        }
+    }
+    val borderBrush = remember(tokens.rimHighlight, accentGlow, resolvedBorder) {
         Brush.verticalGradient(
             listOf(
-                accentGlow.copy(alpha = if (tokens.isDark) 0.14f else 0.08f),
-                tokens.cardGlassBottom
+                if (accentGlow != null) accentGlow.copy(alpha = 0.65f) else tokens.rimHighlight,
+                resolvedBorder
             )
-        )
-    } else {
-        Brush.verticalGradient(
-            listOf(tokens.cardGlassTop, tokens.cardGlassBottom)
         )
     }
 
@@ -72,12 +83,7 @@ fun CockpitCard(
         contentColor = MaterialTheme.colorScheme.onSurface,
         border = BorderStroke(
             width = borderWidth,
-            brush = Brush.verticalGradient(
-                listOf(
-                    if (accentGlow != null) accentGlow.copy(alpha = 0.65f) else tokens.rimHighlight,
-                    resolvedBorder
-                )
-            )
+            brush = borderBrush
         ),
         tonalElevation = if (tokens.isDark) 2.dp else 1.dp
     ) {

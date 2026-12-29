@@ -251,21 +251,23 @@ fun EffectCeramicTile(
         animationSpec = tween(180),
         label = "ceramicBorder"
     )
-    val bgBrush = if (isActive) {
-        Brush.linearGradient(
-            listOf(
-                accent.copy(alpha = 0.28f),
-                tokens.cardGlassTop,
-                accent.copy(alpha = 0.12f)
+    val bgBrush = remember(isActive, tokens.cardGlassTop, tokens.cardGlassBottom) {
+        if (isActive) {
+            Brush.linearGradient(
+                listOf(
+                    accent.copy(alpha = 0.28f),
+                    tokens.cardGlassTop,
+                    accent.copy(alpha = 0.12f)
+                )
             )
-        )
-    } else {
-        Brush.linearGradient(
-            listOf(
-                tokens.cardGlassTop.copy(alpha = 0.96f),
-                tokens.cardGlassBottom
+        } else {
+            Brush.linearGradient(
+                listOf(
+                    tokens.cardGlassTop.copy(alpha = 0.96f),
+                    tokens.cardGlassBottom
+                )
             )
-        )
+        }
     }
 
     Surface(
@@ -449,10 +451,12 @@ fun EffectCompactRow(
         effect.steps.sumOf { it.scaledDurationMs(speedMultiplier) }
     }
     val borderColor = if (isActive) accent else MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
-    val bgBrush = if (isActive) {
-        Brush.horizontalGradient(listOf(accent.copy(alpha = 0.18f), tokens.cardGlassBottom))
-    } else {
-        Brush.verticalGradient(listOf(tokens.cardGlassTop, tokens.cardGlassBottom))
+    val bgBrush = remember(isActive, tokens.cardGlassTop, tokens.cardGlassBottom) {
+        if (isActive) {
+            Brush.horizontalGradient(listOf(accent.copy(alpha = 0.18f), tokens.cardGlassBottom))
+        } else {
+            Brush.verticalGradient(listOf(tokens.cardGlassTop, tokens.cardGlassBottom))
+        }
     }
 
     Surface(
@@ -613,10 +617,12 @@ fun EffectMosaicTile(
         animationSpec = tween(160),
         label = "mosaicBorder"
     )
-    val bgBrush = if (isActive) {
-        Brush.verticalGradient(listOf(accent.copy(alpha = 0.28f), tokens.cardGlassBottom))
-    } else {
-        Brush.verticalGradient(listOf(tokens.cardGlassTop, tokens.cardGlassBottom))
+    val bgBrush = remember(isActive, tokens.cardGlassTop, tokens.cardGlassBottom) {
+        if (isActive) {
+            Brush.verticalGradient(listOf(accent.copy(alpha = 0.28f), tokens.cardGlassBottom))
+        } else {
+            Brush.verticalGradient(listOf(tokens.cardGlassTop, tokens.cardGlassBottom))
+        }
     }
 
     Surface(

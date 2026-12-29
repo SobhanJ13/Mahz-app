@@ -1,12 +1,15 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -46,6 +49,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Stop
@@ -55,6 +59,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -66,6 +72,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -84,6 +91,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -94,6 +102,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
 import com.example.model.EffectSequenceItem
 import com.example.model.EffectStep
 import com.example.model.EffectsLayoutStyle
@@ -112,7 +121,10 @@ import com.example.ui.theme.LocalCockpitTokens
 import com.example.ui.theme.StatusOffline
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private fun normalizeFaSearch(text: String): String =
     text.trim().lowercase().replace('چ', 'ج').replace('ی', 'ي').replace('ک', 'ك')
@@ -130,6 +142,7 @@ fun EffectsTab(
     ch1Name: String,
     lampStateFlow: StateFlow<LampVisualState>,
     activeEffectName: String?,
+    speedMultiplier: Float = 1.0f,
     effectSpeeds: Map<Long, Float>,
     customEffects: List<LightEffect>,
     onToggleEffect: (LightEffect) -> Unit,
@@ -138,6 +151,7 @@ fun EffectsTab(
     onManualChannel: (Int) -> Unit,
     onToggleBoth: () -> Unit,
     onStopAll: () -> Unit,
+    onSpeedChange: (Float) -> Unit = {},
     onEffectSpeedChange: (LightEffect, Float) -> Unit,
     layoutStyle: EffectsLayoutStyle = EffectsLayoutStyle.DETAILED_LIST
 ) {
@@ -147,6 +161,8 @@ fun EffectsTab(
     var selectedScope by remember { mutableStateOf(EffectsScope.ALL) }
     var selectedCategory by remember { mutableStateOf("همه") }
     var searchQuery by remember { mutableStateOf("") }
+    var showQuickControlPanel by rememberSaveable { mutableStateOf(false) }
+    var showSpeedControlPanel by rememberSaveable { mutableStateOf(false) }
 
     val cleanQuery = normalizeFaSearch(searchQuery)
     val filteredCustom = remember(customEffects, cleanQuery) {
@@ -166,6 +182,10 @@ fun EffectsTab(
             matchCat && matchQuery
         }
     }
+    val customRows2 = remember(filteredCustom) { filteredCustom.chunked(2) }
+    val customRows3 = remember(filteredCustom) { filteredCustom.chunked(3) }
+    val presetRows2 = remember(filteredPresets) { filteredPresets.chunked(2) }
+    val presetRows3 = remember(filteredPresets) { filteredPresets.chunked(3) }
 
     val listState = rememberLazyListState()
     val searchBringIntoViewRequester = remember { BringIntoViewRequester() }
@@ -178,7 +198,7 @@ fun EffectsTab(
     val hasRealActiveEffect = activeEffectName != null &&
         activeEffectName != "__handshake__" &&
         activeEffectName != "__preview__"
-    val searchHeaderItemIndex = if (hasRealActiveEffect) 2 else 1
+    val searchHeaderItemIndex = if (hasRealActiveEffect) 1 else 0
 
     LaunchedEffect(isSearchFocused, hasRealActiveEffect) {
         if (!isSearchFocused) return@LaunchedEffect
@@ -213,71 +233,94 @@ fun EffectsTab(
             }
     }
 
-    LazyColumn(
-        state = listState,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        // Quick Manual Control Deck
-        item {
-            val lamps by lampStateFlow.collectAsStateWithLifecycle()
-            CockpitCard(contentPadding = 13.dp) {
-                CockpitSectionTitle(
-                    title = "کنترل دستی سریع",
-                    icon = Icons.Default.FlashOn,
-                    tint = LedCyan
+    val collapsePanelsForIme = isSearchFocused && imeBottomPx > 0
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Compact corner toggle bar directly beneath the 3D car view
+        if (!collapsePanelsForIme) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.Start),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                QuickControlStageActionChip(
+                    lampStateFlow = lampStateFlow,
+                    expanded = showQuickControlPanel,
+                    onClick = { showQuickControlPanel = !showQuickControlPanel }
                 )
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                StageQuickActionChip(
+                    label = stringResource(R.string.speed_control_label),
+                    icon = Icons.Default.Speed,
+                    expanded = showSpeedControlPanel,
+                    accent = LedAmber,
+                    badgeText = if (abs(speedMultiplier - 1.0f) >= 0.01f) {
+                        EffectSequenceItem.formatSpeedLabel(speedMultiplier)
+                    } else null,
+                    contentDescriptionText = stringResource(R.string.speed_control_toggle_cd),
+                    testTag = "toggle_speed_control_button",
+                    onClick = { showSpeedControlPanel = !showSpeedControlPanel }
+                )
+            }
+
+            AnimatedVisibility(
+                visible = showQuickControlPanel,
+                enter = expandVertically(tween(200)) + fadeIn(tween(180)),
+                exit = shrinkVertically(tween(160)) + fadeOut(tween(130))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 6.dp)
+                        .testTag("quick_control_panel")
                 ) {
-                    QuickToggleButton(
-                        label = ch1Name,
-                        active = lamps.lamp1On,
-                        accent = LedAmber,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("manual_ch1_button"),
-                        onClick = { onManualChannel(1) }
-                    )
-                    QuickToggleButton(
-                        label = ch0Name,
-                        active = lamps.lamp0On,
-                        accent = LedCyan,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("manual_ch0_button"),
-                        onClick = { onManualChannel(0) }
-                    )
-                    QuickToggleButton(
-                        label = "هر دو",
-                        active = lamps.lamp0On && lamps.lamp1On,
-                        accent = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier
-                            .weight(0.85f)
-                            .testTag("manual_both_button"),
-                        onClick = onToggleBoth
-                    )
-                    OutlinedButton(
-                        onClick = onStopAll,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("stop_all_button"),
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, StatusOffline.copy(alpha = 0.65f)),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = StatusOffline.copy(alpha = 0.1f),
-                            contentColor = StatusOffline
-                        ),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
-                    ) {
-                        Icon(Icons.Default.Stop, contentDescription = "توقف کامل", modifier = Modifier.size(19.dp))
+                    CockpitCard(contentPadding = 13.dp) {
+                        CockpitSectionTitle(
+                            title = "کنترل دستی سریع",
+                            icon = Icons.Default.FlashOn,
+                            tint = LedCyan
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        QuickControlManualRow(
+                            ch0Name = ch0Name,
+                            ch1Name = ch1Name,
+                            lampStateFlow = lampStateFlow,
+                            onManualChannel = onManualChannel,
+                            onToggleBoth = onToggleBoth,
+                            onStopAll = onStopAll
+                        )
                     }
                 }
             }
+
+            AnimatedVisibility(
+                visible = showSpeedControlPanel,
+                enter = expandVertically(tween(200)) + fadeIn(tween(180)),
+                exit = shrinkVertically(tween(160)) + fadeOut(tween(130))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 6.dp)
+                        .testTag("speed_control_panel")
+                ) {
+                    GlobalSpeedControlPanel(
+                        speedMultiplier = speedMultiplier,
+                        onSpeedChange = onSpeedChange
+                    )
+                }
+            }
         }
+
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
 
         // Active Effect Status Banner (clearly shows what is playing + one-tap Stop)
         if (hasRealActiveEffect) {
@@ -617,7 +660,7 @@ fun EffectsTab(
 
                 EffectsLayoutStyle.CERAMIC_TILES -> {
                     items(
-                        filteredCustom.chunked(2),
+                        customRows2,
                         key = { row -> "custom_ceramic_${row.first().id}" }
                     ) { row ->
                         Row(
@@ -645,7 +688,7 @@ fun EffectsTab(
 
                 EffectsLayoutStyle.GRID_3COL -> {
                     items(
-                        filteredCustom.chunked(3),
+                        customRows3,
                         key = { row -> "custom_mosaic_${row.first().id}" }
                     ) { row ->
                         Row(
@@ -726,7 +769,7 @@ fun EffectsTab(
 
                 EffectsLayoutStyle.CERAMIC_TILES -> {
                     items(
-                        filteredPresets.chunked(2),
+                        presetRows2,
                         key = { row -> "preset_ceramic_${row.first().id}" }
                     ) { row ->
                         Row(
@@ -754,7 +797,7 @@ fun EffectsTab(
 
                 EffectsLayoutStyle.GRID_3COL -> {
                     items(
-                        filteredPresets.chunked(3),
+                        presetRows3,
                         key = { row -> "preset_mosaic_${row.first().id}" }
                     ) { row ->
                         Row(
@@ -799,6 +842,337 @@ fun EffectsTab(
         }
 
         item { Spacer(modifier = Modifier.height(14.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun QuickControlStageActionChip(
+    lampStateFlow: StateFlow<LampVisualState>,
+    expanded: Boolean,
+    onClick: () -> Unit
+) {
+    val hasActiveLamp by remember(lampStateFlow) {
+        lampStateFlow.map { it.lamp0On || it.lamp1On }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = false)
+
+    StageQuickActionChip(
+        label = stringResource(R.string.quick_control_label),
+        icon = Icons.Default.FlashOn,
+        expanded = expanded,
+        accent = LedCyan,
+        showStatusDot = hasActiveLamp && !expanded,
+        contentDescriptionText = stringResource(R.string.quick_control_toggle_cd),
+        testTag = "toggle_quick_control_button",
+        onClick = onClick
+    )
+}
+
+@Composable
+private fun QuickControlManualRow(
+    ch0Name: String,
+    ch1Name: String,
+    lampStateFlow: StateFlow<LampVisualState>,
+    onManualChannel: (Int) -> Unit,
+    onToggleBoth: () -> Unit,
+    onStopAll: () -> Unit
+) {
+    val lamps by lampStateFlow.collectAsStateWithLifecycle()
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        QuickToggleButton(
+            label = ch1Name,
+            active = lamps.lamp1On,
+            accent = LedAmber,
+            modifier = Modifier
+                .weight(1f)
+                .testTag("manual_ch1_button"),
+            onClick = { onManualChannel(1) }
+        )
+        QuickToggleButton(
+            label = ch0Name,
+            active = lamps.lamp0On,
+            accent = LedCyan,
+            modifier = Modifier
+                .weight(1f)
+                .testTag("manual_ch0_button"),
+            onClick = { onManualChannel(0) }
+        )
+        QuickToggleButton(
+            label = "هر دو",
+            active = lamps.lamp0On && lamps.lamp1On,
+            accent = MaterialTheme.colorScheme.primary,
+            modifier = Modifier
+                .weight(0.85f)
+                .testTag("manual_both_button"),
+            onClick = onToggleBoth
+        )
+        OutlinedButton(
+            onClick = onStopAll,
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .testTag("stop_all_button"),
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, StatusOffline.copy(alpha = 0.65f)),
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = StatusOffline.copy(alpha = 0.1f),
+                contentColor = StatusOffline
+            ),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+        ) {
+            Icon(Icons.Default.Stop, contentDescription = "توقف کامل", modifier = Modifier.size(19.dp))
+        }
+    }
+}
+
+@Composable
+private fun StageQuickActionChip(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    expanded: Boolean,
+    accent: Color,
+    badgeText: String? = null,
+    showStatusDot: Boolean = false,
+    contentDescriptionText: String,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    val isHighlighted = expanded || !badgeText.isNullOrBlank()
+    val bgColor by animateColorAsState(
+        targetValue = when {
+            expanded -> accent.copy(alpha = 0.22f)
+            !badgeText.isNullOrBlank() -> accent.copy(alpha = 0.12f)
+            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+        },
+        animationSpec = tween(150),
+        label = "stageActionBg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            expanded -> accent.copy(alpha = 0.85f)
+            !badgeText.isNullOrBlank() -> accent.copy(alpha = 0.55f)
+            else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+        },
+        animationSpec = tween(150),
+        label = "stageActionBorder"
+    )
+    val tintColor by animateColorAsState(
+        targetValue = if (isHighlighted) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = tween(150),
+        label = "stageActionTint"
+    )
+
+    Box(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(99.dp))
+            .clickable(onClick = onClick)
+            .semantics { contentDescription = contentDescriptionText }
+            .testTag(testTag),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = RoundedCornerShape(99.dp),
+            color = bgColor,
+            border = BorderStroke(1.dp, borderColor)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = tintColor,
+                    modifier = Modifier.size(15.dp)
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = if (isHighlighted) FontWeight.Bold else FontWeight.Medium,
+                    color = if (isHighlighted) accent else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1
+                )
+                if (showStatusDot) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(accent)
+                    )
+                }
+                if (!badgeText.isNullOrBlank()) {
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        Text(
+                            text = badgeText,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = accent,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GlobalSpeedControlPanel(
+    speedMultiplier: Float,
+    onSpeedChange: (Float) -> Unit
+) {
+    val isCustomized = abs(speedMultiplier - 1.0f) >= 0.01f
+    val presets = remember { listOf(0.5f, 0.75f, 1.0f, 1.5f, 2.0f, 3.0f) }
+
+    CockpitCard(
+        accentGlow = if (isCustomized) LedAmber else null,
+        contentPadding = 13.dp
+    ) {
+        CockpitSectionTitle(
+            title = stringResource(R.string.speed_panel_title),
+            icon = Icons.Default.Speed,
+            tint = LedAmber,
+            trailing = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (isCustomized) {
+                        IconButton(
+                            onClick = { onSpeedChange(1.0f) },
+                            modifier = Modifier.testTag("speed_reset_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = stringResource(R.string.speed_reset_cd),
+                                tint = LedAmber,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(99.dp),
+                        color = if (isCustomized) LedAmber.copy(alpha = 0.2f)
+                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isCustomized) LedAmber.copy(alpha = 0.75f)
+                            else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+                        )
+                    ) {
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            Text(
+                                text = EffectSequenceItem.formatSpeedLabel(speedMultiplier),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = if (isCustomized) LedAmber else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    .testTag("global_speed_value")
+                            )
+                        }
+                    }
+                }
+            }
+        )
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Slider(
+                value = speedMultiplier.coerceIn(0.25f, 3.0f),
+                onValueChange = { raw ->
+                    val snapped = ((raw * 4f).roundToInt() / 4f).coerceIn(0.25f, 3.0f)
+                    if (abs(snapped - speedMultiplier) >= 0.01f) {
+                        onSpeedChange(snapped)
+                    }
+                },
+                valueRange = 0.25f..3.0f,
+                steps = 10,
+                colors = SliderDefaults.colors(
+                    thumbColor = LedAmber,
+                    activeTrackColor = LedAmber,
+                    inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant,
+                    activeTickColor = Color(0xFF1F1200).copy(alpha = 0.45f),
+                    inactiveTickColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("global_speed_slider")
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "${stringResource(R.string.speed_slow_label)} (0.25×)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "${stringResource(R.string.speed_normal_label)} (1×)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (!isCustomized) LedAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = if (!isCustomized) FontWeight.Bold else FontWeight.Normal
+                )
+                Text(
+                    text = "${stringResource(R.string.speed_fast_label)} (3×)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                presets.forEach { preset ->
+                    val selected = abs(speedMultiplier - preset) < 0.01f
+                    val label = EffectSequenceItem.formatSpeedLabel(preset)
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(99.dp))
+                            .clickable { onSpeedChange(preset) }
+                            .testTag("global_speed_preset_$label"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(99.dp),
+                            color = if (selected) LedAmber.copy(alpha = 0.22f)
+                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (selected) LedAmber.copy(alpha = 0.85f)
+                                else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                            )
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                ),
+                                color = if (selected) LedAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1008,14 +1382,16 @@ private fun EffectCard(
         effect.steps.sumOf { it.scaledDurationMs(speedMultiplier) }
     }
     val borderColor = if (isActive) accent else MaterialTheme.colorScheme.outline.copy(alpha = 0.75f)
-    val bgBrush = if (isActive) {
-        Brush.verticalGradient(
-            listOf(accent.copy(alpha = 0.20f), tokens.cardGlassBottom)
-        )
-    } else {
-        Brush.verticalGradient(
-            listOf(tokens.cardGlassTop, tokens.cardGlassBottom)
-        )
+    val bgBrush = remember(isActive, tokens.cardGlassTop, tokens.cardGlassBottom) {
+        if (isActive) {
+            Brush.verticalGradient(
+                listOf(accent.copy(alpha = 0.20f), tokens.cardGlassBottom)
+            )
+        } else {
+            Brush.verticalGradient(
+                listOf(tokens.cardGlassTop, tokens.cardGlassBottom)
+            )
+        }
     }
 
     Surface(

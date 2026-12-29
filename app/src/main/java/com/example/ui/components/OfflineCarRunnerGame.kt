@@ -124,7 +124,7 @@ internal class CarRunnerSimulation(
         const val GAME_OVER_COOLDOWN_SEC = 0.22f
     }
 
-    var phase: CarRunnerPhase = CarRunnerPhase.IDLE
+    var phase by mutableStateOf(CarRunnerPhase.IDLE)
         private set
 
     var carY: Float = 0f
@@ -155,7 +155,8 @@ internal class CarRunnerSimulation(
     private var nextObstacleId = 1
     private var spawnCooldown = 0.75f
     private var jumpBufferTimer = 0f
-    private var gameOverElapsed = 0f
+    internal var gameOverElapsed = 0f
+        private set
     var renderTick by mutableIntStateOf(0)
         private set
 
@@ -363,10 +364,17 @@ fun OfflineCarRunnerGame(
         sim.seedHighScore(savedHighScore)
     }
 
-    // Continuous 60fps frame loop while composable is on screen
-    LaunchedEffect(sim) {
+    // Run the 60fps frame loop only while actively playing or settling crash particles/cooldown;
+    // when idle or settled on Game Over, avoid burning 60fps UI frames while waiting on Wi-Fi.
+    val activePhase = sim.phase
+    LaunchedEffect(sim, activePhase) {
+        if (activePhase == CarRunnerPhase.IDLE) return@LaunchedEffect
         var lastNanos = 0L
-        while (true) {
+        while (
+            sim.phase == CarRunnerPhase.RUNNING ||
+            (sim.phase == CarRunnerPhase.GAME_OVER &&
+                (sim.particles.isNotEmpty() || sim.gameOverElapsed < CarRunnerSimulation.GAME_OVER_COOLDOWN_SEC))
+        ) {
             withFrameNanos { now ->
                 if (lastNanos != 0L) {
                     val dt = (now - lastNanos) / 1_000_000_000f
@@ -394,6 +402,15 @@ fun OfflineCarRunnerGame(
     }
 
     val interactionSource = remember { MutableInteractionSource() }
+    val cardBgBrush = remember(tokens.isDark) {
+        Brush.verticalGradient(
+            listOf(
+                if (tokens.isDark) Color(0xFF0B1322) else Color(0xFF10192A),
+                if (tokens.isDark) Color(0xFF060911) else Color(0xFF09101C)
+            )
+        )
+    }
+    val scratchPaths = remember { RunnerScratchPaths() }
 
     Surface(
         modifier = modifier
@@ -422,14 +439,7 @@ fun OfflineCarRunnerGame(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            if (tokens.isDark) Color(0xFF0B1322) else Color(0xFF10192A),
-                            if (tokens.isDark) Color(0xFF060911) else Color(0xFF09101C)
-                        )
-                    )
-                )
+                .background(cardBgBrush)
         ) {
             // Game Canvas forced LTR so driving direction matches standard runner flow
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -448,10 +458,7 @@ fun OfflineCarRunnerGame(
                     // Subtle horizon glow
                     drawRect(
                         brush = Brush.verticalGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                LedCyan.copy(alpha = 0.08f)
-                            ),
+                            colors = HorizonGlowColors,
                             startY = groundY - h * 0.34f,
                             endY = groundY
                         ),
@@ -480,7 +487,8 @@ fun OfflineCarRunnerGame(
                             obs = obs,
                             w = w,
                             groundY = groundY,
-                            trackHeight = trackHeight
+                            trackHeight = trackHeight,
+                            paths = scratchPaths
                         )
                     }
 
@@ -495,7 +503,8 @@ fun OfflineCarRunnerGame(
                         isCrashed = phase == CarRunnerPhase.GAME_OVER,
                         w = w,
                         groundY = groundY,
-                        trackHeight = trackHeight
+                        trackHeight = trackHeight,
+                        paths = scratchPaths
                     )
 
                     // Sparks / launch particles
@@ -671,17 +680,43 @@ fun OfflineCarRunnerGame(
     }
 }
 
+private class RunnerScratchPaths {
+    val conePath = Path()
+    val stripePath = Path()
+    val beamPath = Path()
+    val bodyPath = Path()
+    val glassPath = Path()
+}
+
+private val HorizonGlowColors = listOf(Color.Transparent, LedCyan.copy(alpha = 0.08f))
+private val HeadlightBeamColors = listOf(LedAmber.copy(alpha = 0.32f), Color.Transparent)
+private val CarBodyNormalColors = listOf(Color(0xFF253754), Color(0xFF131D30))
+private val CarBodyCrashedColors = listOf(Color(0xFF472530), Color(0xFF21131B))
+
+private val RunnerStars = listOf(
+    Triple(0.10f, 0.22f, 1.4f),
+    Triple(0.24f, 0.14f, 1.1f),
+    Triple(0.39f, 0.29f, 1.6f),
+    Triple(0.54f, 0.18f, 1.2f),
+    Triple(0.68f, 0.26f, 1.5f),
+    Triple(0.83f, 0.15f, 1.2f),
+    Triple(0.94f, 0.31f, 1.4f)
+)
+
+private val RunnerSkylineBuildings = listOf(
+    0.04f to 0.16f,
+    0.13f to 0.24f,
+    0.21f to 0.13f,
+    0.33f to 0.20f,
+    0.46f to 0.15f,
+    0.58f to 0.25f,
+    0.69f to 0.14f,
+    0.79f to 0.21f,
+    0.91f to 0.17f
+)
+
 private fun DrawScope.drawStars(w: Float, h: Float, parallax: Float) {
-    val stars = listOf(
-        Triple(0.10f, 0.22f, 1.4f),
-        Triple(0.24f, 0.14f, 1.1f),
-        Triple(0.39f, 0.29f, 1.6f),
-        Triple(0.54f, 0.18f, 1.2f),
-        Triple(0.68f, 0.26f, 1.5f),
-        Triple(0.83f, 0.15f, 1.2f),
-        Triple(0.94f, 0.31f, 1.4f)
-    )
-    stars.forEachIndexed { idx, (sx, sy, r) ->
+    RunnerStars.forEachIndexed { idx, (sx, sy, r) ->
         val shiftedX = ((sx - parallax * 0.45f) % 1f + 1f) % 1f
         val alpha = if (idx % 2 == 0) 0.42f else 0.24f
         drawCircle(
@@ -694,19 +729,8 @@ private fun DrawScope.drawStars(w: Float, h: Float, parallax: Float) {
 }
 
 private fun DrawScope.drawSkyline(w: Float, groundY: Float, parallax: Float) {
-    val buildings = listOf(
-        0.04f to 0.16f,
-        0.13f to 0.24f,
-        0.21f to 0.13f,
-        0.33f to 0.20f,
-        0.46f to 0.15f,
-        0.58f to 0.25f,
-        0.69f to 0.14f,
-        0.79f to 0.21f,
-        0.91f to 0.17f
-    )
     val bWidth = w * 0.065f
-    buildings.forEach { (bx, bhNorm) ->
+    RunnerSkylineBuildings.forEach { (bx, bhNorm) ->
         val xPos = (((bx - parallax) % 1.15f + 1.15f) % 1.15f - 0.075f) * w
         val bh = groundY * bhNorm
         drawRoundRect(
@@ -758,7 +782,8 @@ private fun DrawScope.drawObstacle(
     obs: RunnerObstacle,
     w: Float,
     groundY: Float,
-    trackHeight: Float
+    trackHeight: Float,
+    paths: RunnerScratchPaths
 ) {
     val obsW = obs.kind.normWidth * w
     val obsH = obs.kind.normHeight * trackHeight
@@ -766,11 +791,11 @@ private fun DrawScope.drawObstacle(
     val top = groundY - obsH
 
     when (obs.kind) {
-        ObstacleKind.SINGLE_CONE -> drawTrafficCone(left, top, obsW, obsH)
+        ObstacleKind.SINGLE_CONE -> drawTrafficCone(left, top, obsW, obsH, paths)
         ObstacleKind.DOUBLE_CONE -> {
             val singleW = obsW * 0.47f
-            drawTrafficCone(left, top, singleW, obsH)
-            drawTrafficCone(left + obsW - singleW, top + obsH * 0.08f, singleW, obsH * 0.92f)
+            drawTrafficCone(left, top, singleW, obsH, paths)
+            drawTrafficCone(left + obsW - singleW, top + obsH * 0.08f, singleW, obsH * 0.92f, paths)
         }
 
         ObstacleKind.BARRIER -> {
@@ -850,7 +875,8 @@ private fun DrawScope.drawTrafficCone(
     left: Float,
     top: Float,
     coneW: Float,
-    coneH: Float
+    coneH: Float,
+    paths: RunnerScratchPaths
 ) {
     // Base
     drawRoundRect(
@@ -860,7 +886,8 @@ private fun DrawScope.drawTrafficCone(
         cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
     )
     // Cone body
-    val conePath = Path().apply {
+    val conePath = paths.conePath.apply {
+        reset()
         moveTo(left + coneW * 0.36f, top)
         lineTo(left + coneW * 0.64f, top)
         lineTo(left + coneW * 0.86f, top + coneH - 3.dp.toPx())
@@ -869,7 +896,8 @@ private fun DrawScope.drawTrafficCone(
     }
     drawPath(conePath, color = LedAmberDeepCompat)
     // Reflective white/cyan stripe
-    val stripePath = Path().apply {
+    val stripePath = paths.stripePath.apply {
+        reset()
         moveTo(left + coneW * 0.29f, top + coneH * 0.38f)
         lineTo(left + coneW * 0.71f, top + coneH * 0.38f)
         lineTo(left + coneW * 0.76f, top + coneH * 0.58f)
@@ -891,7 +919,8 @@ private fun DrawScope.drawPlayerCar(
     isCrashed: Boolean,
     w: Float,
     groundY: Float,
-    trackHeight: Float
+    trackHeight: Float,
+    paths: RunnerScratchPaths
 ) {
     val carW = carWidthNorm * w
     val carH = carHeightNorm * trackHeight
@@ -922,7 +951,8 @@ private fun DrawScope.drawPlayerCar(
     ) {
         // Headlight cone ahead of car
         if (!isCrashed) {
-            val beamPath = Path().apply {
+            val beamPath = paths.beamPath.apply {
+                reset()
                 moveTo(left + carW * 0.96f, top + carH * 0.48f)
                 lineTo(left + carW * 1.72f, top + carH * 0.26f)
                 lineTo(left + carW * 1.72f, bottom - carH * 0.08f)
@@ -932,10 +962,7 @@ private fun DrawScope.drawPlayerCar(
             drawPath(
                 path = beamPath,
                 brush = Brush.horizontalGradient(
-                    colors = listOf(
-                        LedAmber.copy(alpha = 0.32f),
-                        Color.Transparent
-                    ),
+                    colors = HeadlightBeamColors,
                     startX = left + carW * 0.95f,
                     endX = left + carW * 1.72f
                 )
@@ -945,7 +972,8 @@ private fun DrawScope.drawPlayerCar(
         // Main sporty car body silhouette
         val wheelRadius = (carH * 0.23f).coerceAtLeast(4.5.dp.toPx())
         val chassisBottom = bottom - wheelRadius * 0.62f
-        val bodyPath = Path().apply {
+        val bodyPath = paths.bodyPath.apply {
+            reset()
             moveTo(left + carW * 0.04f, chassisBottom)
             lineTo(left + carW * 0.02f, top + carH * 0.42f) // rear bumper
             lineTo(left + carW * 0.16f, top + carH * 0.34f) // rear deck
@@ -959,11 +987,7 @@ private fun DrawScope.drawPlayerCar(
         drawPath(
             path = bodyPath,
             brush = Brush.verticalGradient(
-                colors = if (isCrashed) {
-                    listOf(Color(0xFF472530), Color(0xFF21131B))
-                } else {
-                    listOf(Color(0xFF253754), Color(0xFF131D30))
-                },
+                colors = if (isCrashed) CarBodyCrashedColors else CarBodyNormalColors,
                 startY = top,
                 endY = chassisBottom
             )
@@ -979,7 +1003,8 @@ private fun DrawScope.drawPlayerCar(
         )
 
         // Cabin windshield & side window
-        val glassPath = Path().apply {
+        val glassPath = paths.glassPath.apply {
+            reset()
             moveTo(left + carW * 0.34f, top + carH * 0.13f)
             lineTo(left + carW * 0.60f, top + carH * 0.13f)
             lineTo(left + carW * 0.73f, top + carH * 0.36f)

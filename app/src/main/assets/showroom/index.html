@@ -50,12 +50,12 @@ const stage = document.getElementById('stage');
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
 let isCompactMode = true;
 function getTargetDpr(w, h) {
-  const raw = Math.min(window.devicePixelRatio || 1, 2.5);
+  const raw = Math.min(window.devicePixelRatio || 1, 2.2);
   const vw = Math.max(1, w || stage.clientWidth || 360);
   const vh = Math.max(1, h || stage.clientHeight || 280);
-  const maxDpr = isCompactMode ? Math.min(raw, 2.0) : Math.min(raw, 1.85);
-  // Keep a crisp, GPU-safe pixel budget so compact cards hit full sharpness without slowing down tablets/high-res phones
-  const maxPixels = isCompactMode ? 720000 : 1650000;
+  const maxDpr = isCompactMode ? Math.min(raw, 1.65) : Math.min(raw, 1.75);
+  // Keep a crisp, GPU-safe pixel budget so compact cards stay fluid without saturating mobile tile memory
+  const maxPixels = isCompactMode ? 520000 : 1200000;
   const budgetDpr = Math.sqrt(maxPixels / (vw * vh));
   return Math.max(1.0, Math.min(maxDpr, budgetDpr));
 }
@@ -134,21 +134,15 @@ let composer = null, bloomPass = null, outputPass = null, useBloom = false, base
     const hasFloatBuf = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
     let rtType = hasFloatBuf ? THREE.HalfFloatType : THREE.UnsignedByteType;
 
-    // Enable hardware MSAA on EffectComposer's render target (eliminates jagged door/hood panel lines in Night & Sunset!)
+    // Enable 2x hardware MSAA on EffectComposer's render target (paired with FXAA in outputPass for crisp edges at half the bandwidth of 4x MSAA)
     if (isWebGL2 && typeof THREE.WebGLMultisampleRenderTarget === 'function') {
-      const maxS = Math.min(4, gl.getParameter(gl.MAX_SAMPLES) || 0);
-      if (hasFloatBuf && probeMultisample(gl, gl.RGBA16F, maxS)) {
+      const maxS = Math.min(2, gl.getParameter(gl.MAX_SAMPLES) || 0);
+      if (hasFloatBuf && maxS >= 2 && probeMultisample(gl, gl.RGBA16F, maxS)) {
         rtType = THREE.HalfFloatType;
         msaaSamples = maxS;
-      } else if (hasFloatBuf && maxS >= 2 && probeMultisample(gl, gl.RGBA16F, 2)) {
-        rtType = THREE.HalfFloatType;
-        msaaSamples = 2;
-      } else if (probeMultisample(gl, gl.RGBA8, maxS)) {
+      } else if (maxS >= 2 && probeMultisample(gl, gl.RGBA8, maxS)) {
         rtType = THREE.UnsignedByteType;
         msaaSamples = maxS;
-      } else if (maxS >= 2 && probeMultisample(gl, gl.RGBA8, 2)) {
-        rtType = THREE.UnsignedByteType;
-        msaaSamples = 2;
       }
     }
 
@@ -255,10 +249,11 @@ let composer = null, bloomPass = null, outputPass = null, useBloom = false, base
 // 2. PROCEDURAL SHOWROOM ENVIRONMENTS (NIGHT / SUNSET / DAY)
 // ============================================================================
 const envCache = {};
+let _pmremGen = null;
 function makeEnvMap(mode) {
   if (envCache[mode]) return envCache[mode];
   const env = new THREE.Scene();
-  const g = new THREE.SphereGeometry(55, 24, 16);
+  const g = new THREE.SphereGeometry(55, 20, 14);
   const col = [], pos = g.attributes.position;
   const pal = mode === 'night'
     ? { top: '#03050a', hor: '#090f1a', bot: '#020306', strips: null }
@@ -300,10 +295,11 @@ function makeEnvMap(mode) {
     env.add(moonHaze);
   }
 
-  const pm = new THREE.PMREMGenerator(renderer);
-  pm.compileEquirectangularShader();
-  const tex = pm.fromScene(env, mode === 'night' ? 0.08 : 0.035).texture;
-  pm.dispose();
+  if (!_pmremGen) {
+    _pmremGen = new THREE.PMREMGenerator(renderer);
+    _pmremGen.compileEquirectangularShader();
+  }
+  const tex = _pmremGen.fromScene(env, mode === 'night' ? 0.08 : 0.035).texture;
   envCache[mode] = tex;
   return tex;
 }
@@ -543,6 +539,8 @@ const groundLightMat = new THREE.ShaderMaterial({
     uRevR:    { value: new THREE.Vector2(-0.52, -2.48) },
     uSigFL:   { value: new THREE.Vector2( 0.80,  2.26) },
     uSigFR:   { value: new THREE.Vector2(-0.80,  2.26) },
+    uSigML:   { value: new THREE.Vector2( 0.98,  1.15) },
+    uSigMR:   { value: new THREE.Vector2(-0.98,  1.15) },
     uSigRL:   { value: new THREE.Vector2( 0.76, -2.42) },
     uSigRR:   { value: new THREE.Vector2(-0.76, -2.42) },
     uSigCol:  { value: new THREE.Color(1.0, 0.84, 0.02) },
@@ -552,8 +550,12 @@ const groundLightMat = new THREE.ShaderMaterial({
     uLvTail:  { value: 0.0 },
     uLvBrake: { value: 0.0 },
     uLvRev:   { value: 0.0 },
-    uLvSigL:  { value: 0.0 },
-    uLvSigR:  { value: 0.0 },
+    uLvSigFL: { value: 0.0 },
+    uLvSigFR: { value: 0.0 },
+    uLvSigML: { value: 0.0 },
+    uLvSigMR: { value: 0.0 },
+    uLvSigRL: { value: 0.0 },
+    uLvSigRR: { value: 0.0 },
     uEnvMult: { value: 1.0 }
   },
   vertexShader: `
@@ -565,9 +567,9 @@ const groundLightMat = new THREE.ShaderMaterial({
     }
   `,
   fragmentShader: `
-    uniform vec2 uCarHalf, uLowL, uLowR, uHighL, uHighR, uFogL, uFogR, uTailL, uTailR, uRevL, uRevR, uSigFL, uSigFR, uSigRL, uSigRR;
+    uniform vec2 uCarHalf, uLowL, uLowR, uHighL, uHighR, uFogL, uFogR, uTailL, uTailR, uRevL, uRevR, uSigFL, uSigFR, uSigML, uSigMR, uSigRL, uSigRR;
     uniform vec3 uSigCol;
-    uniform float uLvLow, uLvHigh, uLvFog, uLvTail, uLvBrake, uLvRev, uLvSigL, uLvSigR, uEnvMult;
+    uniform float uLvLow, uLvHigh, uLvFog, uLvTail, uLvBrake, uLvRev, uLvSigFL, uLvSigFR, uLvSigML, uLvSigMR, uLvSigRL, uLvSigRR, uEnvMult;
     varying vec3 vWPos;
 
     float fwdBeam(vec2 p, vec2 src, float baseW, float spread, float maxLen, float asym) {
@@ -641,15 +643,29 @@ const groundLightMat = new THREE.ShaderMaterial({
         float rR = rearPool(p, uRevR, 0.22, 0.52, 4.4);
         col += vec3(0.92, 0.96, 1.0) * (rL + rR) * uLvRev * 0.32;
       }
-      if (uLvSigL > 0.005) {
+      if (uLvSigFL > 0.005) {
         float sF = cornerBounce(p, uSigFL, normalize(vec2(0.55, 0.83)), 2.2);
-        float sR = cornerBounce(p, uSigRL, normalize(vec2(0.45, -0.89)), 2.0);
-        col += uSigCol * (sF + sR * 0.85) * uLvSigL * 0.36;
+        col += uSigCol * sF * uLvSigFL * 0.36;
       }
-      if (uLvSigR > 0.005) {
+      if (uLvSigFR > 0.005) {
         float sF = cornerBounce(p, uSigFR, normalize(vec2(-0.55, 0.83)), 2.2);
+        col += uSigCol * sF * uLvSigFR * 0.36;
+      }
+      if (uLvSigML > 0.005) {
+        float sM = cornerBounce(p, uSigML, normalize(vec2(1.0, 0.0)), 1.55);
+        col += uSigCol * sM * uLvSigML * 0.24;
+      }
+      if (uLvSigMR > 0.005) {
+        float sM = cornerBounce(p, uSigMR, normalize(vec2(-1.0, 0.0)), 1.55);
+        col += uSigCol * sM * uLvSigMR * 0.24;
+      }
+      if (uLvSigRL > 0.005) {
+        float sR = cornerBounce(p, uSigRL, normalize(vec2(0.45, -0.89)), 2.0);
+        col += uSigCol * sR * 0.85 * uLvSigRL * 0.36;
+      }
+      if (uLvSigRR > 0.005) {
         float sR = cornerBounce(p, uSigRR, normalize(vec2(-0.45, -0.89)), 2.0);
-        col += uSigCol * (sF + sR * 0.85) * uLvSigR * 0.36;
+        col += uSigCol * sR * 0.85 * uLvSigRR * 0.36;
       }
 
       col *= outsideCar * edgeFade * uEnvMult;
@@ -1380,7 +1396,28 @@ function subsetByRanges(geo, ranges) {
   return subsetByTris(geo, tris);
 }
 
-function subsetByPredicate(mesh, fn, sideFilter, clipAbsX, clipUV, excludeSet) {
+function sigPosFromZ(z) {
+  return z >= 1.75 ? 'front' : (z <= -1.50 ? 'rear' : 'fender');
+}
+
+function splitTrisBySigPos(mesh, tris) {
+  const geo = mesh.geometry, p = geo.attributes.position, ix = geo.index;
+  const mw = mesh.matrixWorld;
+  const v0 = new THREE.Vector3(), v1 = new THREE.Vector3(), v2 = new THREE.Vector3();
+  const groups = { front: [], fender: [], rear: [] };
+  for (let i = 0; i < tris.length; i++) {
+    const t = tris[i];
+    const i0 = ix.getX(t * 3), i1 = ix.getX(t * 3 + 1), i2 = ix.getX(t * 3 + 2);
+    v0.fromBufferAttribute(p, i0).applyMatrix4(mw);
+    v1.fromBufferAttribute(p, i1).applyMatrix4(mw);
+    v2.fromBufferAttribute(p, i2).applyMatrix4(mw);
+    const cz = (v0.z + v1.z + v2.z) / 3;
+    groups[sigPosFromZ(cz)].push(t);
+  }
+  return groups;
+}
+
+function subsetByPredicate(mesh, fn, sideFilter, clipAbsX, clipUV, excludeSet, posFilter) {
   const geo = mesh.geometry, p = geo.attributes.position, uv = geo.attributes.uv, ix = geo.index;
   const count = ix ? ix.count / 3 : p.count / 3;
   const v0 = new THREE.Vector3(), v1 = new THREE.Vector3(), v2 = new THREE.Vector3();
@@ -1401,6 +1438,7 @@ function subsetByPredicate(mesh, fn, sideFilter, clipAbsX, clipUV, excludeSet) {
     const cz = (v0.z + v1.z + v2.z) / 3;
     if (sideFilter === 'L' && cx <= 0) continue;
     if (sideFilter === 'R' && cx >= 0) continue;
+    if (posFilter && sigPosFromZ(cz) !== posFilter) continue;
     const u0 = uv ? uv.getX(i0) : 0, v0t = uv ? uv.getY(i0) : 0;
     const u1 = uv ? uv.getX(i1) : 0, v1t = uv ? uv.getY(i1) : 0;
     const u2 = uv ? uv.getX(i2) : 0, v2t = uv ? uv.getY(i2) : 0;
@@ -1467,6 +1505,110 @@ function subsetByPredicate(mesh, fn, sideFilter, clipAbsX, clipUV, excludeSet) {
   g.setAttribute('position', new THREE.BufferAttribute(out, 3));
   if (outUV) g.setAttribute('uv', new THREE.BufferAttribute(outUV, 2));
   return g;
+}
+
+function buildSigOverlayGeos(mesh, r, excludeSet) {
+  const geo = mesh.geometry, p = geo.attributes.position, uv = geo.attributes.uv, ix = geo.index;
+  const count = ix ? ix.count / 3 : p.count / 3;
+  const v0 = new THREE.Vector3(), v1 = new THREE.Vector3(), v2 = new THREE.Vector3();
+  const e1 = new THREE.Vector3(), e2 = new THREE.Vector3(), nrm = new THREE.Vector3();
+  const mw = mesh.matrixWorld;
+  const doClip = !!(r.clipAbsX || r.clipUV);
+  const buckets = {
+    front_L:  { tris: [], pos: [], uv: [] },
+    front_R:  { tris: [], pos: [], uv: [] },
+    fender_L: { tris: [], pos: [], uv: [] },
+    fender_R: { tris: [], pos: [], uv: [] },
+    rear_L:   { tris: [], pos: [], uv: [] },
+    rear_R:   { tris: [], pos: [], uv: [] }
+  };
+  for (let t = 0; t < count; t++) {
+    if (excludeSet && excludeSet.has(t)) continue;
+    const i0 = ix ? ix.getX(t * 3) : t * 3;
+    const i1 = ix ? ix.getX(t * 3 + 1) : t * 3 + 1;
+    const i2 = ix ? ix.getX(t * 3 + 2) : t * 3 + 2;
+    v0.fromBufferAttribute(p, i0).applyMatrix4(mw);
+    v1.fromBufferAttribute(p, i1).applyMatrix4(mw);
+    v2.fromBufferAttribute(p, i2).applyMatrix4(mw);
+    const cx = (v0.x + v1.x + v2.x) / 3;
+    if (cx === 0) continue;
+    const cy = (v0.y + v1.y + v2.y) / 3;
+    const cz = (v0.z + v1.z + v2.z) / 3;
+    const u0 = uv ? uv.getX(i0) : 0, v0t = uv ? uv.getY(i0) : 0;
+    const u1 = uv ? uv.getX(i1) : 0, v1t = uv ? uv.getY(i1) : 0;
+    const u2 = uv ? uv.getX(i2) : 0, v2t = uv ? uv.getY(i2) : 0;
+    const cu = (u0 + u1 + u2) / 3;
+    const cv = (v0t + v1t + v2t) / 3;
+    e1.subVectors(v1, v0);
+    e2.subVectors(v2, v0);
+    nrm.crossVectors(e1, e2);
+    const nl = nrm.length();
+    if (nl > 1e-12) nrm.multiplyScalar(1 / nl);
+    if (r.fn && !r.fn(cx, cy, cz, cu, cv, nrm.x, nrm.y, nrm.z)) continue;
+    const b = buckets[sigPosFromZ(cz) + (cx > 0 ? '_L' : '_R')];
+    if (!doClip) {
+      b.tris.push(t);
+    } else {
+      let poly = [
+        { wx: v0.x, lx: p.getX(i0), ly: p.getY(i0), lz: p.getZ(i0), u: u0, v: v0t },
+        { wx: v1.x, lx: p.getX(i1), ly: p.getY(i1), lz: p.getZ(i1), u: u1, v: v1t },
+        { wx: v2.x, lx: p.getX(i2), ly: p.getY(i2), lz: p.getZ(i2), u: u2, v: v2t }
+      ];
+      if (r.clipAbsX) {
+        const [minAx, maxAx] = r.clipAbsX;
+        const sgn = cx >= 0 ? 1 : -1;
+        if (minAx != null && minAx > 0) poly = clipPolyPlane(poly, pt => sgn * pt.wx - minAx);
+        if (maxAx != null) poly = clipPolyPlane(poly, pt => maxAx - sgn * pt.wx);
+      }
+      if (r.clipUV && poly.length) {
+        const [uMin, uMax, vMin, vMax] = r.clipUV;
+        if (uMin != null) poly = clipPolyPlane(poly, pt => pt.u - uMin);
+        if (uMax != null) poly = clipPolyPlane(poly, pt => uMax - pt.u);
+        if (vMin != null) poly = clipPolyPlane(poly, pt => pt.v - vMin);
+        if (vMax != null) poly = clipPolyPlane(poly, pt => vMax - pt.v);
+      }
+      for (let k = 1; k + 1 < poly.length; k++) {
+        const a = poly[0], bp = poly[k], c = poly[k + 1];
+        b.pos.push(a.lx, a.ly, a.lz, bp.lx, bp.ly, bp.lz, c.lx, c.ly, c.lz);
+        if (uv) b.uv.push(a.u, a.v, bp.u, bp.v, c.u, c.v);
+      }
+    }
+  }
+  const res = {};
+  Object.keys(buckets).forEach(k => {
+    const b = buckets[k];
+    if (doClip) {
+      if (!b.pos.length) { res[k] = null; return; }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(b.pos), 3));
+      if (uv) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(b.uv), 2));
+      res[k] = g;
+    } else if (!b.tris.length) {
+      res[k] = null;
+    } else if (ix) {
+      res[k] = subsetByTris(geo, b.tris);
+    } else {
+      const out = new Float32Array(b.tris.length * 9);
+      const outUV = uv ? new Float32Array(b.tris.length * 6) : null;
+      for (let i = 0; i < b.tris.length; i++) {
+        const t = b.tris[i];
+        for (let m = 0; m < 3; m++) {
+          out[i * 9 + m * 3]     = p.getX(t * 3 + m);
+          out[i * 9 + m * 3 + 1] = p.getY(t * 3 + m);
+          out[i * 9 + m * 3 + 2] = p.getZ(t * 3 + m);
+          if (outUV) {
+            outUV[i * 6 + m * 2]     = uv.getX(t * 3 + m);
+            outUV[i * 6 + m * 2 + 1] = uv.getY(t * 3 + m);
+          }
+        }
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(out, 3));
+      if (outUV) g.setAttribute('uv', new THREE.BufferAttribute(outUV, 2));
+      res[k] = g;
+    }
+  });
+  return res;
 }
 
 // Builds authentic Peugeot Pars factory crystal-top / ruby-bottom taillight albedo texture
@@ -1762,7 +1904,11 @@ function applySignalColorToRig(rig) {
   const isWhite = state.signalColor === 'white';
   const tex = isWhite ? GLOW_TEX.whiteSig : GLOW_TEX.amber;
   const sigCol = isWhite ? 0xeef6ff : 0xffd400;
-  [rig.flares.sigL, rig.flares.sigR].forEach(list => {
+  [
+    rig.flares.sigFrontL, rig.flares.sigFrontR,
+    rig.flares.sigFenderL, rig.flares.sigFenderR,
+    rig.flares.sigRearL, rig.flares.sigRearR
+  ].forEach(list => {
     for (let i = 0; i < list.length; i++) {
       if (list[i].mat.map !== tex) {
         list[i].mat.map = tex;
@@ -1770,7 +1916,11 @@ function applySignalColorToRig(rig) {
       }
     }
   });
-  [rig.bulbMats.sigL, rig.bulbMats.sigR].forEach(bm => {
+  [
+    rig.bulbMats.sigFrontL, rig.bulbMats.sigFrontR,
+    rig.bulbMats.sigFenderL, rig.bulbMats.sigFenderR,
+    rig.bulbMats.sigRearL, rig.bulbMats.sigRearR
+  ].forEach(bm => {
     bm.uniforms.uCore.value.setHex(isWhite ? 0xffffff : 0xfff7a8);
     bm.uniforms.uRim.value.setHex(isWhite ? 0xcce4ff : 0xffcc00);
   });
@@ -2107,18 +2257,22 @@ function prepare(key, gltf) {
   const hasSeparateBrake = !!(cfg.zones && cfg.zones.brake && cfg.zones.brake.length);
   const parsOpt = key === 'pars' ? _parsTailOptics : null;
   const lMats = {
-    sigL:     makeAdditiveOverlayMat(0xff8c00),
-    sigR:     makeAdditiveOverlayMat(0xff8c00),
-    rearSigL: parsOpt ? makeAdditiveOverlayMat(0xff8c00, parsOpt.sig) : null,
-    rearSigR: parsOpt ? makeAdditiveOverlayMat(0xff8c00, parsOpt.sig) : null,
-    low:      makeAdditiveOverlayMat(0xe8f4ff),
-    high:     makeAdditiveOverlayMat(0xffffff),
-    drl:      makeAdditiveOverlayMat(0xdff4ff),
-    fog:      makeAdditiveOverlayMat(0xffe7b8),
-    tail:     makeAdditiveOverlayMat(0xff1418, parsOpt ? parsOpt.tail : null),
-    brake:    makeAdditiveOverlayMat(0xff0d14, parsOpt ? parsOpt.brake : null),
-    brake3:   makeAdditiveOverlayMat(0xff0a10),
-    rev:      makeAdditiveOverlayMat(0xf4f8ff, parsOpt ? parsOpt.rev : null)
+    sigFrontL:  makeAdditiveOverlayMat(0xff8c00),
+    sigFrontR:  makeAdditiveOverlayMat(0xff8c00),
+    sigFenderL: makeAdditiveOverlayMat(0xff8c00),
+    sigFenderR: makeAdditiveOverlayMat(0xff8c00),
+    sigRearL:   makeAdditiveOverlayMat(0xff8c00),
+    sigRearR:   makeAdditiveOverlayMat(0xff8c00),
+    rearSigL:   parsOpt ? makeAdditiveOverlayMat(0xff8c00, parsOpt.sig) : null,
+    rearSigR:   parsOpt ? makeAdditiveOverlayMat(0xff8c00, parsOpt.sig) : null,
+    low:        makeAdditiveOverlayMat(0xe8f4ff),
+    high:       makeAdditiveOverlayMat(0xffffff),
+    drl:        makeAdditiveOverlayMat(0xdff4ff),
+    fog:        makeAdditiveOverlayMat(0xffe7b8),
+    tail:       makeAdditiveOverlayMat(0xff1418, parsOpt ? parsOpt.tail : null),
+    brake:      makeAdditiveOverlayMat(0xff0d14, parsOpt ? parsOpt.brake : null),
+    brake3:     makeAdditiveOverlayMat(0xff0a10),
+    rev:        makeAdditiveOverlayMat(0xf4f8ff, parsOpt ? parsOpt.rev : null)
   };
 
   // Build emissive geometry overlays on car meshes (FrontSide only — never shines through back!)
@@ -2141,12 +2295,22 @@ function prepare(key, gltf) {
   origMeshes.forEach(o => {
     const mName = Array.isArray(o.material) ? '' : (o.material.name || '');
 
-    // 1. Indexed turn signals (front/side/rear lenses)
+    // 1. Indexed turn signals (split by world Z into front / fender / rear lenses)
     if (o.geometry.index) {
       cfg.sig.forEach(s => {
         if (mName !== s.mat || o.geometry.index.count / 3 !== s.n) return;
-        if (s.L.length) addOverlay(o, subsetByTris(o.geometry, s.L), lMats.sigL);
-        if (s.R.length) addOverlay(o, subsetByTris(o.geometry, s.R), lMats.sigR);
+        if (s.L.length) {
+          const gL = splitTrisBySigPos(o, s.L);
+          if (gL.front.length)  addOverlay(o, subsetByTris(o.geometry, gL.front),  lMats.sigFrontL);
+          if (gL.fender.length) addOverlay(o, subsetByTris(o.geometry, gL.fender), lMats.sigFenderL);
+          if (gL.rear.length)   addOverlay(o, subsetByTris(o.geometry, gL.rear),   lMats.sigRearL);
+        }
+        if (s.R.length) {
+          const gR = splitTrisBySigPos(o, s.R);
+          if (gR.front.length)  addOverlay(o, subsetByTris(o.geometry, gR.front),  lMats.sigFrontR);
+          if (gR.fender.length) addOverlay(o, subsetByTris(o.geometry, gR.fender), lMats.sigFenderR);
+          if (gR.rear.length)   addOverlay(o, subsetByTris(o.geometry, gR.rear),   lMats.sigRearR);
+        }
       });
     }
 
@@ -2170,10 +2334,13 @@ function prepare(key, gltf) {
       (Z[sk] || []).forEach(r => {
         if (!matchRule(r)) return;
         const exSet = r.excludeTris ? (r._exSet || (r._exSet = new Set(r.excludeTris))) : null;
-        const matL = (r.rearOptic && lMats.rearSigL) ? lMats.rearSigL : lMats.sigL;
-        const matR = (r.rearOptic && lMats.rearSigR) ? lMats.rearSigR : lMats.sigR;
-        addOverlay(o, subsetByPredicate(o, r.fn, 'L', r.clipAbsX, r.clipUV, exSet), matL);
-        addOverlay(o, subsetByPredicate(o, r.fn, 'R', r.clipAbsX, r.clipUV, exSet), matR);
+        const geos = buildSigOverlayGeos(o, r, exSet);
+        addOverlay(o, geos.front_L,  lMats.sigFrontL);
+        addOverlay(o, geos.front_R,  lMats.sigFrontR);
+        addOverlay(o, geos.fender_L, lMats.sigFenderL);
+        addOverlay(o, geos.fender_R, lMats.sigFenderR);
+        addOverlay(o, geos.rear_L,   (r.rearOptic && lMats.rearSigL) ? lMats.rearSigL : lMats.sigRearL);
+        addOverlay(o, geos.rear_R,   (r.rearOptic && lMats.rearSigR) ? lMats.rearSigR : lMats.sigRearR);
       });
     });
   });
@@ -2353,14 +2520,18 @@ function prepare(key, gltf) {
 
   // Physically recessed 3D incandescent / xenon / LED emitter cores INSIDE each reflector cup!
   const bulbMats = {
-    low:   makeBulbCoreMat(0xffffff, 0xcce4ff),
-    high:  makeBulbCoreMat(0xffffff, 0xb8dcff),
-    fog:   makeBulbCoreMat(0xfff8e6, 0xffd27a),
-    tail:  makeBulbCoreMat(0xff8088, 0xff0d14),
-    brake: makeBulbCoreMat(0xffb0b6, 0xff0a12),
-    rev:   makeBulbCoreMat(0xffffff, 0xd8e8ff),
-    sigL:  makeBulbCoreMat(0xfff0b0, 0xff7800),
-    sigR:  makeBulbCoreMat(0xfff0b0, 0xff7800)
+    low:        makeBulbCoreMat(0xffffff, 0xcce4ff),
+    high:       makeBulbCoreMat(0xffffff, 0xb8dcff),
+    fog:        makeBulbCoreMat(0xfff8e6, 0xffd27a),
+    tail:       makeBulbCoreMat(0xff8088, 0xff0d14),
+    brake:      makeBulbCoreMat(0xffb0b6, 0xff0a12),
+    rev:        makeBulbCoreMat(0xffffff, 0xd8e8ff),
+    sigFrontL:  makeBulbCoreMat(0xfff0b0, 0xff7800),
+    sigFrontR:  makeBulbCoreMat(0xfff0b0, 0xff7800),
+    sigFenderL: makeBulbCoreMat(0xfff0b0, 0xff7800),
+    sigFenderR: makeBulbCoreMat(0xfff0b0, 0xff7800),
+    sigRearL:   makeBulbCoreMat(0xfff0b0, 0xff7800),
+    sigRearR:   makeBulbCoreMat(0xfff0b0, 0xff7800)
   };
   const B = cfg.bulbs || {};
   (B.low   || []).forEach(p => addBulbMesh(rigRoot, p, 0.042, 0.038, 0.026, bulbMats.low));
@@ -2369,11 +2540,22 @@ function prepare(key, gltf) {
   (B.tail  || []).forEach(p => addBulbMesh(rigRoot, p, 0.038, 0.028, 0.020, bulbMats.tail));
   (B.brake || []).forEach(p => addBulbMesh(rigRoot, p, 0.044, 0.032, 0.022, bulbMats.brake));
   (B.rev   || []).forEach(p => addBulbMesh(rigRoot, p, 0.034, 0.024, 0.018, bulbMats.rev));
-  (B.sigL  || []).forEach(p => addBulbMesh(rigRoot, p, 0.034, 0.028, 0.022, bulbMats.sigL));
-  (B.sigR  || []).forEach(p => addBulbMesh(rigRoot, p, 0.034, 0.028, 0.022, bulbMats.sigR));
+  (B.sigL  || []).forEach(p => {
+    const pk = sigPosFromZ(p[2]);
+    const mat = pk === 'front' ? bulbMats.sigFrontL : (pk === 'rear' ? bulbMats.sigRearL : bulbMats.sigFenderL);
+    addBulbMesh(rigRoot, p, 0.034, 0.028, 0.022, mat);
+  });
+  (B.sigR  || []).forEach(p => {
+    const pk = sigPosFromZ(p[2]);
+    const mat = pk === 'front' ? bulbMats.sigFrontR : (pk === 'rear' ? bulbMats.sigRearR : bulbMats.sigFenderR);
+    addBulbMesh(rigRoot, p, 0.034, 0.028, 0.022, mat);
+  });
 
   // Tight, localized, raycast-occluded optical lens flares right at glass exit face (never floating on body!)
-  const flares = { low: [], high: [], drl: [], fog: [], tail: [], brake: [], brake3: [], rev: [], sigL: [], sigR: [] };
+  const flares = {
+    low: [], high: [], drl: [], fog: [], tail: [], brake: [], brake3: [], rev: [],
+    sigFrontL: [], sigFrontR: [], sigFenderL: [], sigFenderR: [], sigRearL: [], sigRearR: []
+  };
   const F = cfg.flares;
   (F.low || []).forEach(p => { const f = makeFlareSprite(GLOW_TEX.headlight, p, [0, 0, 1], 0.44); rigRoot.add(f.sprite); flares.low.push(f); });
   (F.high || []).forEach(p => { const f = makeFlareSprite(GLOW_TEX.headlight, p, [0, 0, 1], 0.58); rigRoot.add(f.sprite); flares.high.push(f); });
@@ -2387,8 +2569,22 @@ function prepare(key, gltf) {
   (F.brake || []).forEach(p => { const f = makeFlareSprite(GLOW_TEX.red, p, [0, 0, -1], 0.40); rigRoot.add(f.sprite); flares.brake.push(f); });
   (F.brake3 || []).forEach(p => { const f = makeFlareSprite(GLOW_TEX.red, p, [0, 0.06, -1], 0.28); rigRoot.add(f.sprite); flares.brake3.push(f); });
   (F.rev || []).forEach(p => { const f = makeFlareSprite(GLOW_TEX.white, p, [0, 0, -1], 0.26); rigRoot.add(f.sprite); flares.rev.push(f); });
-  (F.sigL || []).forEach(it => { const f = makeFlareSprite(GLOW_TEX.amber, it.p, it.d, it.s); rigRoot.add(f.sprite); flares.sigL.push(f); });
-  (F.sigR || []).forEach(it => { const f = makeFlareSprite(GLOW_TEX.amber, it.p, it.d, it.s); rigRoot.add(f.sprite); flares.sigR.push(f); });
+  (F.sigL || []).forEach(it => {
+    const f = makeFlareSprite(GLOW_TEX.amber, it.p, it.d, it.s);
+    rigRoot.add(f.sprite);
+    const pk = sigPosFromZ(it.p[2]);
+    if (pk === 'front') flares.sigFrontL.push(f);
+    else if (pk === 'rear') flares.sigRearL.push(f);
+    else flares.sigFenderL.push(f);
+  });
+  (F.sigR || []).forEach(it => {
+    const f = makeFlareSprite(GLOW_TEX.amber, it.p, it.d, it.s);
+    rigRoot.add(f.sprite);
+    const pk = sigPosFromZ(it.p[2]);
+    if (pk === 'front') flares.sigFrontR.push(f);
+    else if (pk === 'rear') flares.sigRearR.push(f);
+    else flares.sigFenderR.push(f);
+  });
 
   // Dual-layer volumetric headlight & fog beam cones (crisp narrow core + soft wide scatter aura, starting strictly at glass exit!)
   const beamMats = {
@@ -2438,13 +2634,19 @@ const state = {
   revOn: false,
   kitL: false,
   kitR: false,
+  sigFront: true,
+  sigFender: true,
+  sigRear: true,
   fxPattern: null, // { steps: [{c0, c1, d}], cycleMs, originPerfMs, fastSnap }
   flashSeqStart: 0,
   flashSeqEnd: 0,
   showStart: -1,
   driveOn: false,
   wheelSpeed: 0,
-  lv: { low: 0, high: 0, drl: 0, fog: 0, tail: 0, brake: 0, rev: 0, sigL: 0, sigR: 0 }
+  lv: {
+    low: 0, high: 0, drl: 0, fog: 0, tail: 0, brake: 0, rev: 0,
+    sigFrontL: 0, sigFrontR: 0, sigFenderL: 0, sigFenderR: 0, sigRearL: 0, sigRearR: 0
+  }
 };
 
 function evalEffectPattern(now) {
@@ -2507,12 +2709,20 @@ function syncGroundLightCoords(rig) {
   setPair(u.uFogL,  u.uFogR,  cfg.beams.fog,   [0.65, 0.39, 2.42], [-0.65, 0.39, 2.42]);
   setPair(u.uTailL, u.uTailR, cfg.flares.tail, [0.68, 0.90, -2.44], [-0.68, 0.90, -2.44]);
   setPair(u.uRevL,  u.uRevR,  cfg.flares.rev,  [0.54, 0.84, -2.46], [-0.54, 0.84, -2.46]);
-  const sFL = cfg.flares.sigL && cfg.flares.sigL[0] ? cfg.flares.sigL[0].p : [0.80, 0.76, 2.26];
-  const sFR = cfg.flares.sigR && cfg.flares.sigR[0] ? cfg.flares.sigR[0].p : [-0.80, 0.76, 2.26];
-  const sRL = cfg.flares.sigL && cfg.flares.sigL.length ? cfg.flares.sigL[cfg.flares.sigL.length - 1].p : [0.76, 0.86, -2.40];
-  const sRR = cfg.flares.sigR && cfg.flares.sigR.length ? cfg.flares.sigR[cfg.flares.sigR.length - 1].p : [-0.76, 0.86, -2.40];
+  const findSigPos = (arr, zone, def) => {
+    const match = (arr || []).find(it => sigPosFromZ(it.p[2]) === zone);
+    return match ? match.p : def;
+  };
+  const sFL = findSigPos(cfg.flares.sigL, 'front',  [ 0.80, 0.76,  2.26]);
+  const sFR = findSigPos(cfg.flares.sigR, 'front',  [-0.80, 0.76,  2.26]);
+  const sML = findSigPos(cfg.flares.sigL, 'fender', [ 0.98, 0.82,  1.15]);
+  const sMR = findSigPos(cfg.flares.sigR, 'fender', [-0.98, 0.82,  1.15]);
+  const sRL = findSigPos(cfg.flares.sigL, 'rear',   [ 0.76, 0.86, -2.40]);
+  const sRR = findSigPos(cfg.flares.sigR, 'rear',   [-0.76, 0.86, -2.40]);
   u.uSigFL.value.set(sFL[0], sFL[2]);
   u.uSigFR.value.set(sFR[0], sFR[2]);
+  u.uSigML.value.set(sML[0], sML[2]);
+  u.uSigMR.value.set(sMR[0], sMR[2]);
   u.uSigRL.value.set(sRL[0], sRL[2]);
   u.uSigRR.value.set(sRR[0], sRR[2]);
   _lastCamPos.set(1e9, 1e9, 1e9);
@@ -2561,9 +2771,13 @@ function updateLights(now, dt) {
   }
 
   const lv = state.lv;
-  // Snap turn signals directly to the single-source-of-truth lamp state so 3D model and chips never diverge.
-  lv.sigL = tSigL;
-  lv.sigR = tSigR;
+  // Snap turn signals directly to the single-source-of-truth lamp state gated by selected positions.
+  lv.sigFrontL  = state.sigFront  ? tSigL : 0;
+  lv.sigFrontR  = state.sigFront  ? tSigR : 0;
+  lv.sigFenderL = state.sigFender ? tSigL : 0;
+  lv.sigFenderR = state.sigFender ? tSigR : 0;
+  lv.sigRearL   = state.sigRear   ? tSigL : 0;
+  lv.sigRearR   = state.sigRear   ? tSigR : 0;
   lv.low   = approach(lv.low,   tLow,   16, 10, dt);
   lv.high  = approach(lv.high,  tHigh,  48, 18, dt);
   lv.drl   = approach(lv.drl,   tDrl,   24, 14, dt);
@@ -2585,22 +2799,25 @@ function updateLights(now, dt) {
   const sigBoost = isWhiteSig ? 4.2 : 3.4;
 
   // --- Layer 1: HDR Emissive Recessed Reflector Overlays ---
-  _cTmp.copy(coolCol).lerp(hotCol, lv.sigL);
-  lMats.sigL.color.copy(_cTmp).multiplyScalar(lv.sigL * sigBoost);
-  lMats.sigL.opacity = Math.min(1, lv.sigL * 0.96);
+  const applySigMat = (mat, lvl) => {
+    _cTmp.copy(coolCol).lerp(hotCol, lvl);
+    mat.color.copy(_cTmp).multiplyScalar(lvl * sigBoost);
+    mat.opacity = Math.min(1, lvl * 0.96);
+  };
+  applySigMat(lMats.sigFrontL,  lv.sigFrontL);
+  applySigMat(lMats.sigFrontR,  lv.sigFrontR);
+  applySigMat(lMats.sigFenderL, lv.sigFenderL);
+  applySigMat(lMats.sigFenderR, lv.sigFenderR);
+  applySigMat(lMats.sigRearL,   lv.sigRearL);
+  applySigMat(lMats.sigRearR,   lv.sigRearR);
 
   if (lMats.rearSigL) {
-    lMats.rearSigL.color.copy(lMats.sigL.color);
-    lMats.rearSigL.opacity = lMats.sigL.opacity;
+    lMats.rearSigL.color.copy(lMats.sigRearL.color);
+    lMats.rearSigL.opacity = lMats.sigRearL.opacity;
   }
-
-  _cTmp.copy(coolCol).lerp(hotCol, lv.sigR);
-  lMats.sigR.color.copy(_cTmp).multiplyScalar(lv.sigR * sigBoost);
-  lMats.sigR.opacity = Math.min(1, lv.sigR * 0.96);
-
   if (lMats.rearSigR) {
-    lMats.rearSigR.color.copy(lMats.sigR.color);
-    lMats.rearSigR.opacity = lMats.sigR.opacity;
+    lMats.rearSigR.color.copy(lMats.sigRearR.color);
+    lMats.rearSigR.opacity = lMats.sigRearR.opacity;
   }
 
   const lowGlow = Math.max(lv.low, lv.drl * (cfg.hasDrl ? 0.16 : 0.34));
@@ -2638,8 +2855,13 @@ function updateLights(now, dt) {
   bulbMats.tail.uniforms.uPower.value  = sepB ? (lv.tail * 1.65 + lv.brake * 0.55) : (lv.tail * 1.35 + lv.brake * 3.4);
   bulbMats.brake.uniforms.uPower.value = lv.brake * 4.0;
   bulbMats.rev.uniforms.uPower.value   = lv.rev * 3.4;
-  bulbMats.sigL.uniforms.uPower.value  = lv.sigL * (isWhiteSig ? 4.0 : 3.6);
-  bulbMats.sigR.uniforms.uPower.value  = lv.sigR * (isWhiteSig ? 4.0 : 3.6);
+  const sigBulbMult = isWhiteSig ? 4.0 : 3.6;
+  bulbMats.sigFrontL.uniforms.uPower.value  = lv.sigFrontL * sigBulbMult;
+  bulbMats.sigFrontR.uniforms.uPower.value  = lv.sigFrontR * sigBulbMult;
+  bulbMats.sigFenderL.uniforms.uPower.value = lv.sigFenderL * sigBulbMult;
+  bulbMats.sigFenderR.uniforms.uPower.value = lv.sigFenderR * sigBulbMult;
+  bulbMats.sigRearL.uniforms.uPower.value   = lv.sigRearL * sigBulbMult;
+  bulbMats.sigRearR.uniforms.uPower.value   = lv.sigRearR * sigBulbMult;
 
   // --- Layer 2: Physically Occluded, Tight Optical Lens Flares (throttled raycast) ---
   camera.getWorldPosition(_camPos);
@@ -2688,8 +2910,12 @@ function updateLights(now, dt) {
   updateFlareList(flares.brake,  lv.brake,  0xff161e, 1.85, 1.06);
   updateFlareList(flares.brake3, lv.brake,  0xff141c, 1.5);
   updateFlareList(flares.rev,    lv.rev,    0xf0f6ff, 1.05);
-  updateFlareList(flares.sigL,   lv.sigL,   sigFlareHex, 1.35);
-  updateFlareList(flares.sigR,   lv.sigR,   sigFlareHex, 1.35);
+  updateFlareList(flares.sigFrontL,  lv.sigFrontL,  sigFlareHex, 1.35);
+  updateFlareList(flares.sigFrontR,  lv.sigFrontR,  sigFlareHex, 1.35);
+  updateFlareList(flares.sigFenderL, lv.sigFenderL, sigFlareHex, 1.35);
+  updateFlareList(flares.sigFenderR, lv.sigFenderR, sigFlareHex, 1.35);
+  updateFlareList(flares.sigRearL,   lv.sigRearL,   sigFlareHex, 1.35);
+  updateFlareList(flares.sigRearR,   lv.sigRearR,   sigFlareHex, 1.35);
 
   // --- Layer 3: Dual-Layer Volumetric Light Cones ---
   beamMats.lowCore.uniforms.uIntensity.value  = lv.low  * coneBoost;
@@ -2699,6 +2925,8 @@ function updateLights(now, dt) {
   beamMats.fog.uniforms.uIntensity.value      = lv.fog  * coneBoost;
 
   // --- Layer 4: Directional Outward SpotLights ---
+  // Keep SpotLights permanently visible (intensity=0 when off) so Three.js NUM_SPOT_LIGHTS never changes mid-frame
+  // and PBR shaders never stall recompiling during light calibration or signal blinking.
   const envSp = isNight ? 1.0 : (isSunset ? 0.56 : 0.16);
   const bL = cfg.beams.low[0], bR = cfg.beams.low[1];
   if (bL && bR) {
@@ -2708,15 +2936,13 @@ function updateLights(now, dt) {
     spotLowR.position.set(bR[0], bR[1], bR[2] + 0.06);
     spotLowR.target.position.set(bR[0] * 1.18, hiMix * 0.36, bR[2] + 7.8 + hiMix * 8.5);
     const spFrontI = (lv.low * 2.8 + lv.high * 5.0) * envSp;
-    spotLowL.intensity = spFrontI;
-    spotLowR.intensity = spFrontI;
-    spotLowL.visible = spFrontI > 0.01;
-    spotLowR.visible = spFrontI > 0.01;
+    spotLowL.intensity = spFrontI > 0.01 ? spFrontI : 0;
+    spotLowR.intensity = spFrontI > 0.01 ? spFrontI : 0;
     spotLowL.angle = 0.58 - hiMix * 0.12;
     spotLowR.angle = 0.58 - hiMix * 0.12;
   } else {
-    spotLowL.visible = false;
-    spotLowR.visible = false;
+    spotLowL.intensity = 0;
+    spotLowR.intensity = 0;
   }
 
   const fL = cfg.beams.fog && cfg.beams.fog[0], fR = cfg.beams.fog && cfg.beams.fog[1];
@@ -2726,15 +2952,11 @@ function updateLights(now, dt) {
     spotFogR.position.set(fR[0], fR[1], fR[2] + 0.06);
     spotFogR.target.position.set(fR[0] * 1.45, 0, fR[2] + 4.8);
     const spFogI = lv.fog * 1.9 * envSp;
-    spotFogL.intensity = spFogI;
-    spotFogR.intensity = spFogI;
-    spotFogL.visible = spFogI > 0.01;
-    spotFogR.visible = spFogI > 0.01;
+    spotFogL.intensity = spFogI > 0.01 ? spFogI : 0;
+    spotFogR.intensity = spFogI > 0.01 ? spFogI : 0;
   } else {
     spotFogL.intensity = 0;
     spotFogR.intensity = 0;
-    spotFogL.visible = false;
-    spotFogR.visible = false;
   }
 
   const tL = cfg.flares.tail[0], tR = cfg.flares.tail[1];
@@ -2751,40 +2973,38 @@ function updateLights(now, dt) {
     spotRearL.color.copy(_cTmp);
     spotRearR.color.copy(_cTmp);
     const spRearI = totRear * envSp;
-    spotRearL.intensity = spRearI;
-    spotRearR.intensity = spRearI;
-    spotRearL.visible = spRearI > 0.01;
-    spotRearR.visible = spRearI > 0.01;
+    spotRearL.intensity = spRearI > 0.01 ? spRearI : 0;
+    spotRearR.intensity = spRearI > 0.01 ? spRearI : 0;
   } else {
-    spotRearL.visible = false;
-    spotRearR.visible = false;
+    spotRearL.intensity = 0;
+    spotRearR.intensity = 0;
   }
 
   const sigBounce = 1.85 * envSp;
-  const sFL = cfg.flares.sigL[0] ? cfg.flares.sigL[0].p : [0.80, 0.76, 2.28];
-  const sFR = cfg.flares.sigR[0] ? cfg.flares.sigR[0].p : [-0.80, 0.76, 2.28];
-  const sRL = cfg.flares.sigL.length ? cfg.flares.sigL[cfg.flares.sigL.length - 1].p : [0.76, 0.86, -2.40];
-  const sRR = cfg.flares.sigR.length ? cfg.flares.sigR[cfg.flares.sigR.length - 1].p : [-0.76, 0.86, -2.40];
+  const pickSigPos = (arr, zone, def) => {
+    const match = (arr || []).find(it => sigPosFromZ(it.p[2]) === zone);
+    return match ? match.p : def;
+  };
+  const sFL = pickSigPos(cfg.flares.sigL, 'front', [ 0.80, 0.76,  2.28]);
+  const sFR = pickSigPos(cfg.flares.sigR, 'front', [-0.80, 0.76,  2.28]);
+  const sRL = pickSigPos(cfg.flares.sigL, 'rear',  [ 0.76, 0.86, -2.40]);
+  const sRR = pickSigPos(cfg.flares.sigR, 'rear',  [-0.76, 0.86, -2.40]);
 
   spotSigFL.position.set(sFL[0] + 0.06, sFL[1], sFL[2] + 0.06);
   spotSigFL.target.position.set(sFL[0] + 1.8, 0, sFL[2] + 2.4);
-  spotSigFL.intensity = lv.sigL * sigBounce;
-  spotSigFL.visible = spotSigFL.intensity > 0.01;
+  spotSigFL.intensity = lv.sigFrontL * sigBounce > 0.01 ? lv.sigFrontL * sigBounce : 0;
 
   spotSigFR.position.set(sFR[0] - 0.06, sFR[1], sFR[2] + 0.06);
   spotSigFR.target.position.set(sFR[0] - 1.8, 0, sFR[2] + 2.4);
-  spotSigFR.intensity = lv.sigR * sigBounce;
-  spotSigFR.visible = spotSigFR.intensity > 0.01;
+  spotSigFR.intensity = lv.sigFrontR * sigBounce > 0.01 ? lv.sigFrontR * sigBounce : 0;
 
   spotSigRL.position.set(sRL[0] + 0.06, sRL[1], sRL[2] - 0.06);
   spotSigRL.target.position.set(sRL[0] + 1.4, 0, sRL[2] - 2.6);
-  spotSigRL.intensity = lv.sigL * sigBounce * 0.88;
-  spotSigRL.visible = spotSigRL.intensity > 0.01;
+  spotSigRL.intensity = lv.sigRearL * sigBounce * 0.88 > 0.01 ? lv.sigRearL * sigBounce * 0.88 : 0;
 
   spotSigRR.position.set(sRR[0] - 0.06, sRR[1], sRR[2] - 0.06);
   spotSigRR.target.position.set(sRR[0] - 1.4, 0, sRR[2] - 2.6);
-  spotSigRR.intensity = lv.sigR * sigBounce * 0.88;
-  spotSigRR.visible = spotSigRR.intensity > 0.01;
+  spotSigRR.intensity = lv.sigRearR * sigBounce * 0.88 > 0.01 ? lv.sigRearR * sigBounce * 0.88 : 0;
 
   // --- Layer 5: Physically Masked ECE Showroom Floor Optical Projection ---
   const gu = groundLightMat.uniforms;
@@ -2794,13 +3014,19 @@ function updateLights(now, dt) {
   gu.uLvTail.value  = lv.tail;
   gu.uLvBrake.value = lv.brake;
   gu.uLvRev.value   = lv.rev;
-  gu.uLvSigL.value  = lv.sigL;
-  gu.uLvSigR.value  = lv.sigR;
+  gu.uLvSigFL.value = lv.sigFrontL;
+  gu.uLvSigFR.value = lv.sigFrontR;
+  gu.uLvSigML.value = lv.sigFenderL;
+  gu.uLvSigMR.value = lv.sigFenderR;
+  gu.uLvSigRL.value = lv.sigRearL;
+  gu.uLvSigRR.value = lv.sigRearR;
   gu.uEnvMult.value = isNight ? 1.0 : (isSunset ? 0.50 : 0.14);
   groundLightMesh.visible = (
     lv.low > 0.005 || lv.high > 0.005 || lv.fog > 0.005 ||
     lv.tail > 0.005 || lv.brake > 0.005 || lv.rev > 0.005 ||
-    lv.sigL > 0.005 || lv.sigR > 0.005
+    lv.sigFrontL > 0.005 || lv.sigFrontR > 0.005 ||
+    lv.sigFenderL > 0.005 || lv.sigFenderR > 0.005 ||
+    lv.sigRearL > 0.005 || lv.sigRearR > 0.005
   );
 }
 
@@ -2995,6 +3221,9 @@ window.mahzApplyState = function(cfg) {
   if (typeof cfg.brakeOn === 'boolean') state.brakeOn = cfg.brakeOn;
   if (typeof cfg.revOn === 'boolean') state.revOn = cfg.revOn;
   if (typeof cfg.driveOn === 'boolean') state.driveOn = cfg.driveOn;
+  if (typeof cfg.sigFront === 'boolean') state.sigFront = cfg.sigFront;
+  if (typeof cfg.sigFender === 'boolean') state.sigFender = cfg.sigFender;
+  if (typeof cfg.sigRear === 'boolean') state.sigRear = cfg.sigRear;
   if (!state.fxPattern) {
     if (typeof cfg.kitL === 'boolean') state.kitL = cfg.kitL;
     if (typeof cfg.kitR === 'boolean') state.kitR = cfg.kitR;
@@ -3065,9 +3294,15 @@ try {
   const qModel = qs.get('model');
   const qKitL = qs.get('kitL');
   const qKitR = qs.get('kitR');
+  const qSigFront = qs.get('sigFront');
+  const qSigFender = qs.get('sigFender');
+  const qSigRear = qs.get('sigRear');
   const qAutoRotate = qs.get('autoRotate');
   if (qKitL === '1' || qKitL === '0') state.kitL = qKitL === '1';
   if (qKitR === '1' || qKitR === '0') state.kitR = qKitR === '1';
+  if (qSigFront === '1' || qSigFront === '0') state.sigFront = qSigFront === '1';
+  if (qSigFender === '1' || qSigFender === '0') state.sigFender = qSigFender === '1';
+  if (qSigRear === '1' || qSigRear === '0') state.sigRear = qSigRear === '1';
   if (qAutoRotate === '1' || qAutoRotate === '0') {
     desiredAutoRotate = qAutoRotate === '1';
     controls.autoRotate = desiredAutoRotate;
@@ -3116,10 +3351,13 @@ function flushLightsNow() {
 const _origApplyState = window.mahzApplyState;
 window.mahzApplyState = function(cfg) {
   const prevL = state.kitL, prevR = state.kitR;
+  const prevSF = state.sigFront, prevSM = state.sigFender, prevSR = state.sigRear;
   const hadFx = !!state.fxPattern;
   if (current) markDirty();
   _origApplyState(cfg);
-  if (current && cfg && (typeof cfg.kitL === 'boolean' || typeof cfg.kitR === 'boolean') && (state.kitL !== prevL || state.kitR !== prevR || hadFx !== !!state.fxPattern)) {
+  const sigMaskChanged = state.sigFront !== prevSF || state.sigFender !== prevSM || state.sigRear !== prevSR;
+  const lampChanged = cfg && (typeof cfg.kitL === 'boolean' || typeof cfg.kitR === 'boolean') && (state.kitL !== prevL || state.kitR !== prevR || hadFx !== !!state.fxPattern);
+  if (current && (sigMaskChanged || lampChanged)) {
     flushLightsNow();
   }
 };
@@ -3189,7 +3427,9 @@ function tick() {
   const lv = state.lv;
   const pLow = lv.low, pHigh = lv.high, pDrl = lv.drl, pFog = lv.fog,
         pTail = lv.tail, pBrake = lv.brake, pRev = lv.rev,
-        pSigL = lv.sigL, pSigR = lv.sigR;
+        pSigFL = lv.sigFrontL, pSigFR = lv.sigFrontR,
+        pSigML = lv.sigFenderL, pSigMR = lv.sigFenderR,
+        pSigRL = lv.sigRearL, pSigRR = lv.sigRearR;
   try {
     updateLights(now, dt);
   } catch (err) {
@@ -3201,7 +3441,10 @@ function tick() {
   const lightsMoved = (
     Math.abs(lv.low - pLow) + Math.abs(lv.high - pHigh) + Math.abs(lv.drl - pDrl) +
     Math.abs(lv.fog - pFog) + Math.abs(lv.tail - pTail) + Math.abs(lv.brake - pBrake) +
-    Math.abs(lv.rev - pRev) + Math.abs(lv.sigL - pSigL) + Math.abs(lv.sigR - pSigR)
+    Math.abs(lv.rev - pRev) +
+    Math.abs(lv.sigFrontL - pSigFL) + Math.abs(lv.sigFrontR - pSigFR) +
+    Math.abs(lv.sigFenderL - pSigML) + Math.abs(lv.sigFenderR - pSigMR) +
+    Math.abs(lv.sigRearL - pSigRL) + Math.abs(lv.sigRearR - pSigRR)
   ) > 0.001;
   const flashActive = now < state.flashSeqEnd + 60;
   const showActive = state.showStart >= 0;

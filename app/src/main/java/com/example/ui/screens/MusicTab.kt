@@ -15,6 +15,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -71,7 +72,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -97,11 +97,15 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.audio.MusicPlaybackState
 import com.example.audio.TrackAnalysisStatus
 import com.example.model.AudioTrackItem
@@ -118,6 +122,10 @@ import com.example.ui.theme.LedCyan
 import com.example.ui.theme.SpaceGroteskFontFamily
 import com.example.ui.theme.StatusOffline
 import com.example.ui.theme.StatusOnline
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 @Composable
 fun MusicTab(
@@ -126,7 +134,8 @@ fun MusicTab(
     playlist: List<AudioTrackItem>,
     activeTrackIndex: Int,
     searchQuery: String,
-    playbackState: MusicPlaybackState,
+    playbackState: MusicPlaybackState = MusicPlaybackState(),
+    playbackStateFlow: StateFlow<MusicPlaybackState>? = null,
     analysisStatuses: Map<String, TrackAnalysisStatus> = emptyMap(),
     musicSettings: MusicSettings,
     hasAudioPermission: Boolean,
@@ -152,12 +161,17 @@ fun MusicTab(
     onUpdateSettings: ((MusicSettings) -> MusicSettings) -> Unit
 ) {
     val context = LocalContext.current
+    val effectivePlaybackFlow = playbackStateFlow ?: remember { MutableStateFlow(playbackState) }.apply {
+        value = playbackState
+    }
     var showEngineTuning by remember { mutableStateOf(false) }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
     var showRenamePlaylistDialog by remember { mutableStateOf(false) }
     var showDeletePlaylistDialog by remember { mutableStateOf(false) }
 
-    val activePlaylistObj = playlists.firstOrNull { it.id == activePlaylistId }
+    val activePlaylistObj = remember(playlists, activePlaylistId) {
+        playlists.firstOrNull { it.id == activePlaylistId }
+    }
     val isUserPlaylist = activePlaylistObj != null && !activePlaylistObj.isDemoPlaylist
 
     val audioPermLauncher = rememberLauncherForActivityResult(
@@ -207,91 +221,76 @@ fun MusicTab(
     val activeTitle = playlist.getOrNull(activeTrackIndex)?.title ?: "آهنگی انتخاب نشده"
     val bgVideoOn = musicSettings.backgroundVideoEnabled
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        MusicVideoBackdrop(
-            enabled = bgVideoOn,
-            modifier = Modifier.fillMaxSize()
-        )
-
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            item {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = if (bgVideoOn) Color(0xFF0A1220).copy(alpha = 0.78f)
-                    else MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                    contentColor = if (bgVideoOn) Color.White else MaterialTheme.colorScheme.onSurface,
-                    border = BorderStroke(
-                        1.dp,
-                        if (bgVideoOn) LedCyan.copy(alpha = 0.35f)
-                        else MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
-                    ),
-                    modifier = Modifier.fillMaxWidth()
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            CockpitCard(
+                accentGlow = if (bgVideoOn) LedCyan else null,
+                contentPadding = 10.dp
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.weight(1f)
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    if (bgVideoOn) LedCyan.copy(alpha = 0.16f)
+                                    else MaterialTheme.colorScheme.surfaceVariant
+                                ),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(
-                                        if (bgVideoOn) LedCyan.copy(alpha = 0.16f)
-                                        else MaterialTheme.colorScheme.surfaceVariant
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.OndemandVideo,
-                                    contentDescription = null,
-                                    tint = if (bgVideoOn) LedCyan else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                            Column {
-                                Text(
-                                    text = "ویدیوی پس‌زمینه",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1
-                                )
-                                Text(
-                                    text = if (bgVideoOn) "پخش حلقه‌ای و بی‌صدا فعال است" else "غیرفعال · پس‌زمینه ساده",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (bgVideoOn) Color(0xFFB5C5DC) else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Default.OndemandVideo,
+                                contentDescription = null,
+                                tint = if (bgVideoOn) LedCyan else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
-                        Switch(
-                            checked = bgVideoOn,
-                            onCheckedChange = { enabled ->
-                                onUpdateSettings { it.copy(backgroundVideoEnabled = enabled) }
-                            },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color(0xFF06151C),
-                                checkedTrackColor = LedCyan
-                            ),
-                            modifier = Modifier.testTag("music_bg_video_switch")
-                        )
+                        Column {
+                            Text(
+                                text = "ویدیوی پس‌زمینه موتور ریتم",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (bgVideoOn) "پخش حلقه‌ای و بی‌صدا فعال است" else "غیرفعال · پس‌زمینه ساده",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
+                    Switch(
+                        checked = bgVideoOn,
+                        onCheckedChange = { enabled ->
+                            onUpdateSettings { it.copy(backgroundVideoEnabled = enabled) }
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color(0xFF06151C),
+                            checkedTrackColor = LedCyan
+                        ),
+                        modifier = Modifier.testTag("music_bg_video_switch")
+                    )
                 }
             }
+        }
 
-            if (!hasAudioPermission) {
+        if (!hasAudioPermission) {
             item {
                 CockpitCard(accentGlow = LedCyan, contentPadding = 12.dp) {
                     Row(
@@ -341,7 +340,7 @@ fun MusicTab(
                 ?.let { analysisStatuses[it.uri.toString()] }
             UnifiedMusicRhythmDeck(
                 activeTitle = activeTitle,
-                playbackState = playbackState,
+                playbackStateFlow = effectivePlaybackFlow,
                 activeTrackAnalysisStatus = activeTrackStatus,
                 musicSettings = musicSettings,
                 showEngineTuning = showEngineTuning,
@@ -489,57 +488,22 @@ fun MusicTab(
                 Text(
                     text = "${activePlaylistObj?.name ?: "لیست پخش"} (${playlist.size} آهنگ)",
                     style = MaterialTheme.typography.titleMedium,
-                    color = if (bgVideoOn) Color.White else MaterialTheme.colorScheme.onBackground,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = onPlayAll) {
-                        Text(
-                            text = "پخش همه",
-                            color = if (bgVideoOn) LedCyan else MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    TextButton(onClick = onPlayShuffle) {
-                        Text(
-                            text = "تصادفی",
-                            color = if (bgVideoOn) LedAmber else MaterialTheme.colorScheme.primary
-                        )
-                    }
+                    TextButton(onClick = onPlayAll) { Text("پخش همه") }
+                    TextButton(onClick = onPlayShuffle) { Text("تصادفی") }
                 }
             }
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = onSearchChange,
-                placeholder = {
-                    Text(
-                        text = "جستجوی آهنگ…",
-                        color = if (bgVideoOn) Color(0xFFB5C5DC) else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = null,
-                        tint = if (bgVideoOn) Color(0xFFB5C5DC) else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                },
+                placeholder = { Text("جستجوی آهنگ…") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
-                colors = if (bgVideoOn) {
-                    OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                        focusedContainerColor = Color(0xFF0A111E).copy(alpha = 0.78f),
-                        unfocusedContainerColor = Color(0xFF0A111E).copy(alpha = 0.68f),
-                        focusedBorderColor = LedCyan,
-                        unfocusedBorderColor = Color(0xFF2B3D59),
-                        cursorColor = LedCyan
-                    )
-                } else {
-                    OutlinedTextFieldDefaults.colors()
-                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("music_search_input")
@@ -570,13 +534,8 @@ fun MusicTab(
                         .clickable { onPlayTrack(origIdx) }
                         .testTag("track_item_$origIdx"),
                     shape = RoundedCornerShape(16.dp),
-                    color = when {
-                        isCurrent && bgVideoOn -> Color(0xFF241A0B).copy(alpha = 0.88f)
-                        isCurrent -> LedAmber.copy(alpha = 0.14f)
-                        bgVideoOn -> MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
-                        else -> MaterialTheme.colorScheme.surface
-                    },
-                    contentColor = if (isCurrent && bgVideoOn) Color.White else MaterialTheme.colorScheme.onSurface,
+                    color = if (isCurrent) LedAmber.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surface,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
                     border = BorderStroke(
                         if (isCurrent) 1.3.dp else 1.dp,
                         if (isCurrent) LedAmber else MaterialTheme.colorScheme.outline.copy(alpha = 0.75f)
@@ -588,23 +547,10 @@ fun MusicTab(
                             .padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (isCurrent) LedAmber.copy(alpha = 0.2f)
-                                    else MaterialTheme.colorScheme.surfaceVariant
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = if (isCurrent && playbackState.isPlaying) Icons.Default.GraphicEq else Icons.Default.MusicNote,
-                                contentDescription = null,
-                                tint = if (isCurrent) LedAmber else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
+                        TrackLeadingIcon(
+                            isCurrent = isCurrent,
+                            playbackStateFlow = effectivePlaybackFlow
+                        )
                         Spacer(modifier = Modifier.width(10.dp))
                         val trackStatus = analysisStatuses[track.uri.toString()]
                         Column(modifier = Modifier.weight(1f)) {
@@ -698,7 +644,6 @@ fun MusicTab(
         }
 
         item { Spacer(modifier = Modifier.height(14.dp)) }
-        }
     }
 
     if (showCreatePlaylistDialog) {
@@ -799,9 +744,61 @@ fun MusicTab(
 }
 
 @Composable
+private fun TrackLeadingIcon(
+    isCurrent: Boolean,
+    playbackStateFlow: StateFlow<MusicPlaybackState>
+) {
+    val isPlayingCurrent = if (isCurrent) {
+        remember(playbackStateFlow) {
+            playbackStateFlow.map { it.isPlaying }.distinctUntilChanged()
+        }.collectAsStateWithLifecycle(initialValue = playbackStateFlow.value.isPlaying).value
+    } else {
+        false
+    }
+    Box(
+        modifier = Modifier
+            .size(36.dp)
+            .clip(CircleShape)
+            .background(
+                if (isCurrent) LedAmber.copy(alpha = 0.2f)
+                else MaterialTheme.colorScheme.surfaceVariant
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = if (isCurrent && isPlayingCurrent) Icons.Default.GraphicEq else Icons.Default.MusicNote,
+            contentDescription = null,
+            tint = if (isCurrent) LedAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
+private data class DeckDiscreteStatus(
+    val isPlaying: Boolean,
+    val energyPhase: MusicEnergyPhase,
+    val detectedBpm: Int
+)
+
+private data class SequencerBeatStatus(
+    val isPlaying: Boolean,
+    val beatInBar: Int,
+    val isDrop: Boolean,
+    val patternLabelFa: String
+)
+
+private data class SourceSyncStatus(
+    val isPlaying: Boolean,
+    val lamp0Active: Boolean,
+    val lamp1Active: Boolean,
+    val usingPreAnalysis: Boolean,
+    val usingLiveVisualizer: Boolean
+)
+
+@Composable
 private fun UnifiedMusicRhythmDeck(
     activeTitle: String,
-    playbackState: MusicPlaybackState,
+    playbackStateFlow: StateFlow<MusicPlaybackState>,
     activeTrackAnalysisStatus: TrackAnalysisStatus?,
     musicSettings: MusicSettings,
     showEngineTuning: Boolean,
@@ -812,15 +809,22 @@ private fun UnifiedMusicRhythmDeck(
     onPrevTrack: () -> Unit,
     onUpdateSettings: ((MusicSettings) -> MusicSettings) -> Unit
 ) {
-    val pulse = playbackState.beatFlashPulse
-    val isDrop = playbackState.energyPhase == MusicEnergyPhase.DROP
+    val discreteStatus by remember(playbackStateFlow) {
+        playbackStateFlow
+            .map { DeckDiscreteStatus(it.isPlaying, it.energyPhase, it.detectedBpm) }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(
+        initialValue = playbackStateFlow.value.let {
+            DeckDiscreteStatus(it.isPlaying, it.energyPhase, it.detectedBpm)
+        }
+    )
+
+    val isPlaying = discreteStatus.isPlaying
+    val energyPhase = discreteStatus.energyPhase
+    val detectedBpm = discreteStatus.detectedBpm
+    val isDrop = energyPhase == MusicEnergyPhase.DROP
     val activeMode = musicSettings.effectiveMode
-    val borderColor = when {
-        playbackState.isPlaying && isDrop -> LedAmber.copy(alpha = 0.55f + 0.4f * pulse)
-        playbackState.isPlaying && pulse > 0.25f -> LedCyan.copy(alpha = 0.35f + 0.5f * pulse)
-        else -> Color(0xFF25324A)
-    }
-    val phaseColor = when (playbackState.energyPhase) {
+    val phaseColor = when (energyPhase) {
         MusicEnergyPhase.DROP -> LedAmber
         MusicEnergyPhase.BUILDUP -> Color(0xFFF97316)
         MusicEnergyPhase.GROOVE -> StatusOnline
@@ -829,32 +833,59 @@ private fun UnifiedMusicRhythmDeck(
     }
 
     val dividerColor = Color.White.copy(alpha = 0.08f)
-    val duration = playbackState.durationMs.coerceAtLeast(1L)
-    val pos = playbackState.currentPositionMs.coerceIn(0L, duration)
+    val bgVideoOn = musicSettings.backgroundVideoEnabled
+    val columnBgBrush = remember(bgVideoOn, isPlaying, isDrop) {
+        if (bgVideoOn) {
+            Brush.verticalGradient(
+                listOf(
+                    if (isPlaying && isDrop) LedAmber.copy(alpha = 0.14f)
+                    else LedCyan.copy(alpha = 0.08f),
+                    Color.Transparent,
+                    Color(0xFF06090F).copy(alpha = 0.18f)
+                )
+            )
+        } else {
+            Brush.verticalGradient(
+                listOf(
+                    if (isPlaying && isDrop) LedAmber.copy(alpha = 0.08f)
+                    else LedCyan.copy(alpha = 0.05f),
+                    Color(0xFF080C14),
+                    Color(0xFF0B111C)
+                )
+            )
+        }
+    }
+    val albumArtBgBrush = remember {
+        Brush.linearGradient(
+            listOf(LedAmber.copy(alpha = 0.25f), LedCyan.copy(alpha = 0.22f))
+        )
+    }
 
-    val deckAlpha = if (musicSettings.backgroundVideoEnabled) 0.84f else 1f
     Surface(
         shape = RoundedCornerShape(22.dp),
-        color = Color(0xFF080C14).copy(alpha = deckAlpha),
+        color = Color(0xFF080C14),
         contentColor = Color.White,
-        border = BorderStroke(if (isDrop && playbackState.isPlaying) 1.4.dp else 1.dp, borderColor),
+        border = BorderStroke(
+            if (isDrop && isPlaying) 1.4.dp else 1.dp,
+            if (isDrop && isPlaying) LedAmber.copy(alpha = 0.65f) else Color(0xFF25324A)
+        ),
         shadowElevation = 6.dp
     ) {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            if (playbackState.isPlaying && isDrop) LedAmber.copy(alpha = 0.10f)
-                            else LedCyan.copy(alpha = 0.06f),
-                            Color(0xFF080C14).copy(alpha = deckAlpha),
-                            Color(0xFF0B111C).copy(alpha = deckAlpha)
-                        )
-                    )
-                )
-                .padding(horizontal = 14.dp, vertical = 12.dp)
+                .clip(RoundedCornerShape(22.dp))
         ) {
+            MusicVideoBackdrop(
+                enabled = bgVideoOn,
+                modifier = Modifier.matchParentSize()
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(columnBgBrush)
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
+            ) {
             // ── 1. Smart Rhythm Engine Header ──
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -867,8 +898,8 @@ private fun UnifiedMusicRhythmDeck(
                     modifier = Modifier.weight(1f)
                 ) {
                     PulsingDot(
-                        color = if (playbackState.isPlaying) phaseColor else Color(0xFF475569),
-                        animate = playbackState.isPlaying,
+                        color = if (isPlaying) phaseColor else Color(0xFF475569),
+                        animate = isPlaying,
                         size = 7.dp
                     )
                     Text(
@@ -879,13 +910,13 @@ private fun UnifiedMusicRhythmDeck(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (playbackState.isPlaying) {
+                    if (isPlaying) {
                         Surface(
                             shape = RoundedCornerShape(7.dp),
                             color = phaseColor.copy(alpha = 0.18f)
                         ) {
                             Text(
-                                text = playbackState.energyPhase.labelFa,
+                                text = energyPhase.labelFa,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = phaseColor,
@@ -900,14 +931,14 @@ private fun UnifiedMusicRhythmDeck(
 
                 Surface(
                     shape = RoundedCornerShape(99.dp),
-                    color = if (playbackState.detectedBpm > 0 && playbackState.isPlaying) {
+                    color = if (detectedBpm > 0 && isPlaying) {
                         LedAmber.copy(alpha = 0.18f)
                     } else {
                         Color(0xFF141C2B)
                     },
                     border = BorderStroke(
                         1.dp,
-                        if (playbackState.detectedBpm > 0 && playbackState.isPlaying) {
+                        if (detectedBpm > 0 && isPlaying) {
                             LedAmber.copy(alpha = 0.45f)
                         } else {
                             Color(0xFF25324A)
@@ -916,18 +947,18 @@ private fun UnifiedMusicRhythmDeck(
                 ) {
                     Text(
                         text = when {
-                            !playbackState.isPlaying -> activeMode.shortLabelFa
-                            playbackState.detectedBpm > 0 -> "${playbackState.detectedBpm} BPM"
+                            !isPlaying -> activeMode.shortLabelFa
+                            detectedBpm > 0 -> "$detectedBpm BPM"
                             else -> "قفل ریتم…"
                         },
-                        fontFamily = if (playbackState.detectedBpm > 0 && playbackState.isPlaying) {
+                        fontFamily = if (detectedBpm > 0 && isPlaying) {
                             SpaceGroteskFontFamily
                         } else {
                             MaterialTheme.typography.labelSmall.fontFamily
                         },
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = if (playbackState.detectedBpm > 0 && playbackState.isPlaying) LedAmber else Color(0xFFCBD5E1),
+                        color = if (detectedBpm > 0 && isPlaying) LedAmber else Color(0xFFCBD5E1),
                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
                         maxLines = 1
                     )
@@ -937,53 +968,13 @@ private fun UnifiedMusicRhythmDeck(
             Spacer(modifier = Modifier.height(8.dp))
 
             // Beat sequencer pads + active choreography pattern
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    for (beat in 0..3) {
-                        val isCurrentBeat = playbackState.isPlaying && playbackState.beatInBar == beat
-                        Box(
-                            modifier = Modifier
-                                .size(width = if (isCurrentBeat) 22.dp else 13.dp, height = 7.dp)
-                                .clip(RoundedCornerShape(99.dp))
-                                .background(
-                                    when {
-                                        isCurrentBeat && isDrop -> LedAmber
-                                        isCurrentBeat -> LedCyan
-                                        else -> Color(0xFF1E293B)
-                                    }
-                                )
-                        )
-                    }
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = Color(0xFF141C2B),
-                    border = BorderStroke(1.dp, Color(0xFF283750))
-                ) {
-                    Text(
-                        text = playbackState.activePattern.labelFa,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFFE2E8F0),
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        maxLines = 1
-                    )
-                }
-            }
+            BeatSequencerRow(playbackStateFlow = playbackStateFlow)
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Live spectrum canvas
-            SpectrumBarCanvas(
-                bars = playbackState.spectrumBars,
-                beatPulse = if (playbackState.isPlaying) pulse else 0f,
+            // Live spectrum canvas (isolated leaf redraws without recomposing deck)
+            LiveSpectrumBarSection(
+                playbackStateFlow = playbackStateFlow,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(44.dp)
@@ -992,48 +983,10 @@ private fun UnifiedMusicRhythmDeck(
             Spacer(modifier = Modifier.height(6.dp))
 
             // Compact L/R LED preview + analysis source label
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                LiveChannelPill(
-                    label = "چپ",
-                    active = playbackState.isPlaying && playbackState.lamp0Active,
-                    activeColor = LedCyan
-                )
-                val sourceLabel = when {
-                    playbackState.isPlaying && playbackState.usingPreAnalysis -> "پیش‌تحلیل دقیق"
-                    playbackState.isPlaying && activeTrackAnalysisStatus is TrackAnalysisStatus.Analyzing ->
-                        "در حال تحلیل (${(activeTrackAnalysisStatus.progress * 100f).toInt()}٪)"
-                    playbackState.isPlaying && playbackState.usingLiveVisualizer -> "تحلیل زنده FFT"
-                    playbackState.isPlaying -> when {
-                        playbackState.lamp0Active && playbackState.lamp1Active -> "● جفت ●"
-                        playbackState.lamp0Active -> "◀ سمت چپ"
-                        playbackState.lamp1Active -> "سمت راست ▶"
-                        else -> "—"
-                    }
-                    else -> "آماده همگام‌سازی"
-                }
-                Text(
-                    text = sourceLabel,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = when {
-                        playbackState.isPlaying && playbackState.usingPreAnalysis -> StatusOnline
-                        playbackState.isPlaying && activeTrackAnalysisStatus is TrackAnalysisStatus.Analyzing -> LedAmber
-                        playbackState.isPlaying && (playbackState.lamp0Active || playbackState.lamp1Active) -> Color.White
-                        else -> Color(0xFF64748B)
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                LiveChannelPill(
-                    label = "راست",
-                    active = playbackState.isPlaying && playbackState.lamp1Active,
-                    activeColor = LedAmber
-                )
-            }
+            LiveChannelAndSourceRow(
+                playbackStateFlow = playbackStateFlow,
+                activeTrackAnalysisStatus = activeTrackAnalysisStatus
+            )
 
             HorizontalDivider(
                 color = dividerColor,
@@ -1050,25 +1003,22 @@ private fun UnifiedMusicRhythmDeck(
                     modifier = Modifier
                         .size(40.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(
-                            Brush.linearGradient(
-                                listOf(LedAmber.copy(alpha = 0.25f), LedCyan.copy(alpha = 0.22f))
-                            )
-                        ),
+                        .background(albumArtBgBrush),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = if (playbackState.isPlaying) Icons.Default.GraphicEq else Icons.Default.MusicNote,
+                        imageVector = if (isPlaying) Icons.Default.GraphicEq else Icons.Default.MusicNote,
                         contentDescription = null,
-                        tint = if (playbackState.isPlaying) LedAmber else LedCyan,
+                        tint = if (isPlaying) LedAmber else LedCyan,
                         modifier = Modifier.size(20.dp)
                     )
                 }
                 Column(modifier = Modifier.weight(1f)) {
+                    val baseStatus = if (isPlaying) "در حال پخش" else "آماده پخش"
                     Text(
-                        text = if (playbackState.isPlaying) "در حال پخش" else "آماده پخش",
+                        text = if (musicSettings.repeatOne) "$baseStatus · تکرار تک‌آهنگ" else baseStatus,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (playbackState.isPlaying) LedAmber else Color(0xFF94A3B8)
+                        color = if (isPlaying || musicSettings.repeatOne) LedAmber else Color(0xFF94A3B8)
                     )
                     Text(
                         text = activeTitle,
@@ -1081,36 +1031,10 @@ private fun UnifiedMusicRhythmDeck(
                 }
             }
 
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                Slider(
-                    value = pos.toFloat(),
-                    onValueChange = { onSeek(it.toLong()) },
-                    valueRange = 0f..duration.toFloat(),
-                    colors = SliderDefaults.colors(
-                        thumbColor = LedAmber,
-                        activeTrackColor = LedAmber,
-                        inactiveTrackColor = Color(0xFF233046)
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(34.dp)
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = formatTime(pos),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFF94A3B8)
-                    )
-                    Text(
-                        text = formatTime(playbackState.durationMs),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFF94A3B8)
-                    )
-                }
-            }
+            MusicSeekBarSection(
+                playbackStateFlow = playbackStateFlow,
+                onSeek = onSeek
+            )
 
             Spacer(modifier = Modifier.height(4.dp))
 
@@ -1152,8 +1076,8 @@ private fun UnifiedMusicRhythmDeck(
                     )
                 ) {
                     Icon(
-                        imageVector = if (playbackState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = if (playbackState.isPlaying) "توقف" else "پخش",
+                        imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = if (isPlaying) "توقف" else "پخش",
                         modifier = Modifier.size(28.dp)
                     )
                 }
@@ -1167,15 +1091,61 @@ private fun UnifiedMusicRhythmDeck(
                         tint = Color.White
                     )
                 }
+                val repeatOn = musicSettings.repeatOne
                 IconButton(
                     onClick = { onUpdateSettings { it.copy(repeatOne = !it.repeatOne) } },
-                    modifier = Modifier.testTag("music_repeat_button")
+                    modifier = Modifier
+                        .testTag("music_repeat_button")
+                        .semantics {
+                            selected = repeatOn
+                            stateDescription = if (repeatOn) "روشن" else "خاموش"
+                        }
                 ) {
-                    Icon(
-                        imageVector = if (musicSettings.repeatOne) Icons.Default.RepeatOne else Icons.Default.Repeat,
-                        contentDescription = if (musicSettings.repeatOne) "تکرار آهنگ فعلی (روشن)" else "تکرار آهنگ فعلی (خاموش)",
-                        tint = if (musicSettings.repeatOne) LedAmber else Color(0xFF94A3B8)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (repeatOn) LedAmber.copy(alpha = 0.28f) else Color.Transparent
+                            )
+                            .then(
+                                if (repeatOn) {
+                                    Modifier.border(
+                                        width = 1.5.dp,
+                                        color = LedAmber,
+                                        shape = CircleShape
+                                    )
+                                } else {
+                                    Modifier
+                                }
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = if (repeatOn) Icons.Default.RepeatOne else Icons.Default.Repeat,
+                                contentDescription = if (repeatOn) {
+                                    "تکرار آهنگ فعلی روشن"
+                                } else {
+                                    "تکرار آهنگ فعلی خاموش"
+                                },
+                                tint = if (repeatOn) LedAmber else Color(0xFF94A3B8).copy(alpha = 0.72f),
+                                modifier = Modifier.size(21.dp)
+                            )
+                            if (repeatOn) {
+                                Spacer(modifier = Modifier.height(1.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .size(4.dp)
+                                        .clip(CircleShape)
+                                        .background(LedAmber)
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -1462,6 +1432,225 @@ private fun UnifiedMusicRhythmDeck(
                 }
             }
         }
+        }
+    }
+}
+
+@Composable
+private fun BeatSequencerRow(
+    playbackStateFlow: StateFlow<MusicPlaybackState>
+) {
+    val beatState by remember(playbackStateFlow) {
+        playbackStateFlow
+            .map {
+                SequencerBeatStatus(
+                    isPlaying = it.isPlaying,
+                    beatInBar = it.beatInBar,
+                    isDrop = it.energyPhase == MusicEnergyPhase.DROP,
+                    patternLabelFa = it.activePattern.labelFa
+                )
+            }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(
+        initialValue = playbackStateFlow.value.let {
+            SequencerBeatStatus(
+                isPlaying = it.isPlaying,
+                beatInBar = it.beatInBar,
+                isDrop = it.energyPhase == MusicEnergyPhase.DROP,
+                patternLabelFa = it.activePattern.labelFa
+            )
+        }
+    )
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            for (beat in 0..3) {
+                val isCurrentBeat = beatState.isPlaying && beatState.beatInBar == beat
+                Box(
+                    modifier = Modifier
+                        .size(width = if (isCurrentBeat) 22.dp else 13.dp, height = 7.dp)
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(
+                            when {
+                                isCurrentBeat && beatState.isDrop -> LedAmber
+                                isCurrentBeat -> LedCyan
+                                else -> Color(0xFF1E293B)
+                            }
+                        )
+                )
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = Color(0xFF141C2B),
+            border = BorderStroke(1.dp, Color(0xFF283750))
+        ) {
+            Text(
+                text = beatState.patternLabelFa,
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0xFFE2E8F0),
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun LiveSpectrumBarSection(
+    playbackStateFlow: StateFlow<MusicPlaybackState>,
+    modifier: Modifier = Modifier
+) {
+    val spectrumState by remember(playbackStateFlow) {
+        playbackStateFlow
+            .map {
+                Triple(
+                    it.spectrumBars,
+                    if (it.isPlaying) it.beatFlashPulse else 0f,
+                    it.isPlaying
+                )
+            }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(
+        initialValue = playbackStateFlow.value.let {
+            Triple(it.spectrumBars, if (it.isPlaying) it.beatFlashPulse else 0f, it.isPlaying)
+        }
+    )
+
+    SpectrumBarCanvas(
+        bars = spectrumState.first,
+        beatPulse = spectrumState.second,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun LiveChannelAndSourceRow(
+    playbackStateFlow: StateFlow<MusicPlaybackState>,
+    activeTrackAnalysisStatus: TrackAnalysisStatus?
+) {
+    val syncState by remember(playbackStateFlow) {
+        playbackStateFlow
+            .map {
+                SourceSyncStatus(
+                    isPlaying = it.isPlaying,
+                    lamp0Active = it.lamp0Active,
+                    lamp1Active = it.lamp1Active,
+                    usingPreAnalysis = it.usingPreAnalysis,
+                    usingLiveVisualizer = it.usingLiveVisualizer
+                )
+            }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(
+        initialValue = playbackStateFlow.value.let {
+            SourceSyncStatus(
+                isPlaying = it.isPlaying,
+                lamp0Active = it.lamp0Active,
+                lamp1Active = it.lamp1Active,
+                usingPreAnalysis = it.usingPreAnalysis,
+                usingLiveVisualizer = it.usingLiveVisualizer
+            )
+        }
+    )
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        LiveChannelPill(
+            label = "چپ",
+            active = syncState.isPlaying && syncState.lamp0Active,
+            activeColor = LedCyan
+        )
+        val sourceLabel = when {
+            syncState.isPlaying && syncState.usingPreAnalysis -> "پیش‌تحلیل دقیق"
+            syncState.isPlaying && activeTrackAnalysisStatus is TrackAnalysisStatus.Analyzing ->
+                "در حال تحلیل (${(activeTrackAnalysisStatus.progress * 100f).toInt()}٪)"
+            syncState.isPlaying && syncState.usingLiveVisualizer -> "تحلیل زنده FFT"
+            syncState.isPlaying -> when {
+                syncState.lamp0Active && syncState.lamp1Active -> "● جفت ●"
+                syncState.lamp0Active -> "◀ سمت چپ"
+                syncState.lamp1Active -> "سمت راست ▶"
+                else -> "—"
+            }
+            else -> "آماده همگام‌سازی"
+        }
+        Text(
+            text = sourceLabel,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            color = when {
+                syncState.isPlaying && syncState.usingPreAnalysis -> StatusOnline
+                syncState.isPlaying && activeTrackAnalysisStatus is TrackAnalysisStatus.Analyzing -> LedAmber
+                syncState.isPlaying && (syncState.lamp0Active || syncState.lamp1Active) -> Color.White
+                else -> Color(0xFF64748B)
+            },
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        LiveChannelPill(
+            label = "راست",
+            active = syncState.isPlaying && syncState.lamp1Active,
+            activeColor = LedAmber
+        )
+    }
+}
+
+@Composable
+private fun MusicSeekBarSection(
+    playbackStateFlow: StateFlow<MusicPlaybackState>,
+    onSeek: (Long) -> Unit
+) {
+    val positionPair by remember(playbackStateFlow) {
+        playbackStateFlow
+            .map { it.currentPositionMs to it.durationMs }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(
+        initialValue = playbackStateFlow.value.let { it.currentPositionMs to it.durationMs }
+    )
+
+    val rawDuration = positionPair.second
+    val duration = rawDuration.coerceAtLeast(1L)
+    val pos = positionPair.first.coerceIn(0L, duration)
+
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Slider(
+            value = pos.toFloat(),
+            onValueChange = { onSeek(it.toLong()) },
+            valueRange = 0f..duration.toFloat(),
+            colors = SliderDefaults.colors(
+                thumbColor = LedAmber,
+                activeTrackColor = LedAmber,
+                inactiveTrackColor = Color(0xFF233046)
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(34.dp)
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = formatTime(pos),
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0xFF94A3B8)
+            )
+            Text(
+                text = formatTime(rawDuration),
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0xFF94A3B8)
+            )
+        }
     }
 }
 
@@ -1497,47 +1686,53 @@ private fun LiveChannelPill(
     }
 }
 
+private val SpectrumTrackColor = Color(0xFF141C2B)
+private val SpectrumCorner = CornerRadius(6f, 6f)
+private val SpectrumPeakCorner = CornerRadius(3f, 3f)
+
 @Composable
 private fun SpectrumBarCanvas(
     bars: List<Float>,
     beatPulse: Float = 0f,
     modifier: Modifier = Modifier
 ) {
+    val cyanBrush = remember {
+        Brush.verticalGradient(colors = listOf(LedCyan, LedCyan.copy(alpha = 0.38f)))
+    }
+    val amberBrush = remember {
+        Brush.verticalGradient(colors = listOf(LedAmber, LedAmber.copy(alpha = 0.38f)))
+    }
     Canvas(modifier = modifier) {
         val count = bars.size.coerceAtLeast(1)
         val gap = 6f
         val barW = ((size.width - gap * (count - 1)) / count).coerceAtLeast(3f)
         val pulseBoost = 1f + beatPulse.coerceIn(0f, 1f) * 0.16f
-        bars.forEachIndexed { idx, value ->
-            val v = (value * pulseBoost).coerceIn(0.06f, 1f)
+        val half = count / 2
+        for (idx in 0 until bars.size) {
+            val v = (bars[idx] * pulseBoost).coerceIn(0.06f, 1f)
             val h = (size.height * v).coerceAtLeast(4f)
             val x = idx * (barW + gap)
             val y = size.height - h
-            val color = if (idx < count / 2) LedCyan else LedAmber
             // Subtle background track
             drawRoundRect(
-                color = Color(0xFF141C2B),
+                color = SpectrumTrackColor,
                 topLeft = Offset(x, 0f),
                 size = Size(barW, size.height),
-                cornerRadius = CornerRadius(6f, 6f)
+                cornerRadius = SpectrumCorner
             )
-            // Active illuminated bar
+            // Active illuminated bar (shared brush avoids 24 allocations per frame)
             drawRoundRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(color, color.copy(alpha = 0.35f + beatPulse * 0.15f)),
-                    startY = y,
-                    endY = size.height
-                ),
+                brush = if (idx < half) cyanBrush else amberBrush,
                 topLeft = Offset(x, y),
                 size = Size(barW, h),
-                cornerRadius = CornerRadius(6f, 6f)
+                cornerRadius = SpectrumCorner
             )
             // Crisp peak cap
             drawRoundRect(
                 color = Color.White.copy(alpha = (0.65f * v + beatPulse * 0.25f).coerceIn(0f, 1f)),
                 topLeft = Offset(x, y),
                 size = Size(barW, 3f),
-                cornerRadius = CornerRadius(3f, 3f)
+                cornerRadius = SpectrumPeakCorner
             )
         }
     }
