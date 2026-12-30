@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Highlight
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.TwoWheeler
 import androidx.compose.material.icons.filled.Visibility
@@ -75,6 +76,7 @@ import com.example.model.CarModel
 import com.example.model.ShowroomCamera
 import com.example.model.ShowroomEnv
 import com.example.model.ShowroomLightState
+import com.example.model.SignalLamp
 import com.example.model.SignalPosition
 import com.example.model.TurnSignalColor
 import com.example.model.VehicleType
@@ -99,6 +101,7 @@ fun VehicleStage(
     ch1Name: String,
     signalColor: TurnSignalColor = TurnSignalColor.YELLOW,
     signalPositions: Set<SignalPosition> = SignalPosition.ALL,
+    signalLamps: Set<SignalLamp> = SignalLamp.fromPositions(signalPositions),
     showroomLight: ShowroomLightState = ShowroomLightState(),
     activeEffectPattern: ActiveEffectPattern? = null,
     activeEffectLabel: String? = null,
@@ -107,6 +110,7 @@ fun VehicleStage(
     activeEffectLabelFlow: Flow<String?>? = null,
     isFullscreen: Boolean = false,
     onToggleFullscreen: (() -> Unit)? = null,
+    onToggleGuides: (() -> Unit)? = null,
     onToggleChannel: ((Int) -> Unit)? = null,
     onSelectCarModel: ((CarModel) -> Unit)? = null,
     onSelectBikeModel: ((BikeModel) -> Unit)? = null,
@@ -145,6 +149,12 @@ fun VehicleStage(
 
     var controlsExpanded by rememberSaveable { mutableStateOf(false) }
     var is3DHidden by rememberSaveable { mutableStateOf(false) }
+    var localShowGuides by rememberSaveable { mutableStateOf(showroomLight.showGuides) }
+    val effectiveShowGuides = if (onToggleGuides != null) showroomLight.showGuides else localShowGuides
+    val effectiveShowroomLight = remember(showroomLight, effectiveShowGuides) {
+        if (showroomLight.showGuides == effectiveShowGuides) showroomLight
+        else showroomLight.copy(showGuides = effectiveShowGuides)
+    }
     val hide3DView = is3DStage && is3DHidden
     val hasShowroomLightControls = is3DStage && (
         onHeadModeChange != null ||
@@ -203,10 +213,11 @@ fun VehicleStage(
                         bikePaintId = bikePaintId,
                         signalColor = signalColor,
                         signalPositions = signalPositions,
+                        signalLamps = signalLamps,
                         lamp0On = lamp0On,
                         lamp1On = lamp1On,
                         lampStateFlow = lampStateFlow,
-                        showroomLight = showroomLight,
+                        showroomLight = effectiveShowroomLight,
                         activeEffectPattern = activeEffectPattern,
                         activeEffectPatternFlow = activeEffectPatternFlow,
                         isFullscreen = isFullscreen
@@ -282,6 +293,49 @@ fun VehicleStage(
                                     tint = if (hide3DView) Color(0xFF9BA8BE) else LedCyan,
                                     modifier = Modifier.size(17.dp)
                                 )
+                            }
+                        }
+
+                        if (!hide3DView) {
+                            Box(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        if (onToggleGuides != null) {
+                                            onToggleGuides()
+                                        } else {
+                                            localShowGuides = !localShowGuides
+                                        }
+                                    }
+                                    .testTag("toggle_3d_guides_showroom"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (effectiveShowGuides) Color(0xD9102336) else Color(0xBA0E1420)
+                                        )
+                                        .border(
+                                            1.dp,
+                                            if (effectiveShowGuides) LedCyan.copy(alpha = 0.8f) else Color(0xFF2B3952),
+                                            CircleShape
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Info,
+                                        contentDescription = if (effectiveShowGuides) {
+                                            "مخفی کردن راهنمای اجزای چراغ"
+                                        } else {
+                                            "نمایش راهنمای اجزای چراغ"
+                                        },
+                                        tint = if (effectiveShowGuides) LedCyan else Color(0xFF9BA8BE),
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -428,6 +482,7 @@ private fun ShowroomStageCanvas(
     bikePaintId: String,
     signalColor: TurnSignalColor,
     signalPositions: Set<SignalPosition>,
+    signalLamps: Set<SignalLamp>,
     lamp0On: Boolean,
     lamp1On: Boolean,
     lampStateFlow: StateFlow<LampVisualState>?,
@@ -447,6 +502,7 @@ private fun ShowroomStageCanvas(
             bodyColor = bodyColor,
             signalColor = signalColor,
             signalPositions = signalPositions,
+            signalLamps = signalLamps,
             lamp0On = lamp0On,
             lamp1On = lamp1On,
             showroomLight = showroomLight,
@@ -459,6 +515,8 @@ private fun ShowroomStageCanvas(
             bikeModel = bikeModel,
             paintKey = bikePaintId,
             signalColor = signalColor,
+            signalPositions = signalPositions,
+            signalLamps = signalLamps,
             lamp0On = lamp0On,
             lamp1On = lamp1On,
             showroomLight = showroomLight,

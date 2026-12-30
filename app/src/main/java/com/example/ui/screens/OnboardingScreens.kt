@@ -86,6 +86,7 @@ import com.example.model.ConnectionMode
 import com.example.model.ShowroomCamera
 import com.example.model.ShowroomEnv
 import com.example.model.ShowroomLightState
+import com.example.model.SignalLamp
 import com.example.model.SignalPosition
 import com.example.model.TurnSignalColor
 import com.example.model.VehicleType
@@ -541,6 +542,7 @@ fun VehicleModelPickerScreen(
     bikePaintId: String = "orig",
     signalColor: TurnSignalColor = TurnSignalColor.YELLOW,
     signalPositions: Set<SignalPosition> = SignalPosition.ALL,
+    signalLamps: Set<SignalLamp> = SignalLamp.fromPositions(signalPositions),
     showroomLight: ShowroomLightState = ShowroomLightState(),
     onSelectCarModel: (CarModel) -> Unit,
     onSelectBikeModel: (BikeModel) -> Unit,
@@ -609,6 +611,7 @@ fun VehicleModelPickerScreen(
             ch1Name = "چراغ راست",
             signalColor = signalColor,
             signalPositions = signalPositions,
+            signalLamps = signalLamps,
             showroomLight = showroomLight,
             onSelectBodyColor = onSelectBodyColor,
             onSelectBikePaintId = onSelectBikePaintId,
@@ -797,6 +800,7 @@ fun ChannelNamingScreen(
     ch1Name: String,
     signalColor: TurnSignalColor = TurnSignalColor.YELLOW,
     signalPositions: Set<SignalPosition> = SignalPosition.ALL,
+    signalLamps: Set<SignalLamp> = SignalLamp.fromPositions(signalPositions),
     showroomLight: ShowroomLightState = ShowroomLightState(),
     swapChannels: Boolean = false,
     commandStatus: String = "",
@@ -873,6 +877,7 @@ fun ChannelNamingScreen(
             ch1Name = ch1Name.ifBlank { "کانال ۲" },
             signalColor = signalColor,
             signalPositions = signalPositions,
+            signalLamps = signalLamps,
             showroomLight = showroomLight,
             activeEffectLabel = commandStatus.ifBlank { null },
             lampStateFlow = lampStateFlow,

@@ -27,6 +27,96 @@
     height: 100%;
     touch-action: none;
   }
+  #guide-svg {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 9;
+    overflow: visible;
+  }
+  #guide-layer {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 10;
+    overflow: hidden;
+  }
+  .guide-box {
+    position: fixed;
+    left: 0;
+    top: 0;
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1px;
+    padding: 3px 8px;
+    border-radius: 7px;
+    background: rgba(8, 13, 24, 0.94);
+    border: 1px solid rgba(56, 217, 235, 0.72);
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.50), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    color: #f1f5f9;
+    font-family: system-ui, -apple-system, 'Segoe UI', Tahoma, sans-serif;
+    direction: rtl;
+    white-space: nowrap;
+    line-height: 1.25;
+    transform: translate(-50%, -100%);
+    will-change: transform;
+  }
+  .guide-box.compact {
+    padding: 2px 6px;
+    border-radius: 6px;
+  }
+  .guide-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .guide-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background: #38d9eb;
+    box-shadow: 0 0 6px rgba(56, 217, 235, 0.78);
+  }
+  .guide-title {
+    font-size: 10px;
+    font-weight: 700;
+    color: #f8fafc;
+    letter-spacing: -0.01em;
+  }
+  .guide-box.full .guide-title {
+    font-size: 12px;
+  }
+  .guide-sub {
+    font-size: 9.5px;
+    font-weight: 500;
+    color: #a3b3c9;
+  }
+  .guide-box.compact .guide-sub {
+    display: none;
+  }
+  .guide-box.lit {
+    background: rgba(14, 18, 28, 0.95);
+    box-shadow: 0 0 12px var(--guide-glow, rgba(255, 196, 0, 0.48)), 0 3px 10px rgba(0, 0, 0, 0.56);
+  }
+  .guide-box.disabled {
+    background: rgba(8, 12, 20, 0.74);
+    border-color: rgba(148, 163, 184, 0.44);
+    opacity: 0.78;
+  }
+  .guide-box.disabled .guide-title {
+    color: #cbd5e1;
+  }
+  .guide-box.disabled .guide-dot {
+    background: #64748b;
+    box-shadow: none;
+  }
 </style>
 <script src="./three/three.min.js"></script>
 <script src="./three/GLTFLoader.js"></script>
@@ -40,6 +130,8 @@
 </head>
 <body>
 <div id="stage"></div>
+<svg id="guide-svg" xmlns="http://www.w3.org/2000/svg"></svg>
+<div id="guide-layer"></div>
 <script>
 'use strict';
 
@@ -53,9 +145,9 @@ function getTargetDpr(w, h) {
   const raw = Math.min(window.devicePixelRatio || 1, 2.2);
   const vw = Math.max(1, w || stage.clientWidth || 360);
   const vh = Math.max(1, h || stage.clientHeight || 280);
-  const maxDpr = isCompactMode ? Math.min(raw, 1.65) : Math.min(raw, 1.75);
+  const maxDpr = isCompactMode ? Math.min(raw, 1.35) : Math.min(raw, 1.5);
   // Keep a crisp, GPU-safe pixel budget so compact cards stay fluid without saturating mobile tile memory
-  const maxPixels = isCompactMode ? 520000 : 1200000;
+  const maxPixels = isCompactMode ? 380000 : 820000;
   const budgetDpr = Math.sqrt(maxPixels / (vw * vh));
   return Math.max(1.0, Math.min(maxDpr, budgetDpr));
 }
@@ -65,14 +157,14 @@ renderer.outputEncoding = THREE.sRGBEncoding;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.shadowMap.autoUpdate = false;
 renderer.shadowMap.needsUpdate = true;
 renderer.physicallyCorrectLights = false;
 stage.appendChild(renderer.domElement);
 
 const IS_WEBGL2 = !!(renderer.capabilities && renderer.capabilities.isWebGL2);
-const MAX_ANISO = Math.min(8, (renderer.capabilities && renderer.capabilities.getMaxAnisotropy) ? renderer.capabilities.getMaxAnisotropy() : 1);
+const MAX_ANISO = Math.min(4, (renderer.capabilities && renderer.capabilities.getMaxAnisotropy) ? renderer.capabilities.getMaxAnisotropy() : 1);
 function isPow2(v) { return v > 0 && (v & (v - 1)) === 0; }
 function polishTexture(tex) {
   if (!tex || !tex.isTexture) return;
@@ -134,23 +226,10 @@ let composer = null, bloomPass = null, outputPass = null, useBloom = false, base
     const hasFloatBuf = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
     let rtType = hasFloatBuf ? THREE.HalfFloatType : THREE.UnsignedByteType;
 
-    // Enable 2x hardware MSAA on EffectComposer's render target (paired with FXAA in outputPass for crisp edges at half the bandwidth of 4x MSAA)
-    if (isWebGL2 && typeof THREE.WebGLMultisampleRenderTarget === 'function') {
-      const maxS = Math.min(2, gl.getParameter(gl.MAX_SAMPLES) || 0);
-      if (hasFloatBuf && maxS >= 2 && probeMultisample(gl, gl.RGBA16F, maxS)) {
-        rtType = THREE.HalfFloatType;
-        msaaSamples = maxS;
-      } else if (maxS >= 2 && probeMultisample(gl, gl.RGBA8, maxS)) {
-        rtType = THREE.UnsignedByteType;
-        msaaSamples = maxS;
-      }
-    }
-
+    // Use a single-sample offscreen render target + FXAA to avoid 2x-4x mobile tile memory/bandwidth cost of RGBA16F MSAA
+    msaaSamples = 0;
     const rtOpts = { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, format: THREE.RGBAFormat, type: rtType };
-    const rt = msaaSamples >= 2
-      ? new THREE.WebGLMultisampleRenderTarget(1, 1, rtOpts)
-      : new THREE.WebGLRenderTarget(1, 1, rtOpts);
-    if (msaaSamples >= 2) rt.samples = msaaSamples;
+    const rt = new THREE.WebGLRenderTarget(1, 1, rtOpts);
 
     composer = new THREE.EffectComposer(renderer, rt);
     const renderPass = new THREE.RenderPass(scene, camera);
@@ -160,8 +239,8 @@ let composer = null, bloomPass = null, outputPass = null, useBloom = false, base
     bloomPass = new THREE.UnrealBloomPass(new THREE.Vector2(1, 1), 0.62, 0.55, baseBloomThreshold);
     composer.addPass(bloomPass);
 
-    // Full FXAA when MSAA is unavailable; light edge-only smoothing with MSAA to keep thin black shutlines silky when rotating
-    const fxaaStrength = msaaSamples >= 4 ? 0.38 : (msaaSamples >= 2 ? 0.65 : 1.0);
+    // Lightweight edge-only FXAA in outputPass
+    const fxaaStrength = 0.85;
     outputPass = new THREE.ShaderPass({
       uniforms: {
         tDiffuse: { value: null },
@@ -334,7 +413,7 @@ scene.add(new THREE.Mesh(new THREE.SphereGeometry(72, 20, 12), skyMat));
 const keyLight = new THREE.DirectionalLight(0xffffff, 1.15);
 keyLight.position.set(6.5, 11, 5.5);
 keyLight.castShadow = true;
-keyLight.shadow.mapSize.set(1024, 1024);
+keyLight.shadow.mapSize.set(512, 512);
 keyLight.shadow.bias = -0.00035;
 keyLight.shadow.normalBias = 0.022;
 Object.assign(keyLight.shadow.camera, { left: -4.8, right: 4.8, top: 4.8, bottom: -4.8, near: 1, far: 28 });
@@ -1400,19 +1479,28 @@ function sigPosFromZ(z) {
   return z >= 1.75 ? 'front' : (z <= -1.50 ? 'rear' : 'fender');
 }
 
+function sigPosFromXYZ(x, y, z) {
+  if (z >= 1.75) return 'front';
+  if (z <= -1.50) return 'rear';
+  if (y >= 1.0 && Math.abs(x) >= 1.0) return 'mirror';
+  return 'fender';
+}
+
 function splitTrisBySigPos(mesh, tris) {
   const geo = mesh.geometry, p = geo.attributes.position, ix = geo.index;
   const mw = mesh.matrixWorld;
   const v0 = new THREE.Vector3(), v1 = new THREE.Vector3(), v2 = new THREE.Vector3();
-  const groups = { front: [], fender: [], rear: [] };
+  const groups = { front: [], fender: [], mirror: [], rear: [] };
   for (let i = 0; i < tris.length; i++) {
     const t = tris[i];
     const i0 = ix.getX(t * 3), i1 = ix.getX(t * 3 + 1), i2 = ix.getX(t * 3 + 2);
     v0.fromBufferAttribute(p, i0).applyMatrix4(mw);
     v1.fromBufferAttribute(p, i1).applyMatrix4(mw);
     v2.fromBufferAttribute(p, i2).applyMatrix4(mw);
+    const cx = (v0.x + v1.x + v2.x) / 3;
+    const cy = (v0.y + v1.y + v2.y) / 3;
     const cz = (v0.z + v1.z + v2.z) / 3;
-    groups[sigPosFromZ(cz)].push(t);
+    groups[sigPosFromXYZ(cx, cy, cz)].push(t);
   }
   return groups;
 }
@@ -1438,7 +1526,7 @@ function subsetByPredicate(mesh, fn, sideFilter, clipAbsX, clipUV, excludeSet, p
     const cz = (v0.z + v1.z + v2.z) / 3;
     if (sideFilter === 'L' && cx <= 0) continue;
     if (sideFilter === 'R' && cx >= 0) continue;
-    if (posFilter && sigPosFromZ(cz) !== posFilter) continue;
+    if (posFilter && sigPosFromXYZ(cx, cy, cz) !== posFilter) continue;
     const u0 = uv ? uv.getX(i0) : 0, v0t = uv ? uv.getY(i0) : 0;
     const u1 = uv ? uv.getX(i1) : 0, v1t = uv ? uv.getY(i1) : 0;
     const u2 = uv ? uv.getX(i2) : 0, v2t = uv ? uv.getY(i2) : 0;
@@ -1519,6 +1607,8 @@ function buildSigOverlayGeos(mesh, r, excludeSet) {
     front_R:  { tris: [], pos: [], uv: [] },
     fender_L: { tris: [], pos: [], uv: [] },
     fender_R: { tris: [], pos: [], uv: [] },
+    mirror_L: { tris: [], pos: [], uv: [] },
+    mirror_R: { tris: [], pos: [], uv: [] },
     rear_L:   { tris: [], pos: [], uv: [] },
     rear_R:   { tris: [], pos: [], uv: [] }
   };
@@ -1545,7 +1635,7 @@ function buildSigOverlayGeos(mesh, r, excludeSet) {
     const nl = nrm.length();
     if (nl > 1e-12) nrm.multiplyScalar(1 / nl);
     if (r.fn && !r.fn(cx, cy, cz, cu, cv, nrm.x, nrm.y, nrm.z)) continue;
-    const b = buckets[sigPosFromZ(cz) + (cx > 0 ? '_L' : '_R')];
+    const b = buckets[sigPosFromXYZ(cx, cy, cz) + (cx > 0 ? '_L' : '_R')];
     if (!doClip) {
       b.tris.push(t);
     } else {
@@ -1907,6 +1997,7 @@ function applySignalColorToRig(rig) {
   [
     rig.flares.sigFrontL, rig.flares.sigFrontR,
     rig.flares.sigFenderL, rig.flares.sigFenderR,
+    rig.flares.sigMirrorL, rig.flares.sigMirrorR,
     rig.flares.sigRearL, rig.flares.sigRearR
   ].forEach(list => {
     for (let i = 0; i < list.length; i++) {
@@ -1919,6 +2010,7 @@ function applySignalColorToRig(rig) {
   [
     rig.bulbMats.sigFrontL, rig.bulbMats.sigFrontR,
     rig.bulbMats.sigFenderL, rig.bulbMats.sigFenderR,
+    rig.bulbMats.sigMirrorL, rig.bulbMats.sigMirrorR,
     rig.bulbMats.sigRearL, rig.bulbMats.sigRearR
   ].forEach(bm => {
     bm.uniforms.uCore.value.setHex(isWhite ? 0xffffff : 0xfff7a8);
@@ -2261,6 +2353,8 @@ function prepare(key, gltf) {
     sigFrontR:  makeAdditiveOverlayMat(0xff8c00),
     sigFenderL: makeAdditiveOverlayMat(0xff8c00),
     sigFenderR: makeAdditiveOverlayMat(0xff8c00),
+    sigMirrorL: makeAdditiveOverlayMat(0xff8c00),
+    sigMirrorR: makeAdditiveOverlayMat(0xff8c00),
     sigRearL:   makeAdditiveOverlayMat(0xff8c00),
     sigRearR:   makeAdditiveOverlayMat(0xff8c00),
     rearSigL:   parsOpt ? makeAdditiveOverlayMat(0xff8c00, parsOpt.sig) : null,
@@ -2303,12 +2397,14 @@ function prepare(key, gltf) {
           const gL = splitTrisBySigPos(o, s.L);
           if (gL.front.length)  addOverlay(o, subsetByTris(o.geometry, gL.front),  lMats.sigFrontL);
           if (gL.fender.length) addOverlay(o, subsetByTris(o.geometry, gL.fender), lMats.sigFenderL);
+          if (gL.mirror.length) addOverlay(o, subsetByTris(o.geometry, gL.mirror), lMats.sigMirrorL);
           if (gL.rear.length)   addOverlay(o, subsetByTris(o.geometry, gL.rear),   lMats.sigRearL);
         }
         if (s.R.length) {
           const gR = splitTrisBySigPos(o, s.R);
           if (gR.front.length)  addOverlay(o, subsetByTris(o.geometry, gR.front),  lMats.sigFrontR);
           if (gR.fender.length) addOverlay(o, subsetByTris(o.geometry, gR.fender), lMats.sigFenderR);
+          if (gR.mirror.length) addOverlay(o, subsetByTris(o.geometry, gR.mirror), lMats.sigMirrorR);
           if (gR.rear.length)   addOverlay(o, subsetByTris(o.geometry, gR.rear),   lMats.sigRearR);
         }
       });
@@ -2339,6 +2435,8 @@ function prepare(key, gltf) {
         addOverlay(o, geos.front_R,  lMats.sigFrontR);
         addOverlay(o, geos.fender_L, lMats.sigFenderL);
         addOverlay(o, geos.fender_R, lMats.sigFenderR);
+        addOverlay(o, geos.mirror_L, lMats.sigMirrorL);
+        addOverlay(o, geos.mirror_R, lMats.sigMirrorR);
         addOverlay(o, geos.rear_L,   (r.rearOptic && lMats.rearSigL) ? lMats.rearSigL : lMats.sigRearL);
         addOverlay(o, geos.rear_R,   (r.rearOptic && lMats.rearSigR) ? lMats.rearSigR : lMats.sigRearR);
       });
@@ -2530,6 +2628,8 @@ function prepare(key, gltf) {
     sigFrontR:  makeBulbCoreMat(0xfff0b0, 0xff7800),
     sigFenderL: makeBulbCoreMat(0xfff0b0, 0xff7800),
     sigFenderR: makeBulbCoreMat(0xfff0b0, 0xff7800),
+    sigMirrorL: makeBulbCoreMat(0xfff0b0, 0xff7800),
+    sigMirrorR: makeBulbCoreMat(0xfff0b0, 0xff7800),
     sigRearL:   makeBulbCoreMat(0xfff0b0, 0xff7800),
     sigRearR:   makeBulbCoreMat(0xfff0b0, 0xff7800)
   };
@@ -2541,20 +2641,20 @@ function prepare(key, gltf) {
   (B.brake || []).forEach(p => addBulbMesh(rigRoot, p, 0.044, 0.032, 0.022, bulbMats.brake));
   (B.rev   || []).forEach(p => addBulbMesh(rigRoot, p, 0.034, 0.024, 0.018, bulbMats.rev));
   (B.sigL  || []).forEach(p => {
-    const pk = sigPosFromZ(p[2]);
-    const mat = pk === 'front' ? bulbMats.sigFrontL : (pk === 'rear' ? bulbMats.sigRearL : bulbMats.sigFenderL);
+    const pk = sigPosFromXYZ(p[0], p[1], p[2]);
+    const mat = pk === 'front' ? bulbMats.sigFrontL : (pk === 'rear' ? bulbMats.sigRearL : (pk === 'mirror' ? bulbMats.sigMirrorL : bulbMats.sigFenderL));
     addBulbMesh(rigRoot, p, 0.034, 0.028, 0.022, mat);
   });
   (B.sigR  || []).forEach(p => {
-    const pk = sigPosFromZ(p[2]);
-    const mat = pk === 'front' ? bulbMats.sigFrontR : (pk === 'rear' ? bulbMats.sigRearR : bulbMats.sigFenderR);
+    const pk = sigPosFromXYZ(p[0], p[1], p[2]);
+    const mat = pk === 'front' ? bulbMats.sigFrontR : (pk === 'rear' ? bulbMats.sigRearR : (pk === 'mirror' ? bulbMats.sigMirrorR : bulbMats.sigFenderR));
     addBulbMesh(rigRoot, p, 0.034, 0.028, 0.022, mat);
   });
 
   // Tight, localized, raycast-occluded optical lens flares right at glass exit face (never floating on body!)
   const flares = {
     low: [], high: [], drl: [], fog: [], tail: [], brake: [], brake3: [], rev: [],
-    sigFrontL: [], sigFrontR: [], sigFenderL: [], sigFenderR: [], sigRearL: [], sigRearR: []
+    sigFrontL: [], sigFrontR: [], sigFenderL: [], sigFenderR: [], sigMirrorL: [], sigMirrorR: [], sigRearL: [], sigRearR: []
   };
   const F = cfg.flares;
   (F.low || []).forEach(p => { const f = makeFlareSprite(GLOW_TEX.headlight, p, [0, 0, 1], 0.44); rigRoot.add(f.sprite); flares.low.push(f); });
@@ -2572,17 +2672,19 @@ function prepare(key, gltf) {
   (F.sigL || []).forEach(it => {
     const f = makeFlareSprite(GLOW_TEX.amber, it.p, it.d, it.s);
     rigRoot.add(f.sprite);
-    const pk = sigPosFromZ(it.p[2]);
+    const pk = sigPosFromXYZ(it.p[0], it.p[1], it.p[2]);
     if (pk === 'front') flares.sigFrontL.push(f);
     else if (pk === 'rear') flares.sigRearL.push(f);
+    else if (pk === 'mirror') flares.sigMirrorL.push(f);
     else flares.sigFenderL.push(f);
   });
   (F.sigR || []).forEach(it => {
     const f = makeFlareSprite(GLOW_TEX.amber, it.p, it.d, it.s);
     rigRoot.add(f.sprite);
-    const pk = sigPosFromZ(it.p[2]);
+    const pk = sigPosFromXYZ(it.p[0], it.p[1], it.p[2]);
     if (pk === 'front') flares.sigFrontR.push(f);
     else if (pk === 'rear') flares.sigRearR.push(f);
+    else if (pk === 'mirror') flares.sigMirrorR.push(f);
     else flares.sigFenderR.push(f);
   });
 
@@ -2634,9 +2736,15 @@ const state = {
   revOn: false,
   kitL: false,
   kitR: false,
-  sigFront: true,
-  sigFender: true,
-  sigRear: true,
+  sigFrontL: true,
+  sigFrontR: true,
+  sigFenderL: true,
+  sigFenderR: true,
+  sigMirrorL: true,
+  sigMirrorR: true,
+  sigRearL: true,
+  sigRearR: true,
+  showGuides: true,
   fxPattern: null, // { steps: [{c0, c1, d}], cycleMs, originPerfMs, fastSnap }
   flashSeqStart: 0,
   flashSeqEnd: 0,
@@ -2645,7 +2753,7 @@ const state = {
   wheelSpeed: 0,
   lv: {
     low: 0, high: 0, drl: 0, fog: 0, tail: 0, brake: 0, rev: 0,
-    sigFrontL: 0, sigFrontR: 0, sigFenderL: 0, sigFenderR: 0, sigRearL: 0, sigRearR: 0
+    sigFrontL: 0, sigFrontR: 0, sigFenderL: 0, sigFenderR: 0, sigMirrorL: 0, sigMirrorR: 0, sigRearL: 0, sigRearR: 0
   }
 };
 
@@ -2710,13 +2818,13 @@ function syncGroundLightCoords(rig) {
   setPair(u.uTailL, u.uTailR, cfg.flares.tail, [0.68, 0.90, -2.44], [-0.68, 0.90, -2.44]);
   setPair(u.uRevL,  u.uRevR,  cfg.flares.rev,  [0.54, 0.84, -2.46], [-0.54, 0.84, -2.46]);
   const findSigPos = (arr, zone, def) => {
-    const match = (arr || []).find(it => sigPosFromZ(it.p[2]) === zone);
+    const match = (arr || []).find(it => sigPosFromXYZ(it.p[0], it.p[1], it.p[2]) === zone);
     return match ? match.p : def;
   };
   const sFL = findSigPos(cfg.flares.sigL, 'front',  [ 0.80, 0.76,  2.26]);
   const sFR = findSigPos(cfg.flares.sigR, 'front',  [-0.80, 0.76,  2.26]);
-  const sML = findSigPos(cfg.flares.sigL, 'fender', [ 0.98, 0.82,  1.15]);
-  const sMR = findSigPos(cfg.flares.sigR, 'fender', [-0.98, 0.82,  1.15]);
+  const sML = findSigPos(cfg.flares.sigL, 'fender', null) || findSigPos(cfg.flares.sigL, 'mirror', [ 0.98, 0.82,  1.15]);
+  const sMR = findSigPos(cfg.flares.sigR, 'fender', null) || findSigPos(cfg.flares.sigR, 'mirror', [-0.98, 0.82,  1.15]);
   const sRL = findSigPos(cfg.flares.sigL, 'rear',   [ 0.76, 0.86, -2.40]);
   const sRR = findSigPos(cfg.flares.sigR, 'rear',   [-0.76, 0.86, -2.40]);
   u.uSigFL.value.set(sFL[0], sFL[2]);
@@ -2771,13 +2879,15 @@ function updateLights(now, dt) {
   }
 
   const lv = state.lv;
-  // Snap turn signals directly to the single-source-of-truth lamp state gated by selected positions.
-  lv.sigFrontL  = state.sigFront  ? tSigL : 0;
-  lv.sigFrontR  = state.sigFront  ? tSigR : 0;
-  lv.sigFenderL = state.sigFender ? tSigL : 0;
-  lv.sigFenderR = state.sigFender ? tSigR : 0;
-  lv.sigRearL   = state.sigRear   ? tSigL : 0;
-  lv.sigRearR   = state.sigRear   ? tSigR : 0;
+  // Snap turn signals directly to the single-source-of-truth lamp state gated by individual lamp switches.
+  lv.sigFrontL  = state.sigFrontL  ? tSigL : 0;
+  lv.sigFrontR  = state.sigFrontR  ? tSigR : 0;
+  lv.sigFenderL = state.sigFenderL ? tSigL : 0;
+  lv.sigFenderR = state.sigFenderR ? tSigR : 0;
+  lv.sigMirrorL = state.sigMirrorL ? tSigL : 0;
+  lv.sigMirrorR = state.sigMirrorR ? tSigR : 0;
+  lv.sigRearL   = state.sigRearL   ? tSigL : 0;
+  lv.sigRearR   = state.sigRearR   ? tSigR : 0;
   lv.low   = approach(lv.low,   tLow,   16, 10, dt);
   lv.high  = approach(lv.high,  tHigh,  48, 18, dt);
   lv.drl   = approach(lv.drl,   tDrl,   24, 14, dt);
@@ -2808,6 +2918,8 @@ function updateLights(now, dt) {
   applySigMat(lMats.sigFrontR,  lv.sigFrontR);
   applySigMat(lMats.sigFenderL, lv.sigFenderL);
   applySigMat(lMats.sigFenderR, lv.sigFenderR);
+  applySigMat(lMats.sigMirrorL, lv.sigMirrorL);
+  applySigMat(lMats.sigMirrorR, lv.sigMirrorR);
   applySigMat(lMats.sigRearL,   lv.sigRearL);
   applySigMat(lMats.sigRearR,   lv.sigRearR);
 
@@ -2860,6 +2972,8 @@ function updateLights(now, dt) {
   bulbMats.sigFrontR.uniforms.uPower.value  = lv.sigFrontR * sigBulbMult;
   bulbMats.sigFenderL.uniforms.uPower.value = lv.sigFenderL * sigBulbMult;
   bulbMats.sigFenderR.uniforms.uPower.value = lv.sigFenderR * sigBulbMult;
+  bulbMats.sigMirrorL.uniforms.uPower.value = lv.sigMirrorL * sigBulbMult;
+  bulbMats.sigMirrorR.uniforms.uPower.value = lv.sigMirrorR * sigBulbMult;
   bulbMats.sigRearL.uniforms.uPower.value   = lv.sigRearL * sigBulbMult;
   bulbMats.sigRearR.uniforms.uPower.value   = lv.sigRearR * sigBulbMult;
 
@@ -2914,6 +3028,8 @@ function updateLights(now, dt) {
   updateFlareList(flares.sigFrontR,  lv.sigFrontR,  sigFlareHex, 1.35);
   updateFlareList(flares.sigFenderL, lv.sigFenderL, sigFlareHex, 1.35);
   updateFlareList(flares.sigFenderR, lv.sigFenderR, sigFlareHex, 1.35);
+  updateFlareList(flares.sigMirrorL, lv.sigMirrorL, sigFlareHex, 1.35);
+  updateFlareList(flares.sigMirrorR, lv.sigMirrorR, sigFlareHex, 1.35);
   updateFlareList(flares.sigRearL,   lv.sigRearL,   sigFlareHex, 1.35);
   updateFlareList(flares.sigRearR,   lv.sigRearR,   sigFlareHex, 1.35);
 
@@ -2982,7 +3098,7 @@ function updateLights(now, dt) {
 
   const sigBounce = 1.85 * envSp;
   const pickSigPos = (arr, zone, def) => {
-    const match = (arr || []).find(it => sigPosFromZ(it.p[2]) === zone);
+    const match = (arr || []).find(it => sigPosFromXYZ(it.p[0], it.p[1], it.p[2]) === zone);
     return match ? match.p : def;
   };
   const sFL = pickSigPos(cfg.flares.sigL, 'front', [ 0.80, 0.76,  2.28]);
@@ -3016,8 +3132,8 @@ function updateLights(now, dt) {
   gu.uLvRev.value   = lv.rev;
   gu.uLvSigFL.value = lv.sigFrontL;
   gu.uLvSigFR.value = lv.sigFrontR;
-  gu.uLvSigML.value = lv.sigFenderL;
-  gu.uLvSigMR.value = lv.sigFenderR;
+  gu.uLvSigML.value = Math.max(lv.sigFenderL, lv.sigMirrorL * 0.78);
+  gu.uLvSigMR.value = Math.max(lv.sigFenderR, lv.sigMirrorR * 0.78);
   gu.uLvSigRL.value = lv.sigRearL;
   gu.uLvSigRR.value = lv.sigRearR;
   gu.uEnvMult.value = isNight ? 1.0 : (isSunset ? 0.50 : 0.14);
@@ -3026,6 +3142,7 @@ function updateLights(now, dt) {
     lv.tail > 0.005 || lv.brake > 0.005 || lv.rev > 0.005 ||
     lv.sigFrontL > 0.005 || lv.sigFrontR > 0.005 ||
     lv.sigFenderL > 0.005 || lv.sigFenderR > 0.005 ||
+    lv.sigMirrorL > 0.005 || lv.sigMirrorR > 0.005 ||
     lv.sigRearL > 0.005 || lv.sigRearR > 0.005
   );
 }
@@ -3106,8 +3223,10 @@ function showModel(key) {
     syncGroundLightCoords(m);
     scene.add(m.root);
     renderer.shadowMap.needsUpdate = true;
+    if (typeof rebuildGuideElements === 'function') rebuildGuideElements(m.cfg);
     if (typeof flushLightsNow === 'function') flushLightsNow();
     else if (typeof markDirty === 'function') markDirty();
+    if (typeof updateGuideLabels === 'function') updateGuideLabels();
     try { window.MahzBridge && window.MahzBridge.onModelLoaded(key); } catch (_) {}
   };
 
@@ -3192,6 +3311,7 @@ window.mahzSetPaused = function(paused) {
   if (isPaused) {
     clearTimeout(resumeTimer);
     renderer.setAnimationLoop(null);
+    if (guidesReady) updateGuideLabels();
   } else {
     controls.autoRotate = desiredAutoRotate;
     lastT = performance.now();
@@ -3221,9 +3341,18 @@ window.mahzApplyState = function(cfg) {
   if (typeof cfg.brakeOn === 'boolean') state.brakeOn = cfg.brakeOn;
   if (typeof cfg.revOn === 'boolean') state.revOn = cfg.revOn;
   if (typeof cfg.driveOn === 'boolean') state.driveOn = cfg.driveOn;
-  if (typeof cfg.sigFront === 'boolean') state.sigFront = cfg.sigFront;
-  if (typeof cfg.sigFender === 'boolean') state.sigFender = cfg.sigFender;
-  if (typeof cfg.sigRear === 'boolean') state.sigRear = cfg.sigRear;
+  if (typeof cfg.sigFront === 'boolean')  { state.sigFrontL = cfg.sigFront; state.sigFrontR = cfg.sigFront; }
+  if (typeof cfg.sigFender === 'boolean') { state.sigFenderL = cfg.sigFender; state.sigFenderR = cfg.sigFender; state.sigMirrorL = cfg.sigFender; state.sigMirrorR = cfg.sigFender; }
+  if (typeof cfg.sigRear === 'boolean')   { state.sigRearL = cfg.sigRear; state.sigRearR = cfg.sigRear; }
+  if (typeof cfg.sigFrontL === 'boolean')  state.sigFrontL = cfg.sigFrontL;
+  if (typeof cfg.sigFrontR === 'boolean')  state.sigFrontR = cfg.sigFrontR;
+  if (typeof cfg.sigFenderL === 'boolean') state.sigFenderL = cfg.sigFenderL;
+  if (typeof cfg.sigFenderR === 'boolean') state.sigFenderR = cfg.sigFenderR;
+  if (typeof cfg.sigMirrorL === 'boolean') state.sigMirrorL = cfg.sigMirrorL;
+  if (typeof cfg.sigMirrorR === 'boolean') state.sigMirrorR = cfg.sigMirrorR;
+  if (typeof cfg.sigRearL === 'boolean')   state.sigRearL = cfg.sigRearL;
+  if (typeof cfg.sigRearR === 'boolean')   state.sigRearR = cfg.sigRearR;
+  if (typeof cfg.showGuides === 'boolean') state.showGuides = cfg.showGuides;
   if (!state.fxPattern) {
     if (typeof cfg.kitL === 'boolean') state.kitL = cfg.kitL;
     if (typeof cfg.kitR === 'boolean') state.kitR = cfg.kitR;
@@ -3247,7 +3376,9 @@ window.mahzSetCompactMode = function(compact) {
   const next = !!compact;
   if (next === isCompactMode) return;
   isCompactMode = next;
+  guideSizeDirty = true;
   resize();
+  if (typeof updateGuideLabels === 'function') updateGuideLabels();
   if (typeof markDirty === 'function') markDirty();
 };
 
@@ -3273,10 +3404,13 @@ function resize() {
     if (outputPass && outputPass.uniforms && outputPass.uniforms.uTexel) {
       outputPass.uniforms.uTexel.value.set(1 / rtW, 1 / rtH);
     }
-    const scale = isCompactMode ? 0.30 : 0.36;
+    const scale = isCompactMode ? 0.25 : 0.30;
     bloomPass.resolution.set(Math.max(1, Math.floor(w * scale)), Math.max(1, Math.floor(h * scale)));
   }
+  guideSizeDirty = true;
+  if (guidesReady) updateGuideLabels();
 }
+var guidesReady = false;
 if (typeof ResizeObserver !== 'undefined') {
   new ResizeObserver(resize).observe(stage);
 } else {
@@ -3297,12 +3431,26 @@ try {
   const qSigFront = qs.get('sigFront');
   const qSigFender = qs.get('sigFender');
   const qSigRear = qs.get('sigRear');
+  const qSigFrontL = qs.get('sigFrontL'), qSigFrontR = qs.get('sigFrontR');
+  const qSigFenderL = qs.get('sigFenderL'), qSigFenderR = qs.get('sigFenderR');
+  const qSigMirrorL = qs.get('sigMirrorL'), qSigMirrorR = qs.get('sigMirrorR');
+  const qSigRearL = qs.get('sigRearL'), qSigRearR = qs.get('sigRearR');
+  const qShowGuides = qs.get('showGuides');
   const qAutoRotate = qs.get('autoRotate');
   if (qKitL === '1' || qKitL === '0') state.kitL = qKitL === '1';
   if (qKitR === '1' || qKitR === '0') state.kitR = qKitR === '1';
-  if (qSigFront === '1' || qSigFront === '0') state.sigFront = qSigFront === '1';
-  if (qSigFender === '1' || qSigFender === '0') state.sigFender = qSigFender === '1';
-  if (qSigRear === '1' || qSigRear === '0') state.sigRear = qSigRear === '1';
+  if (qSigFront === '1' || qSigFront === '0')  { state.sigFrontL = qSigFront === '1'; state.sigFrontR = qSigFront === '1'; }
+  if (qSigFender === '1' || qSigFender === '0') { state.sigFenderL = qSigFender === '1'; state.sigFenderR = qSigFender === '1'; state.sigMirrorL = qSigFender === '1'; state.sigMirrorR = qSigFender === '1'; }
+  if (qSigRear === '1' || qSigRear === '0')   { state.sigRearL = qSigRear === '1'; state.sigRearR = qSigRear === '1'; }
+  if (qSigFrontL === '1' || qSigFrontL === '0')   state.sigFrontL = qSigFrontL === '1';
+  if (qSigFrontR === '1' || qSigFrontR === '0')   state.sigFrontR = qSigFrontR === '1';
+  if (qSigFenderL === '1' || qSigFenderL === '0') state.sigFenderL = qSigFenderL === '1';
+  if (qSigFenderR === '1' || qSigFenderR === '0') state.sigFenderR = qSigFenderR === '1';
+  if (qSigMirrorL === '1' || qSigMirrorL === '0') state.sigMirrorL = qSigMirrorL === '1';
+  if (qSigMirrorR === '1' || qSigMirrorR === '0') state.sigMirrorR = qSigMirrorR === '1';
+  if (qSigRearL === '1' || qSigRearL === '0')     state.sigRearL = qSigRearL === '1';
+  if (qSigRearR === '1' || qSigRearR === '0')     state.sigRearR = qSigRearR === '1';
+  if (qShowGuides === '1' || qShowGuides === '0') state.showGuides = qShowGuides === '1';
   if (qAutoRotate === '1' || qAutoRotate === '0') {
     desiredAutoRotate = qAutoRotate === '1';
     controls.autoRotate = desiredAutoRotate;
@@ -3328,8 +3476,363 @@ let dirtyFrames = 0;
 function markDirty() { dirtyFrames = Math.max(dirtyFrames, 1); }
 controls.addEventListener('change', markDirty);
 
+// ============================================================================
+// 12B. 3D LIGHT PART GUIDE CALLOUTS (عقب / جلو / آینه / گلگیر)
+// ============================================================================
+const guideSvg = document.getElementById('guide-svg');
+const guideLayer = document.getElementById('guide-layer');
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const GUIDE_META = {
+  front:  { title: 'چراغ جلو',   sub: 'نور و راهنمای جلو', tier: 0, order: 0 },
+  fender: { title: 'چراغ گلگیر', sub: 'راهنمای گلگیر',     tier: 0, order: 1 },
+  mirror: { title: 'چراغ آینه',  sub: 'راهنمای آینه بغل',  tier: 1, order: 2 },
+  rear:   { title: 'چراغ عقب',   sub: 'خطر و راهنمای عقب', tier: 0, order: 3 }
+};
+let guideItems = [];
+let guideSizeDirty = true;
+let lastGuideVisible = null;
+let lastSvgW = -1;
+let lastSvgH = -1;
+const _guideProj = new THREE.Vector3();
+const _guideTopProj = new THREE.Vector3();
+
+function classifyGuidePart(p) {
+  const ax = Math.abs(p[0]), y = p[1], z = p[2];
+  if (z >= 1.75) return 'front';
+  if (z <= -1.50) return 'rear';
+  if (y >= 1.0 && ax >= 1.0) return 'mirror';
+  return 'fender';
+}
+
+function buildGuideAnchors(cfg) {
+  const F = cfg && cfg.flares;
+  if (!F) return [];
+  const mapL = {}, mapR = {};
+  (F.sigL || []).forEach(it => {
+    const p = Array.isArray(it) ? it : it.p;
+    if (!p) return;
+    const part = classifyGuidePart(p);
+    if (!mapL[part] || Math.abs(p[0]) > Math.abs(mapL[part][0])) {
+      mapL[part] = [p[0], p[1], p[2]];
+    }
+  });
+  (F.sigR || []).forEach(it => {
+    const p = Array.isArray(it) ? it : it.p;
+    if (!p) return;
+    const part = classifyGuidePart(p);
+    if (!mapR[part] || Math.abs(p[0]) > Math.abs(mapR[part][0])) {
+      mapR[part] = [p[0], p[1], p[2]];
+    }
+  });
+  const keys = Object.keys(mapL).sort((a, b) => GUIDE_META[a].order - GUIDE_META[b].order);
+  return keys.map(part => ({
+    part,
+    meta: GUIDE_META[part],
+    posL: mapL[part],
+    posR: mapR[part] || [-mapL[part][0], mapL[part][1], mapL[part][2]]
+  }));
+}
+
+function clearGuideDom() {
+  if (guideSvg) guideSvg.innerHTML = '';
+  if (guideLayer) guideLayer.innerHTML = '';
+  guideItems = [];
+  guideSizeDirty = true;
+}
+
+function rebuildGuideElements(cfg) {
+  clearGuideDom();
+  if (!guideSvg || !guideLayer || !cfg) return;
+  const defs = buildGuideAnchors(cfg);
+  defs.forEach(def => {
+    const box = document.createElement('div');
+    box.className = 'guide-box';
+    const row = document.createElement('div');
+    row.className = 'guide-row';
+    const dot = document.createElement('span');
+    dot.className = 'guide-dot';
+    const title = document.createElement('span');
+    title.className = 'guide-title';
+    title.textContent = def.meta.title;
+    row.appendChild(dot);
+    row.appendChild(title);
+    const sub = document.createElement('span');
+    sub.className = 'guide-sub';
+    sub.textContent = def.meta.sub;
+    box.appendChild(row);
+    box.appendChild(sub);
+    guideLayer.appendChild(box);
+
+    const halo = document.createElementNS(SVG_NS, 'path');
+    halo.setAttribute('fill', 'none');
+    halo.setAttribute('stroke', 'rgba(4,8,16,0.82)');
+    halo.setAttribute('stroke-width', '3.0');
+    halo.setAttribute('stroke-linecap', 'round');
+    halo.setAttribute('stroke-linejoin', 'round');
+
+    const line = document.createElementNS(SVG_NS, 'path');
+    line.setAttribute('fill', 'none');
+    line.setAttribute('stroke-width', '1.35');
+    line.setAttribute('stroke-linecap', 'round');
+    line.setAttribute('stroke-linejoin', 'round');
+
+    const ring = document.createElementNS(SVG_NS, 'circle');
+    ring.setAttribute('fill', 'rgba(6,10,18,0.65)');
+    ring.setAttribute('stroke-width', '1.3');
+
+    const pin = document.createElementNS(SVG_NS, 'circle');
+
+    guideSvg.appendChild(halo);
+    guideSvg.appendChild(line);
+    guideSvg.appendChild(ring);
+    guideSvg.appendChild(pin);
+
+    guideItems.push({ def, box, dot, halo, line, ring, pin, bw: 58, bh: 20, _c: {} });
+  });
+  guideSizeDirty = true;
+}
+
+function getGuidePartStatus(part, side) {
+  const lv = state.lv;
+  const isL = side === 'L';
+  if (part === 'front') {
+    return { enabled: !!(isL ? state.sigFrontL : state.sigFrontR), level: isL ? lv.sigFrontL : lv.sigFrontR };
+  }
+  if (part === 'rear') {
+    return { enabled: !!(isL ? state.sigRearL : state.sigRearR), level: isL ? lv.sigRearL : lv.sigRearR };
+  }
+  if (part === 'mirror') {
+    return { enabled: !!(isL ? state.sigMirrorL : state.sigMirrorR), level: isL ? lv.sigMirrorL : lv.sigMirrorR };
+  }
+  return { enabled: !!(isL ? state.sigFenderL : state.sigFenderR), level: isL ? lv.sigFenderL : lv.sigFenderR };
+}
+
+function updateGuideLabels() {
+  if (!guideSvg || !guideLayer) return;
+  const visible = !!(state.showGuides && current && guideItems.length && !isPaused);
+  if (visible !== lastGuideVisible) {
+    lastGuideVisible = visible;
+    guideSvg.style.display = visible ? 'block' : 'none';
+    guideLayer.style.display = visible ? 'block' : 'none';
+    if (visible) guideSizeDirty = true;
+  }
+  if (!visible) return;
+
+  const w = Math.max(1, stage.clientWidth);
+  const h = Math.max(1, stage.clientHeight);
+  if (w !== lastSvgW || h !== lastSvgH) {
+    lastSvgW = w;
+    lastSvgH = h;
+    guideSvg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
+    guideSizeDirty = true;
+  }
+
+  const side = camera.position.x >= 0 ? 'L' : 'R';
+  const carY = current.root ? current.root.position.y : 0;
+  const topPad = isCompactMode ? 44 : 52;
+  const sidePad = 8;
+  const modeClass = isCompactMode ? 'compact' : 'full';
+  const isWhiteSig = state.signalColor === 'white';
+  const activeHex = isWhiteSig ? '#f1f5f9' : '#ffc400';
+  const activeGlow = isWhiteSig ? 'rgba(226,232,240,0.55)' : 'rgba(255,196,0,0.52)';
+  const idleHex = '#38d9eb';
+  const offHex = '#64748b';
+
+  // Phase 1: Update className only when changed (no layout reads mixed with writes)
+  let needMeasure = guideSizeDirty;
+  const itemMeta = new Array(guideItems.length);
+  for (let i = 0; i < guideItems.length; i++) {
+    const item = guideItems[i];
+    const c = item._c;
+    const status = getGuidePartStatus(item.def.part, side);
+    const isLit = status.level > 0.12;
+    const cls = 'guide-box ' + modeClass + (isLit ? ' lit' : (!status.enabled ? ' disabled' : ''));
+    if (c.cls !== cls) {
+      c.cls = cls;
+      item.box.className = cls;
+      if (c.mode !== modeClass) {
+        c.mode = modeClass;
+        needMeasure = true;
+      }
+    }
+    itemMeta[i] = { item, status, isLit };
+  }
+
+  // Phase 2: Measure all box sizes in a single batch only when invalidated (eliminates per-frame reflow)
+  if (needMeasure) {
+    guideSizeDirty = false;
+    for (let i = 0; i < guideItems.length; i++) {
+      const item = guideItems[i];
+      item.bw = item.box.offsetWidth || (isCompactMode ? 54 : 84);
+      item.bh = item.box.offsetHeight || (isCompactMode ? 19 : 32);
+    }
+  }
+
+  // Phase 3: Project anchors purely in JS
+  const projected = [];
+  for (let i = 0; i < itemMeta.length; i++) {
+    const { item, status, isLit } = itemMeta[i];
+    const c = item._c;
+    const p = side === 'L' ? item.def.posL : item.def.posR;
+
+    _guideProj.set(p[0], p[1] + carY, p[2]);
+    _guideProj.project(camera);
+    if (_guideProj.z < -1 || _guideProj.z > 1) {
+      if (c.vis !== false) {
+        c.vis = false;
+        item.box.style.opacity = '0';
+        item.halo.style.display = 'none';
+        item.line.style.display = 'none';
+        item.ring.style.display = 'none';
+        item.pin.style.display = 'none';
+      }
+      continue;
+    }
+
+    const sx = (_guideProj.x * 0.5 + 0.5) * w;
+    const sy = (-_guideProj.y * 0.5 + 0.5) * h;
+
+    // Reference roof height directly above this light so lines always rise cleanly above the car body
+    const refWorldY = item.def.meta.tier > 0 ? 1.88 : 1.56;
+    _guideTopProj.set(p[0], refWorldY + carY, p[2]);
+    _guideTopProj.project(camera);
+    let targetY = (-_guideTopProj.y * 0.5 + 0.5) * h;
+    const minLift = isCompactMode ? 24 : 36;
+    if (targetY > sy - minLift) targetY = sy - minLift;
+    if (item.def.meta.tier > 0) targetY -= (isCompactMode ? 12 : 16);
+
+    const bw = item.bw;
+    const bh = item.bh;
+
+    projected.push({
+      item,
+      status,
+      isLit,
+      sx,
+      sy,
+      bx: sx,
+      by: Math.max(topPad + bh, Math.min(h - 20, targetY)),
+      bw,
+      bh
+    });
+  }
+
+  // Sort left-to-right and resolve horizontal/vertical box collisions so callouts never overlap
+  projected.sort((a, b) => a.sx - b.sx);
+  const hGap = 6;
+  const vGap = 5;
+  for (let i = 0; i < projected.length; i++) {
+    const it = projected[i];
+    const minX = sidePad + it.bw * 0.5;
+    const maxX = Math.max(minX, w - sidePad - it.bw * 0.5);
+    it.bx = Math.max(minX, Math.min(maxX, it.bx));
+  }
+  // Push overlapping pairs apart horizontally
+  for (let pass = 0; pass < 3; pass++) {
+    for (let i = 1; i < projected.length; i++) {
+      const a = projected[i - 1], b = projected[i];
+      const needX = (a.bw + b.bw) * 0.5 + hGap;
+      const yOverlap = Math.abs(a.by - b.by) < (Math.max(a.bh, b.bh) + vGap);
+      if (yOverlap && (b.bx - a.bx) < needX) {
+        const push = (needX - (b.bx - a.bx)) * 0.52;
+        a.bx -= push;
+        b.bx += push;
+      }
+    }
+    for (let i = 0; i < projected.length; i++) {
+      const it = projected[i];
+      const minX = sidePad + it.bw * 0.5;
+      const maxX = Math.max(minX, w - sidePad - it.bw * 0.5);
+      if (it.bx < minX) it.bx = minX;
+      if (it.bx > maxX) it.bx = maxX;
+    }
+  }
+  // Final vertical lift pass if viewport is narrow and boxes still overlap horizontally
+  for (let i = 0; i < projected.length; i++) {
+    const cur = projected[i];
+    for (let j = 0; j < i; j++) {
+      const prev = projected[j];
+      const needX = (prev.bw + cur.bw) * 0.5 + 4;
+      const needY = Math.max(prev.bh, cur.bh) + vGap;
+      if (Math.abs(cur.bx - prev.bx) < needX && Math.abs(cur.by - prev.by) < needY) {
+        const lifted = prev.by - needY;
+        if (lifted >= topPad + cur.bh) {
+          cur.by = lifted;
+        } else {
+          cur.by = Math.min(cur.sy - 14, prev.by + needY);
+        }
+      }
+    }
+  }
+
+  // Phase 4: Commit only changed DOM/SVG attributes
+  for (let i = 0; i < projected.length; i++) {
+    const e = projected[i];
+    const it = e.item;
+    const c = it._c;
+    const strokeCol = e.isLit ? activeHex : (e.status.enabled ? idleHex : offHex);
+    const sxS = e.sx.toFixed(1);
+    const syS = e.sy.toFixed(1);
+    const bxS = e.bx.toFixed(1);
+    const byS = e.by.toFixed(1);
+
+    if (c.vis !== true) {
+      c.vis = true;
+      it.halo.style.display = 'block';
+      it.line.style.display = 'block';
+      it.ring.style.display = 'block';
+      it.pin.style.display = 'block';
+      it.box.style.opacity = '1';
+    }
+
+    if (c.sx !== sxS || c.sy !== syS || c.bx !== bxS || c.by !== byS) {
+      c.sx = sxS; c.sy = syS; c.bx = bxS; c.by = byS;
+      const dx = Math.abs(e.bx - e.sx);
+      const startY = e.sy - 4.5;
+      let d;
+      if (dx <= 2.5 || e.by >= startY - 4) {
+        d = 'M ' + sxS + ' ' + startY.toFixed(1) + ' L ' + bxS + ' ' + byS;
+      } else {
+        const elbowY = e.by + Math.min(14, Math.max(6, (startY - e.by) * 0.32));
+        const eY = elbowY.toFixed(1);
+        d = 'M ' + sxS + ' ' + startY.toFixed(1) +
+            ' L ' + sxS + ' ' + eY +
+            ' L ' + bxS + ' ' + eY +
+            ' L ' + bxS + ' ' + byS;
+      }
+      it.halo.setAttribute('d', d);
+      it.line.setAttribute('d', d);
+      it.ring.setAttribute('cx', sxS);
+      it.ring.setAttribute('cy', syS);
+      it.pin.setAttribute('cx', sxS);
+      it.pin.setAttribute('cy', syS);
+      it.box.style.transform = 'translate(' + bxS + 'px,' + byS + 'px) translate(-50%,-100%)';
+    }
+
+    if (c.stroke !== strokeCol || c.lit !== e.isLit || c.en !== e.status.enabled) {
+      c.stroke = strokeCol; c.lit = e.isLit; c.en = e.status.enabled;
+      it.line.setAttribute('stroke', strokeCol);
+      it.line.setAttribute('stroke-dasharray', e.status.enabled ? '' : '3 3');
+      it.line.setAttribute('opacity', e.isLit ? '1' : (e.status.enabled ? '0.88' : '0.62'));
+      it.ring.setAttribute('r', e.isLit ? '5.4' : '4.2');
+      it.ring.setAttribute('stroke', strokeCol);
+      it.pin.setAttribute('r', e.isLit ? '2.6' : '2.0');
+      it.pin.setAttribute('fill', strokeCol);
+      it.box.style.borderColor = e.isLit ? activeHex : (e.status.enabled ? 'rgba(56,217,235,0.68)' : 'rgba(148,163,184,0.42)');
+      it.dot.style.background = strokeCol;
+      it.dot.style.boxShadow = e.status.enabled ? ('0 0 6px ' + strokeCol) : 'none';
+    }
+
+    if (c.glow !== activeGlow) {
+      c.glow = activeGlow;
+      it.box.style.setProperty('--guide-glow', activeGlow);
+    }
+  }
+}
+
 let isPaused = false;
 let contextLost = false;
+guidesReady = true;
 function renderFrameNow() {
   if (contextLost || isPaused) return;
   // Bypass EffectComposer/UnrealBloomPass in Day mode for 2-3x faster rendering
@@ -3340,6 +3843,7 @@ function renderFrameNow() {
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.render(scene, camera);
   }
+  updateGuideLabels();
 }
 function flushLightsNow() {
   try {
@@ -3351,14 +3855,26 @@ function flushLightsNow() {
 const _origApplyState = window.mahzApplyState;
 window.mahzApplyState = function(cfg) {
   const prevL = state.kitL, prevR = state.kitR;
-  const prevSF = state.sigFront, prevSM = state.sigFender, prevSR = state.sigRear;
+  const prevSFL = state.sigFrontL, prevSFR = state.sigFrontR;
+  const prevSML = state.sigFenderL, prevSMR = state.sigFenderR;
+  const prevSMrL = state.sigMirrorL, prevSMrR = state.sigMirrorR;
+  const prevSRL = state.sigRearL, prevSRR = state.sigRearR;
+  const prevSG = state.showGuides;
+  const prevSigCol = state.signalColor;
   const hadFx = !!state.fxPattern;
   if (current) markDirty();
   _origApplyState(cfg);
-  const sigMaskChanged = state.sigFront !== prevSF || state.sigFender !== prevSM || state.sigRear !== prevSR;
+  const sigMaskChanged = (
+    state.sigFrontL !== prevSFL || state.sigFrontR !== prevSFR ||
+    state.sigFenderL !== prevSML || state.sigFenderR !== prevSMR ||
+    state.sigMirrorL !== prevSMrL || state.sigMirrorR !== prevSMrR ||
+    state.sigRearL !== prevSRL || state.sigRearR !== prevSRR
+  );
   const lampChanged = cfg && (typeof cfg.kitL === 'boolean' || typeof cfg.kitR === 'boolean') && (state.kitL !== prevL || state.kitR !== prevR || hadFx !== !!state.fxPattern);
   if (current && (sigMaskChanged || lampChanged)) {
-    flushLightsNow();
+    markDirty();
+  } else if (state.showGuides !== prevSG || state.signalColor !== prevSigCol) {
+    updateGuideLabels();
   }
 };
 const _origSetFx = window.mahzSetEffectPattern;
@@ -3372,7 +3888,8 @@ window.mahzSetKitLamps = function(l, r) {
     return;
   }
   _origSetKit(nextL, nextR);
-  flushLightsNow();
+  // Coalesce into the active rAF tick instead of synchronously rendering twice per frame
+  if (current) markDirty();
 };
 const _origFlash = window.mahzTriggerFlash;
 window.mahzTriggerFlash = function() { if (current) markDirty(); _origFlash(); };
@@ -3429,6 +3946,7 @@ function tick() {
         pTail = lv.tail, pBrake = lv.brake, pRev = lv.rev,
         pSigFL = lv.sigFrontL, pSigFR = lv.sigFrontR,
         pSigML = lv.sigFenderL, pSigMR = lv.sigFenderR,
+        pSigMrL = lv.sigMirrorL, pSigMrR = lv.sigMirrorR,
         pSigRL = lv.sigRearL, pSigRR = lv.sigRearR;
   try {
     updateLights(now, dt);
@@ -3444,6 +3962,7 @@ function tick() {
     Math.abs(lv.rev - pRev) +
     Math.abs(lv.sigFrontL - pSigFL) + Math.abs(lv.sigFrontR - pSigFR) +
     Math.abs(lv.sigFenderL - pSigML) + Math.abs(lv.sigFenderR - pSigMR) +
+    Math.abs(lv.sigMirrorL - pSigMrL) + Math.abs(lv.sigMirrorR - pSigMrR) +
     Math.abs(lv.sigRearL - pSigRL) + Math.abs(lv.sigRearR - pSigRR)
   ) > 0.001;
   const flashActive = now < state.flashSeqEnd + 60;

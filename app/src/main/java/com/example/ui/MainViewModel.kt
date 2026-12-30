@@ -39,7 +39,9 @@ import com.example.model.PresetEffects
 import com.example.model.ShowroomCamera
 import com.example.model.ShowroomEnv
 import com.example.model.ShowroomLightState
+import com.example.model.SignalLamp
 import com.example.model.SignalPosition
+import com.example.model.SignalZone
 import com.example.model.ThemeMode
 import com.example.model.TurnSignalColor
 import com.example.model.VehicleType
@@ -2709,6 +2711,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setMusicBackgroundVideoEnabled(enabled: Boolean) {
+        updateMusicSettings { it.copy(backgroundVideoEnabled = enabled) }
+    }
+
     fun onAudioPermissionResult(granted: Boolean) {
         if (granted) {
             musicEngine.refreshVisualizerPermissionIfPlaying()
@@ -2819,6 +2825,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun supportedLampsFor(vehicle: VehicleType, carModel: CarModel): Set<SignalLamp> =
+        if (vehicle == VehicleType.CAR) carModel.supportedSignalLamps else BikeModel.SUPPORTED_SIGNAL_LAMPS
+
     fun setSignalPositions(positions: Set<SignalPosition>) {
         val normalized = positions.ifEmpty {
             _uiState.update {
@@ -2826,8 +2835,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             return
         }
+        val derivedLamps = SignalLamp.fromPositions(normalized)
         _uiState.update {
-            it.copy(settings = it.settings.copy(signalPositions = normalized))
+            it.copy(
+                settings = it.settings.copy(
+                    signalPositions = normalized,
+                    signalLamps = derivedLamps
+                )
+            )
         }
         viewModelScope.launch {
             settingsRepo.setSignalPositions(normalized)
@@ -2838,6 +2853,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val current = _uiState.value.settings.signalPositions
         val next = if (position in current) current - position else current + position
         setSignalPositions(next)
+    }
+
+    fun setSignalLamps(lamps: Set<SignalLamp>) {
+        val s = _uiState.value.settings
+        val supported = supportedLampsFor(s.vehicleType, s.carModel)
+        if ((lamps intersect supported).isEmpty()) {
+            _uiState.update {
+                it.copy(snackbarMessage = "حداقل یک چراغ راهنما باید فعال بماند")
+            }
+            return
+        }
+        val derivedPositions = SignalLamp.toLegacyPositions(lamps)
+        _uiState.update {
+            it.copy(
+                settings = it.settings.copy(
+                    signalLamps = lamps,
+                    signalPositions = derivedPositions
+                )
+            )
+        }
+        viewModelScope.launch {
+            settingsRepo.setSignalLamps(lamps)
+        }
+    }
+
+    fun toggleSignalLamp(lamp: SignalLamp) {
+        val current = _uiState.value.settings.signalLamps
+        val next = if (lamp in current) current - lamp else current + lamp
+        setSignalLamps(next)
+    }
+
+    fun toggleSignalZone(zone: SignalZone) {
+        val current = _uiState.value.settings.signalLamps
+        val pair = zone.pairLamps
+        val next = if (pair.all { it in current }) current - pair else current + pair
+        setSignalLamps(next)
     }
 
     fun selectCarBodyColor(color: CarBodyColor) {
@@ -2923,6 +2974,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun triggerShowroomWelcomeShow() {
         _uiState.update {
             it.copy(showroomLight = it.showroomLight.copy(welcomeShowNonce = it.showroomLight.welcomeShowNonce + 1))
+        }
+    }
+
+    fun toggleShowroomGuides() {
+        _uiState.update {
+            it.copy(showroomLight = it.showroomLight.copy(showGuides = !it.showroomLight.showGuides))
         }
     }
 
@@ -3055,6 +3112,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val cleanCh0 = ch0.trim().ifBlank { "کانال ۱" }
         val cleanCh1 = ch1.trim().ifBlank { "کانال ۲" }
         val oldSwap = _uiState.value.settings.swapChannels
+        val currentLamps = _uiState.value.settings.signalLamps
+        val newSupported = supportedLampsFor(vehicle, carModel)
+        val safeLamps = if ((currentLamps intersect newSupported).isEmpty()) {
+            currentLamps + newSupported
+        } else {
+            currentLamps
+        }
+        val safePositions = SignalLamp.toLegacyPositions(safeLamps)
         // Optimistically commit to UI state so the preview label & 3D model update immediately on confirm
         _uiState.update {
             it.copy(
@@ -3064,7 +3129,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     bikeModel = bikeModel,
                     channel0Name = cleanCh0,
                     channel1Name = cleanCh1,
-                    swapChannels = swapChannels
+                    swapChannels = swapChannels,
+                    signalLamps = safeLamps,
+                    signalPositions = safePositions
                 ),
                 pendingVehicle = vehicle,
                 pendingCarModel = carModel,
@@ -3085,6 +3152,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             settingsRepo.saveOnboarding(vehicle, cleanCh0, cleanCh1, swapChannels, carModel, bikeModel)
+            if (safeLamps != currentLamps) {
+                settingsRepo.setSignalLamps(safeLamps)
+            }
             _uiState.update { it.copy(snackbarMessage = "مشخصات وسیله و کانال‌ها تأیید و ذخیره شد ✓") }
         }
     }

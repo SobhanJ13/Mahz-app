@@ -121,8 +121,6 @@ import com.example.ui.theme.LocalCockpitTokens
 import com.example.ui.theme.StatusOffline
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -245,9 +243,13 @@ fun EffectsTab(
                 horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.Start),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                QuickControlStageActionChip(
-                    lampStateFlow = lampStateFlow,
+                StageQuickActionChip(
+                    label = stringResource(R.string.quick_control_label),
+                    icon = Icons.Default.FlashOn,
                     expanded = showQuickControlPanel,
+                    accent = LedCyan,
+                    contentDescriptionText = stringResource(R.string.quick_control_toggle_cd),
+                    testTag = "toggle_quick_control_button",
                     onClick = { showQuickControlPanel = !showQuickControlPanel }
                 )
                 StageQuickActionChip(
@@ -847,28 +849,6 @@ fun EffectsTab(
 }
 
 @Composable
-private fun QuickControlStageActionChip(
-    lampStateFlow: StateFlow<LampVisualState>,
-    expanded: Boolean,
-    onClick: () -> Unit
-) {
-    val hasActiveLamp by remember(lampStateFlow) {
-        lampStateFlow.map { it.lamp0On || it.lamp1On }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = false)
-
-    StageQuickActionChip(
-        label = stringResource(R.string.quick_control_label),
-        icon = Icons.Default.FlashOn,
-        expanded = expanded,
-        accent = LedCyan,
-        showStatusDot = hasActiveLamp && !expanded,
-        contentDescriptionText = stringResource(R.string.quick_control_toggle_cd),
-        testTag = "toggle_quick_control_button",
-        onClick = onClick
-    )
-}
-
-@Composable
 private fun QuickControlManualRow(
     ch0Name: String,
     ch1Name: String,
@@ -934,7 +914,6 @@ private fun StageQuickActionChip(
     expanded: Boolean,
     accent: Color,
     badgeText: String? = null,
-    showStatusDot: Boolean = false,
     contentDescriptionText: String,
     testTag: String,
     onClick: () -> Unit
@@ -996,14 +975,6 @@ private fun StageQuickActionChip(
                     color = if (isHighlighted) accent else MaterialTheme.colorScheme.onSurface,
                     maxLines = 1
                 )
-                if (showStatusDot) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(accent)
-                    )
-                }
                 if (!badgeText.isNullOrBlank()) {
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                         Text(

@@ -13,6 +13,7 @@ import com.example.model.CarModel
 import com.example.model.EffectsLayoutStyle
 import com.example.model.MusicSettings
 import com.example.model.RhythmEngineMode
+import com.example.model.SignalLamp
 import com.example.model.SignalPosition
 import com.example.model.ThemeMode
 import com.example.model.TurnSignalColor
@@ -39,6 +40,7 @@ data class StoredAppSettings(
     val themeMode: ThemeMode = ThemeMode.DARK,
     val turnSignalColor: TurnSignalColor = TurnSignalColor.YELLOW,
     val signalPositions: Set<SignalPosition> = SignalPosition.ALL,
+    val signalLamps: Set<SignalLamp> = SignalLamp.fromPositions(signalPositions),
     val carBodyColor: CarBodyColor = CarBodyColor.WHITE,
     val bikePaintId: String = "orig",
     val speedMultiplier: Float = 1.0f,
@@ -68,6 +70,7 @@ class SettingsRepository(private val context: Context) {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val TURN_SIGNAL_COLOR = stringPreferencesKey("turn_signal_color")
         val SIGNAL_POSITIONS = stringPreferencesKey("signal_positions")
+        val SIGNAL_LAMPS = stringPreferencesKey("signal_lamps")
         val CAR_BODY_COLOR = stringPreferencesKey("car_body_color")
         val BIKE_PAINT_ID = stringPreferencesKey("bike_paint_id")
         val SPEED_MULTIPLIER = floatPreferencesKey("speed_multiplier")
@@ -92,6 +95,18 @@ class SettingsRepository(private val context: Context) {
     }
 
     val settingsFlow: Flow<StoredAppSettings> = context.dataStore.data.map { prefs ->
+        val legacyPositions = SignalPosition.parseSet(prefs[Keys.SIGNAL_POSITIONS])
+        val rawLamps = prefs[Keys.SIGNAL_LAMPS]
+        val resolvedLamps = if (rawLamps != null) {
+            SignalLamp.parseSet(rawLamps)
+        } else {
+            SignalLamp.fromPositions(legacyPositions)
+        }
+        val resolvedPositions = if (rawLamps != null) {
+            SignalLamp.toLegacyPositions(resolvedLamps)
+        } else {
+            legacyPositions
+        }
         StoredAppSettings(
             onboardingDone = prefs[Keys.ONBOARDING_DONE] ?: false,
             vehicleType = VehicleType.fromId(prefs[Keys.VEHICLE_TYPE]),
@@ -104,7 +119,8 @@ class SettingsRepository(private val context: Context) {
             bindWifi = prefs[Keys.BIND_WIFI] ?: true,
             themeMode = ThemeMode.fromId(prefs[Keys.THEME_MODE]),
             turnSignalColor = TurnSignalColor.fromId(prefs[Keys.TURN_SIGNAL_COLOR]),
-            signalPositions = SignalPosition.parseSet(prefs[Keys.SIGNAL_POSITIONS]),
+            signalPositions = resolvedPositions,
+            signalLamps = resolvedLamps,
             carBodyColor = CarBodyColor.fromId(prefs[Keys.CAR_BODY_COLOR]),
             bikePaintId = prefs[Keys.BIKE_PAINT_ID] ?: "orig",
             speedMultiplier = (prefs[Keys.SPEED_MULTIPLIER] ?: 1.0f).coerceIn(0.25f, 3.0f),
@@ -232,8 +248,20 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun setSignalPositions(positions: Set<SignalPosition>) {
+        val normalizedPos = positions.ifEmpty { SignalPosition.ALL }
+        val derivedLamps = SignalLamp.fromPositions(normalizedPos)
         context.dataStore.edit { prefs ->
-            prefs[Keys.SIGNAL_POSITIONS] = SignalPosition.encodeSet(positions)
+            prefs[Keys.SIGNAL_POSITIONS] = SignalPosition.encodeSet(normalizedPos)
+            prefs[Keys.SIGNAL_LAMPS] = SignalLamp.encodeSet(derivedLamps)
+        }
+    }
+
+    suspend fun setSignalLamps(lamps: Set<SignalLamp>) {
+        val normalizedLamps = lamps.ifEmpty { SignalLamp.ALL }
+        val derivedPositions = SignalLamp.toLegacyPositions(normalizedLamps)
+        context.dataStore.edit { prefs ->
+            prefs[Keys.SIGNAL_LAMPS] = SignalLamp.encodeSet(normalizedLamps)
+            prefs[Keys.SIGNAL_POSITIONS] = SignalPosition.encodeSet(derivedPositions)
         }
     }
 

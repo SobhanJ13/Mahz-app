@@ -49,7 +49,6 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.OndemandVideo
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QueueMusic
@@ -219,77 +218,12 @@ fun MusicTab(
     }
 
     val activeTitle = playlist.getOrNull(activeTrackIndex)?.title ?: "آهنگی انتخاب نشده"
-    val bgVideoOn = musicSettings.backgroundVideoEnabled
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
-            CockpitCard(
-                accentGlow = if (bgVideoOn) LedCyan else null,
-                contentPadding = 10.dp
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(
-                                    if (bgVideoOn) LedCyan.copy(alpha = 0.16f)
-                                    else MaterialTheme.colorScheme.surfaceVariant
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.OndemandVideo,
-                                contentDescription = null,
-                                tint = if (bgVideoOn) LedCyan else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        Column {
-                            Text(
-                                text = "ویدیوی پس‌زمینه موتور ریتم",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = if (bgVideoOn) "پخش حلقه‌ای و بی‌صدا فعال است" else "غیرفعال · پس‌زمینه ساده",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                    Switch(
-                        checked = bgVideoOn,
-                        onCheckedChange = { enabled ->
-                            onUpdateSettings { it.copy(backgroundVideoEnabled = enabled) }
-                        },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color(0xFF06151C),
-                            checkedTrackColor = LedCyan
-                        ),
-                        modifier = Modifier.testTag("music_bg_video_switch")
-                    )
-                }
-            }
-        }
-
         if (!hasAudioPermission) {
             item {
                 CockpitCard(accentGlow = LedCyan, contentPadding = 12.dp) {

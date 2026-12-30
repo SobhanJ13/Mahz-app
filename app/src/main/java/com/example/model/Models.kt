@@ -17,14 +17,27 @@ enum class CarModel(
     val shortLabelFa: String,
     val subtitleFa: String,
     val glbKey: String,
-    val hasFog: Boolean
+    val hasFog: Boolean,
+    val hasFenderSignal: Boolean = true,
+    val hasMirrorSignal: Boolean = false
 ) {
-    PEUGEOT_405("peugeot_405", "پژو ۴۰۵", "پژو ۴۰۵", "سدان کلاسیک ایران‌خودرو", "p405", false),
-    PEUGEOT_PARS("peugeot_pars", "پژو پارس", "پارس", "سدان محبوب با چراغ دوتکه", "pars", true),
-    PRIDE_111("pride_111", "پراید ۱۱۱", "پراید ۱۱۱", "هاچ‌بک اسپرت سایپا با مه‌شکن", "saipa111", true),
-    SAMAND_LX("samand_lx", "سمند LX", "سمند LX", "سدان ملی ایران‌خودرو", "samand", true),
-    PRIDE_131("pride_131", "پراید ۱۳۱", "پراید ۱۳۱", "سدان شهری سایپا", "saipa", false),
-    DENA_PLUS("dena_plus", "دنا پلاس", "دنا پلاس", "سدان مدرن با چراغ نئون LED", "dena", true);
+    PEUGEOT_405("peugeot_405", "پژو ۴۰۵", "پژو ۴۰۵", "سدان کلاسیک ایران‌خودرو", "p405", false, hasFenderSignal = true, hasMirrorSignal = false),
+    PEUGEOT_PARS("peugeot_pars", "پژو پارس", "پارس", "سدان محبوب با چراغ دوتکه", "pars", true, hasFenderSignal = true, hasMirrorSignal = true),
+    PRIDE_111("pride_111", "پراید ۱۱۱", "پراید ۱۱۱", "هاچ‌بک اسپرت سایپا با مه‌شکن", "saipa111", true, hasFenderSignal = true, hasMirrorSignal = false),
+    SAMAND_LX("samand_lx", "سمند LX", "سمند LX", "سدان ملی ایران‌خودرو", "samand", true, hasFenderSignal = true, hasMirrorSignal = false),
+    PRIDE_131("pride_131", "پراید ۱۳۱", "پراید ۱۳۱", "سدان شهری سایپا", "saipa", false, hasFenderSignal = true, hasMirrorSignal = false),
+    DENA_PLUS("dena_plus", "دنا پلاس", "دنا پلاس", "سدان مدرن با چراغ نئون LED", "dena", true, hasFenderSignal = false, hasMirrorSignal = true);
+
+    val supportedSignalZones: Set<SignalZone>
+        get() = buildSet {
+            add(SignalZone.FRONT)
+            if (hasFenderSignal) add(SignalZone.FENDER)
+            if (hasMirrorSignal) add(SignalZone.MIRROR)
+            add(SignalZone.REAR)
+        }
+
+    val supportedSignalLamps: Set<SignalLamp>
+        get() = SignalLamp.entries.filterTo(mutableSetOf()) { it.zone in supportedSignalZones }
 
     companion object {
         fun fromId(id: String?): CarModel = entries.firstOrNull { it.id == id } ?: PEUGEOT_405
@@ -73,6 +86,7 @@ data class ShowroomLightState(
     val reverseOn: Boolean = false,
     val driveOn: Boolean = false,
     val autoRotate: Boolean = false,
+    val showGuides: Boolean = true,
     val env: ShowroomEnv = ShowroomEnv.NIGHT,
     val camera: ShowroomCamera = ShowroomCamera.REAR_HERO,
     val flashNonce: Int = 0,
@@ -111,6 +125,14 @@ enum class BikeModel(
     val is3D: Boolean get() = true
 
     companion object {
+        val SUPPORTED_SIGNAL_ZONES: Set<SignalZone> = setOf(SignalZone.FRONT, SignalZone.REAR)
+        val SUPPORTED_SIGNAL_LAMPS: Set<SignalLamp> = setOf(
+            SignalLamp.FRONT_LEFT,
+            SignalLamp.FRONT_RIGHT,
+            SignalLamp.REAR_LEFT,
+            SignalLamp.REAR_RIGHT
+        )
+
         fun fromId(id: String?): BikeModel = entries.firstOrNull { it.id == id } ?: HONDA_CG125
     }
 }
@@ -196,6 +218,154 @@ enum class SignalPosition(val id: String, val labelFa: String) {
                 normalized.size == entries.size -> "همه (جلو، گلگیر و عقب)"
                 normalized.size == 1 -> "فقط ${normalized.first().labelFa}"
                 else -> entries.filter { it in normalized }.joinToString(" + ") { it.labelFa }
+            }
+        }
+    }
+}
+
+enum class SignalSide(val id: String, val labelFa: String) {
+    LEFT("left", "چپ"),
+    RIGHT("right", "راست")
+}
+
+enum class SignalZone(
+    val id: String,
+    val labelFa: String,
+    val shortLabelFa: String
+) {
+    FRONT("front", "چراغ جلو", "جلو"),
+    FENDER("fender", "گلگیر (بغل)", "گلگیر"),
+    MIRROR("mirror", "آینه بغل", "آینه"),
+    REAR("rear", "چراغ عقب", "عقب");
+
+    val leftLamp: SignalLamp
+        get() = SignalLamp.lamp(this, SignalSide.LEFT)
+
+    val rightLamp: SignalLamp
+        get() = SignalLamp.lamp(this, SignalSide.RIGHT)
+
+    val pairLamps: Set<SignalLamp>
+        get() = setOf(leftLamp, rightLamp)
+}
+
+enum class SignalLamp(
+    val id: String,
+    val zone: SignalZone,
+    val side: SignalSide,
+    val labelFa: String,
+    val shortLabelFa: String
+) {
+    FRONT_LEFT("front_left", SignalZone.FRONT, SignalSide.LEFT, "چراغ راهنمای جلو چپ", "جلو چپ"),
+    FRONT_RIGHT("front_right", SignalZone.FRONT, SignalSide.RIGHT, "چراغ راهنمای جلو راست", "جلو راست"),
+    FENDER_LEFT("fender_left", SignalZone.FENDER, SignalSide.LEFT, "چراغ راهنمای گلگیر چپ", "گلگیر چپ"),
+    FENDER_RIGHT("fender_right", SignalZone.FENDER, SignalSide.RIGHT, "چراغ راهنمای گلگیر راست", "گلگیر راست"),
+    MIRROR_LEFT("mirror_left", SignalZone.MIRROR, SignalSide.LEFT, "چراغ راهنمای آینه چپ", "آینه چپ"),
+    MIRROR_RIGHT("mirror_right", SignalZone.MIRROR, SignalSide.RIGHT, "چراغ راهنمای آینه راست", "آینه راست"),
+    REAR_LEFT("rear_left", SignalZone.REAR, SignalSide.LEFT, "چراغ راهنمای عقب چپ", "عقب چپ"),
+    REAR_RIGHT("rear_right", SignalZone.REAR, SignalSide.RIGHT, "چراغ راهنمای عقب راست", "عقب راست");
+
+    companion object {
+        val ALL: Set<SignalLamp> = entries.toSet()
+
+        fun lamp(zone: SignalZone, side: SignalSide): SignalLamp = when (zone) {
+            SignalZone.FRONT -> if (side == SignalSide.LEFT) FRONT_LEFT else FRONT_RIGHT
+            SignalZone.FENDER -> if (side == SignalSide.LEFT) FENDER_LEFT else FENDER_RIGHT
+            SignalZone.MIRROR -> if (side == SignalSide.LEFT) MIRROR_LEFT else MIRROR_RIGHT
+            SignalZone.REAR -> if (side == SignalSide.LEFT) REAR_LEFT else REAR_RIGHT
+        }
+
+        fun bySide(side: SignalSide): Set<SignalLamp> =
+            entries.filterTo(mutableSetOf()) { it.side == side }
+
+        fun fromId(id: String?): SignalLamp? =
+            entries.firstOrNull { it.id == id?.trim()?.lowercase() }
+
+        fun parseSet(raw: String?): Set<SignalLamp> {
+            if (raw.isNullOrBlank()) return ALL
+            val parsed = raw.split(',')
+                .mapNotNull { fromId(it) }
+                .toSet()
+            return parsed.ifEmpty { ALL }
+        }
+
+        fun encodeSet(lamps: Set<SignalLamp>): String {
+            val normalized = lamps.ifEmpty { ALL }
+            return entries.filter { it in normalized }.joinToString(",") { it.id }
+        }
+
+        fun fromPositions(positions: Set<SignalPosition>): Set<SignalLamp> {
+            val normalized = positions.ifEmpty { SignalPosition.ALL }
+            return buildSet {
+                if (SignalPosition.FRONT in normalized) {
+                    add(FRONT_LEFT)
+                    add(FRONT_RIGHT)
+                }
+                if (SignalPosition.FENDER in normalized) {
+                    add(FENDER_LEFT)
+                    add(FENDER_RIGHT)
+                    add(MIRROR_LEFT)
+                    add(MIRROR_RIGHT)
+                }
+                if (SignalPosition.REAR in normalized) {
+                    add(REAR_LEFT)
+                    add(REAR_RIGHT)
+                }
+            }.ifEmpty { ALL }
+        }
+
+        fun toLegacyPositions(lamps: Set<SignalLamp>): Set<SignalPosition> {
+            val normalized = lamps.ifEmpty { ALL }
+            return buildSet {
+                if (FRONT_LEFT in normalized || FRONT_RIGHT in normalized) {
+                    add(SignalPosition.FRONT)
+                }
+                if (
+                    FENDER_LEFT in normalized || FENDER_RIGHT in normalized ||
+                    MIRROR_LEFT in normalized || MIRROR_RIGHT in normalized
+                ) {
+                    add(SignalPosition.FENDER)
+                }
+                if (REAR_LEFT in normalized || REAR_RIGHT in normalized) {
+                    add(SignalPosition.REAR)
+                }
+            }.ifEmpty { SignalPosition.ALL }
+        }
+
+        fun summaryFa(lamps: Set<SignalLamp>, supported: Set<SignalLamp> = ALL): String {
+            val validSupported = supported.ifEmpty { ALL }
+            val active = (lamps intersect validSupported).ifEmpty { validSupported }
+            if (active.size == validSupported.size) {
+                return "همه چراغ‌ها"
+            }
+            if (active.size == 1) {
+                return "فقط ${active.first().shortLabelFa}"
+            }
+            val supportedZones = SignalZone.entries.filter { z ->
+                z.leftLamp in validSupported || z.rightLamp in validSupported
+            }
+            val allZonesWhole = supportedZones.all { z ->
+                val lIn = z.leftLamp in active
+                val rIn = z.rightLamp in active
+                lIn == rIn
+            }
+            if (allZonesWhole) {
+                val activeZones = supportedZones.filter { it.leftLamp in active }
+                return if (activeZones.size == 1) {
+                    "فقط ${activeZones.first().shortLabelFa}"
+                } else {
+                    activeZones.joinToString(" + ") { it.shortLabelFa }
+                }
+            }
+            val leftSupported = validSupported.filterTo(mutableSetOf()) { it.side == SignalSide.LEFT }
+            val rightSupported = validSupported.filterTo(mutableSetOf()) { it.side == SignalSide.RIGHT }
+            if (active == leftSupported) return "فقط سمت چپ"
+            if (active == rightSupported) return "فقط سمت راست"
+
+            val ordered = entries.filter { it in active }
+            return if (ordered.size <= 3) {
+                ordered.joinToString(" + ") { it.shortLabelFa }
+            } else {
+                "${ordered.size} از ${validSupported.size} چراغ"
             }
         }
     }

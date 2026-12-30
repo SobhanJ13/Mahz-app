@@ -48,8 +48,8 @@ function getTargetDpr(w, h) {
   const raw = Math.min(window.devicePixelRatio || 1, 2.2);
   const vw = Math.max(1, w || stage.clientWidth || 360);
   const vh = Math.max(1, h || stage.clientHeight || 280);
-  const maxDpr = isCompactMode ? Math.min(raw, 1.65) : Math.min(raw, 1.75);
-  const maxPixels = isCompactMode ? 520000 : 1200000;
+  const maxDpr = isCompactMode ? Math.min(raw, 1.35) : Math.min(raw, 1.5);
+  const maxPixels = isCompactMode ? 380000 : 820000;
   const budgetDpr = Math.sqrt(maxPixels / (vw * vh));
   return Math.max(1.0, Math.min(maxDpr, budgetDpr));
 }
@@ -59,14 +59,14 @@ renderer.outputEncoding = THREE.sRGBEncoding;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.shadowMap.autoUpdate = false;
 renderer.shadowMap.needsUpdate = true;
 renderer.physicallyCorrectLights = false;
 stage.appendChild(renderer.domElement);
 
 const IS_WEBGL2 = !!(renderer.capabilities && renderer.capabilities.isWebGL2);
-const MAX_ANISO = Math.min(8, (renderer.capabilities && renderer.capabilities.getMaxAnisotropy) ? renderer.capabilities.getMaxAnisotropy() : 1);
+const MAX_ANISO = Math.min(4, (renderer.capabilities && renderer.capabilities.getMaxAnisotropy) ? renderer.capabilities.getMaxAnisotropy() : 1);
 function isPow2(v) { return v > 0 && (v & (v - 1)) === 0; }
 function polishTexture(tex) {
   if (!tex || !tex.isTexture) return;
@@ -233,7 +233,7 @@ scene.add(new THREE.Mesh(new THREE.SphereGeometry(68, 20, 12), skyMat));
 const keyLight = new THREE.DirectionalLight(0xffffff, 1.1);
 keyLight.position.set(4.5, 8.5, 4.0);
 keyLight.castShadow = true;
-keyLight.shadow.mapSize.set(1024, 1024);
+keyLight.shadow.mapSize.set(512, 512);
 keyLight.shadow.bias = -0.00032;
 keyLight.shadow.normalBias = 0.018;
 Object.assign(keyLight.shadow.camera, { left: -3.2, right: 3.2, top: 3.2, bottom: -3.2, near: 0.5, far: 22 });
@@ -354,14 +354,16 @@ const floorLight = new THREE.ShaderMaterial({
     uHead: { value: 0 },
     uHigh: { value: 0 },
     uTail: { value: 0 },
-    uL: { value: 0 },
-    uR: { value: 0 },
+    uFL: { value: 0 },
+    uFR: { value: 0 },
+    uRL: { value: 0 },
+    uRR: { value: 0 },
     uSigCol: { value: new THREE.Color(1.0, 0.72, 0.02) },
     uEnvMult: { value: 1.0 }
   },
   vertexShader: `varying vec2 vP; void main(){ vP = vec2(position.x, -position.y); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: `
-    uniform float uHead, uHigh, uTail, uL, uR, uEnvMult;
+    uniform float uHead, uHigh, uTail, uFL, uFR, uRL, uRR, uEnvMult;
     uniform vec3 uSigCol;
     varying vec2 vP;
     float pool(vec2 p, vec2 c, vec2 r){ vec2 d = (p - c) / r; return exp(-dot(d, d)); }
@@ -372,8 +374,10 @@ const floorLight = new THREE.ShaderMaterial({
       float b = smoothstep(0.0, 0.65, dz) * exp(-pow(max(0.0001, abs(vP.x) / w), 2.2)) * pow(max(0.0001, 1.0 - smoothstep(0.0, len, dz)), 1.5);
       vec3 col = vec3(1.0, 0.95, 0.82) * b * uHead * 0.56;
       col += vec3(1.0, 0.06, 0.07) * pool(vP, vec2(0.0, -1.42), vec2(0.55, 0.82)) * uTail * 0.52;
-      col += uSigCol * (pool(vP, vec2(0.56, 0.82), vec2(0.46)) + pool(vP, vec2(0.54, -1.12), vec2(0.52))) * uL * 0.46;
-      col += uSigCol * (pool(vP, vec2(-0.56, 0.82), vec2(0.46)) + pool(vP, vec2(-0.54, -1.12), vec2(0.52))) * uR * 0.46;
+      col += uSigCol * pool(vP, vec2(0.56, 0.82), vec2(0.46)) * uFL * 0.46;
+      col += uSigCol * pool(vP, vec2(0.54, -1.12), vec2(0.52)) * uRL * 0.46;
+      col += uSigCol * pool(vP, vec2(-0.56, 0.82), vec2(0.46)) * uFR * 0.46;
+      col += uSigCol * pool(vP, vec2(-0.54, -1.12), vec2(0.52)) * uRR * 0.46;
       col *= uEnvMult;
       float lum = max(col.r, max(col.g, col.b));
       if (lum <= 0.002) discard;
@@ -428,11 +432,17 @@ const state = {
   driveOn: false,
   kitL: false,
   kitR: false,
+  sigFrontL: true,
+  sigFrontR: true,
+  sigRearL: true,
+  sigRearR: true,
   fxPattern: null,
   lvHead: 0,
   lvTail: 0,
-  lvSigL: 0,
-  lvSigR: 0,
+  lvSigFL: 0,
+  lvSigFR: 0,
+  lvSigRL: 0,
+  lvSigRR: 0,
   flashUntil: 0,
   flashSeq: []
 };
@@ -516,29 +526,34 @@ const lensMat = (tex) => new THREE.MeshBasicMaterial({
 
 const headMat = lensMat(lensTex([[0, '#ffffff'], [0.55, '#fffdf4'], [0.85, '#ffeab8'], [1, 'rgba(255,225,160,0)']]));
 const tailMat = lensMat(lensTex([[0, '#ff8a7a'], [0.45, '#ff1a12'], [0.85, '#d60008'], [1, 'rgba(190,0,0,0)']]));
-const sigLMat = lensMat(AMBER_TEX);
-const sigRMat = lensMat(AMBER_TEX);
+const sigFLMat = lensMat(AMBER_TEX);
+const sigFRMat = lensMat(AMBER_TEX);
+const sigRLMat = lensMat(AMBER_TEX);
+const sigRRMat = lensMat(AMBER_TEX);
 
-const haloLMat = new THREE.SpriteMaterial({ map: AMBER_HALO_TEX, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, fog: false });
-const haloRMat = new THREE.SpriteMaterial({ map: AMBER_HALO_TEX, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, fog: false });
+const haloFLMat = new THREE.SpriteMaterial({ map: AMBER_HALO_TEX, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, fog: false });
+const haloFRMat = new THREE.SpriteMaterial({ map: AMBER_HALO_TEX, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, fog: false });
+const haloRLMat = new THREE.SpriteMaterial({ map: AMBER_HALO_TEX, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, fog: false });
+const haloRRMat = new THREE.SpriteMaterial({ map: AMBER_HALO_TEX, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, fog: false });
 const haloHeadMat = new THREE.SpriteMaterial({ map: lensTex([[0, 'rgba(255,255,255,0.95)'], [0.3, 'rgba(225,238,255,0.42)'], [1, 'rgba(200,225,255,0)']]), transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, fog: false });
 const haloHiMat = haloHeadMat.clone();
 const amberLensMat = new THREE.MeshStandardMaterial({ color: 0x9a4a00, roughness: 0.15, metalness: 0.2, side: THREE.DoubleSide });
 
 function applySignalColor() {
   const isWhite = state.signalColor === 'white';
-  sigLMat.map = isWhite ? WHITE_TEX : AMBER_TEX; sigLMat.needsUpdate = true;
-  sigRMat.map = isWhite ? WHITE_TEX : AMBER_TEX; sigRMat.needsUpdate = true;
-  haloLMat.map = isWhite ? WHITE_HALO_TEX : AMBER_HALO_TEX; haloLMat.needsUpdate = true;
-  haloRMat.map = isWhite ? WHITE_HALO_TEX : AMBER_HALO_TEX; haloRMat.needsUpdate = true;
+  const lTex = isWhite ? WHITE_TEX : AMBER_TEX;
+  const hTex = isWhite ? WHITE_HALO_TEX : AMBER_HALO_TEX;
+  [sigFLMat, sigFRMat, sigRLMat, sigRRMat].forEach(m => { m.map = lTex; m.needsUpdate = true; });
+  [haloFLMat, haloFRMat, haloRLMat, haloRRMat].forEach(m => { m.map = hTex; m.needsUpdate = true; });
   amberLensMat.color.setHex(isWhite ? 0xdbeafe : 0x9a4a00);
   floorLight.uniforms.uSigCol.value.setRGB(isWhite ? 0.85 : 1.0, isWhite ? 0.93 : 0.72, isWhite ? 1.0 : 0.02);
   glowL.color.setHex(isWhite ? 0xdbeafe : 0xffaa00);
   glowR.color.setHex(isWhite ? 0xdbeafe : 0xffaa00);
   if (current && current.lamps) {
     const emHex = isWhite ? 0xdbeafe : 0xff7a00;
-    current.lamps.sigL.forEach(m => m.emissive.setHex(emHex));
-    current.lamps.sigR.forEach(m => m.emissive.setHex(emHex));
+    ['sigFL', 'sigFR', 'sigRL', 'sigRR'].forEach(k => {
+      (current.lamps[k] || []).forEach(m => m.emissive.setHex(emHex));
+    });
   }
 }
 
@@ -665,18 +680,21 @@ function buildRig(m) {
   if (cfg.real) {
     cfg.rear.forEach((p, i) => {
       g.add(lens(m.holder, p, 0.048, 0.022, -1, amberLensMat, 0.06));
-      const gl = lens(m.holder, p, 0.056, 0.028, -1, i === 0 ? sigLMat : sigRMat, 0.06);
+      const gl = lens(m.holder, p, 0.056, 0.028, -1, i === 0 ? sigRLMat : sigRRMat, 0.06);
       gl.position.z = -0.003;
       g.add(gl);
     });
   } else {
-    [[cfg.front, 1], [cfg.rear, -1]].forEach(([list, dir]) => list.forEach((p, i) =>
-      g.add(lens(m.holder, p, cfg.sr[0], cfg.sr[1], dir, i === 0 ? sigLMat : sigRMat, cfg.depth))
-    ));
+    cfg.front.forEach((p, i) =>
+      g.add(lens(m.holder, p, cfg.sr[0], cfg.sr[1], 1, i === 0 ? sigFLMat : sigFRMat, cfg.depth))
+    );
+    cfg.rear.forEach((p, i) =>
+      g.add(lens(m.holder, p, cfg.sr[0], cfg.sr[1], -1, i === 0 ? sigRLMat : sigRRMat, cfg.depth))
+    );
   }
   // Always add visible additive halos on all 4 turn signals so kit blinks pop from every angle
-  [[cfg.front, 1], [cfg.rear, -1]].forEach(([list, dir]) => list.forEach((p, i) => {
-    const sp = new THREE.Sprite(i === 0 ? haloLMat : haloRMat);
+  [[cfg.front, 1, haloFLMat, haloFRMat], [cfg.rear, -1, haloRLMat, haloRRMat]].forEach(([list, dir, mL, mR]) => list.forEach((p, i) => {
+    const sp = new THREE.Sprite(i === 0 ? mL : mR);
     sp.position.set(p[0] * (cfg.real ? 1.15 : 1.06), p[1], p[2] + dir * 0.055);
     sp.scale.setScalar(dir < 0 ? 0.38 : 0.28);
     sp.userData.fx = true; sp.renderOrder = 9;
@@ -840,8 +858,10 @@ async function buildSH150(url) {
     head: std('head', 0xcfd8e6, 0.84, 0.11),
     tail: std('tail', 0x52060d, 0.24, 0.11),
     glass: std('glass', 0x141f2c, 0.12, 0.03, { transparent: true, opacity: 0.68, depthWrite: false }),
-    sigL: std('sigL', 0xd9680c, 0.25, 0.16),
-    sigR: std('sigR', 0xd9680c, 0.25, 0.16)
+    sigFL: std('sigFL', 0xd9680c, 0.25, 0.16),
+    sigFR: std('sigFR', 0xd9680c, 0.25, 0.16),
+    sigRL: std('sigRL', 0xd9680c, 0.25, 0.16),
+    sigRR: std('sigRR', 0xd9680c, 0.25, 0.16)
   };
   const PARTS = [
     ['chrome|F', 2646, 16788], ['chrome|R', 2646, 16788], ['chrome|', 23521, 140271],
@@ -877,7 +897,7 @@ async function buildSH150(url) {
         add(pickTriangles(I, rank, (r) => r === 1), hiMat);
       }
     } else if (name.startsWith('sig')) {
-      add(I, mats[name.endsWith('L') ? 'sigL' : 'sigR']);
+      add(I, mats[name]);
     } else {
       add(I, mats[name]);
     }
@@ -909,7 +929,7 @@ function prepare(key, gltf) {
     const matsRaw = Array.isArray(o.material) ? o.material : [o.material];
     const isTransparentMesh = matsRaw.every(m => m && m.transparent);
     const nm = (o.name || '').toLowerCase();
-    const skipShadow = isTransparentMesh || nm.startsWith('badge') || nm.startsWith('sig');
+    const skipShadow = isTransparentMesh || nm.startsWith('badge') || nm.startsWith('sig') || nm.startsWith('head') || nm.startsWith('tail') || nm.startsWith('chrome');
     o.castShadow = !skipShadow;
     o.receiveShadow = !isTransparentMesh;
     o.material = Array.isArray(o.material) ? o.material.map((m) => m.clone()) : o.material.clone();
@@ -936,7 +956,7 @@ function prepare(key, gltf) {
     });
   });
 
-  const lamps = { head: [], headHi: [], sigL: [], sigR: [] };
+  const lamps = { head: [], headHi: [], sigFL: [], sigFR: [], sigRL: [], sigRR: [] };
   gltf.scene.traverse((o) => {
     if (!o.isMesh || !cfg.packed || !lamps[o.material.name]) return;
     const isHead = o.material.name.startsWith('head');
@@ -1068,9 +1088,11 @@ function updateLights(now, dt) {
   const kit = evalKitLamps(now);
   state.lvHead = approach(state.lvHead, targetHead, 12, 10, dt);
   state.lvTail = approach(state.lvTail, targetTail, 18, 12, dt);
-  // Snap turn signals directly to the single-source-of-truth lamp state so 3D model and chips never diverge.
-  state.lvSigL = kit.l ? 1 : 0;
-  state.lvSigR = kit.r ? 1 : 0;
+  // Snap turn signals directly to the single-source-of-truth lamp state gated by individual corner switches.
+  state.lvSigFL = (kit.l && state.sigFrontL) ? 1 : 0;
+  state.lvSigFR = (kit.r && state.sigFrontR) ? 1 : 0;
+  state.lvSigRL = (kit.l && state.sigRearL)  ? 1 : 0;
+  state.lvSigRR = (kit.r && state.sigRearR)  ? 1 : 0;
 
   headMat.opacity = mode === 0 ? 0 : (mode === 1 ? 0.72 : 1.0) * Math.min(1, state.lvHead * 1.15);
   haloHeadMat.opacity = [0, 0.28, 0.62, 0.68][mode] || 0;
@@ -1100,29 +1122,39 @@ function updateLights(now, dt) {
   const spTailI = (state.brakeOn ? 1.1 : state.lvTail * 0.32) * day;
   tailGlow.intensity = spTailI > 0.01 ? spTailI : 0;
 
-  sigLMat.opacity = state.lvSigL;
-  sigRMat.opacity = state.lvSigR;
-  haloLMat.opacity = state.lvSigL;
-  haloRMat.opacity = state.lvSigR;
-  floorLight.uniforms.uL.value = state.lvSigL;
-  floorLight.uniforms.uR.value = state.lvSigR;
-  const spGL = state.lvSigL * 0.85;
-  const spGR = state.lvSigR * 0.85;
+  sigFLMat.opacity = state.lvSigFL;
+  sigFRMat.opacity = state.lvSigFR;
+  sigRLMat.opacity = state.lvSigRL;
+  sigRRMat.opacity = state.lvSigRR;
+  haloFLMat.opacity = state.lvSigFL;
+  haloFRMat.opacity = state.lvSigFR;
+  haloRLMat.opacity = state.lvSigRL;
+  haloRRMat.opacity = state.lvSigRR;
+  floorLight.uniforms.uFL.value = state.lvSigFL;
+  floorLight.uniforms.uFR.value = state.lvSigFR;
+  floorLight.uniforms.uRL.value = state.lvSigRL;
+  floorLight.uniforms.uRR.value = state.lvSigRR;
+  const spGL = Math.max(state.lvSigFL, state.lvSigRL * 0.7) * 0.85;
+  const spGR = Math.max(state.lvSigFR, state.lvSigRR * 0.7) * 0.85;
   glowL.intensity = spGL > 0.01 ? spGL : 0;
   glowR.intensity = spGR > 0.01 ? spGR : 0;
 
   throwMesh.visible = (
     floorLight.uniforms.uHead.value > 0.005 ||
     floorLight.uniforms.uTail.value > 0.005 ||
-    state.lvSigL > 0.005 ||
-    state.lvSigR > 0.005
+    state.lvSigFL > 0.005 ||
+    state.lvSigFR > 0.005 ||
+    state.lvSigRL > 0.005 ||
+    state.lvSigRR > 0.005
   );
 
   if (current && current.lamps) {
     current.lamps.head.forEach(m => { m.emissiveIntensity = [0, 0.5, 1.25, 1.35][mode] || 0; });
     current.lamps.headHi.forEach(m => { m.emissiveIntensity = [0, 0, 1.15, 2.4][mode] || 0; });
-    current.lamps.sigL.forEach(m => { m.emissiveIntensity = state.lvSigL * 1.9; });
-    current.lamps.sigR.forEach(m => { m.emissiveIntensity = state.lvSigR * 1.9; });
+    current.lamps.sigFL.forEach(m => { m.emissiveIntensity = state.lvSigFL * 1.9; });
+    current.lamps.sigFR.forEach(m => { m.emissiveIntensity = state.lvSigFR * 1.9; });
+    current.lamps.sigRL.forEach(m => { m.emissiveIntensity = state.lvSigRL * 1.9; });
+    current.lamps.sigRR.forEach(m => { m.emissiveIntensity = state.lvSigRR * 1.9; });
   }
 }
 
@@ -1206,6 +1238,12 @@ window.mahzApplyState = function(cfg) {
   if (typeof cfg.headMode === 'number') state.headMode = Math.max(0, Math.min(3, cfg.headMode | 0));
   if (typeof cfg.brakeOn === 'boolean') state.brakeOn = cfg.brakeOn;
   if (typeof cfg.driveOn === 'boolean') state.driveOn = cfg.driveOn;
+  if (typeof cfg.sigFront === 'boolean') { state.sigFrontL = cfg.sigFront; state.sigFrontR = cfg.sigFront; }
+  if (typeof cfg.sigRear === 'boolean')  { state.sigRearL = cfg.sigRear; state.sigRearR = cfg.sigRear; }
+  if (typeof cfg.sigFrontL === 'boolean') state.sigFrontL = cfg.sigFrontL;
+  if (typeof cfg.sigFrontR === 'boolean') state.sigFrontR = cfg.sigFrontR;
+  if (typeof cfg.sigRearL === 'boolean')  state.sigRearL = cfg.sigRearL;
+  if (typeof cfg.sigRearR === 'boolean')  state.sigRearR = cfg.sigRearR;
   if (!state.fxPattern) {
     if (typeof cfg.kitL === 'boolean') state.kitL = cfg.kitL;
     if (typeof cfg.kitR === 'boolean') state.kitR = cfg.kitR;
@@ -1264,9 +1302,15 @@ try {
   const qModel = qs.get('model');
   const qKitL = qs.get('kitL');
   const qKitR = qs.get('kitR');
+  const qSigFrontL = qs.get('sigFrontL'), qSigFrontR = qs.get('sigFrontR');
+  const qSigRearL = qs.get('sigRearL'), qSigRearR = qs.get('sigRearR');
   const qAutoRotate = qs.get('autoRotate');
   if (qKitL === '1' || qKitL === '0') state.kitL = qKitL === '1';
   if (qKitR === '1' || qKitR === '0') state.kitR = qKitR === '1';
+  if (qSigFrontL === '1' || qSigFrontL === '0') state.sigFrontL = qSigFrontL === '1';
+  if (qSigFrontR === '1' || qSigFrontR === '0') state.sigFrontR = qSigFrontR === '1';
+  if (qSigRearL === '1' || qSigRearL === '0')   state.sigRearL = qSigRearL === '1';
+  if (qSigRearR === '1' || qSigRearR === '0')   state.sigRearR = qSigRearR === '1';
   if (qAutoRotate === '1' || qAutoRotate === '0') {
     desiredAutoRotate = qAutoRotate === '1';
     controls.autoRotate = desiredAutoRotate;
@@ -1303,11 +1347,13 @@ function flushLightsNow() {
 const _origApplyState = window.mahzApplyState;
 window.mahzApplyState = function(cfg) {
   const prevL = state.kitL, prevR = state.kitR;
+  const prevSFL = state.sigFrontL, prevSFR = state.sigFrontR, prevSRL = state.sigRearL, prevSRR = state.sigRearR;
   const hadFx = !!state.fxPattern;
   if (current) markDirty();
   _origApplyState(cfg);
-  if (current && cfg && (typeof cfg.kitL === 'boolean' || typeof cfg.kitR === 'boolean') && (state.kitL !== prevL || state.kitR !== prevR || hadFx !== !!state.fxPattern)) {
-    flushLightsNow();
+  const sigMaskChanged = state.sigFrontL !== prevSFL || state.sigFrontR !== prevSFR || state.sigRearL !== prevSRL || state.sigRearR !== prevSRR;
+  if (current && (sigMaskChanged || (cfg && (typeof cfg.kitL === 'boolean' || typeof cfg.kitR === 'boolean') && (state.kitL !== prevL || state.kitR !== prevR || hadFx !== !!state.fxPattern)))) {
+    markDirty();
   }
 };
 const _origSetFx = window.mahzSetEffectPattern;
@@ -1321,7 +1367,8 @@ window.mahzSetKitLamps = function(l, r) {
     return;
   }
   _origSetKit(nextL, nextR);
-  flushLightsNow();
+  // Coalesce into the active rAF tick instead of synchronously rendering twice per frame
+  if (current) markDirty();
 };
 const _origFlash = window.mahzTriggerFlash;
 window.mahzTriggerFlash = function() { if (current) markDirty(); _origFlash(); };
@@ -1369,7 +1416,7 @@ function tick() {
     if (u >= 1) camAnim = null;
   }
 
-  const prevL = state.lvSigL, prevR = state.lvSigR, prevH = state.lvHead, prevT = state.lvTail;
+  const prevFL = state.lvSigFL, prevFR = state.lvSigFR, prevRL = state.lvSigRL, prevRR = state.lvSigRR, prevH = state.lvHead, prevT = state.lvTail;
   try {
     updateLights(now, dt);
   } catch (err) {
@@ -1378,7 +1425,11 @@ function tick() {
   controls.update();
 
   const camMoved = Math.abs(camera.position.x - prevCamX) + Math.abs(camera.position.y - prevCamY) + Math.abs(camera.position.z - prevCamZ) > 0.0005;
-  const lightsMoved = Math.abs(state.lvSigL - prevL) + Math.abs(state.lvSigR - prevR) + Math.abs(state.lvHead - prevH) + Math.abs(state.lvTail - prevT) > 0.001;
+  const lightsMoved = (
+    Math.abs(state.lvSigFL - prevFL) + Math.abs(state.lvSigFR - prevFR) +
+    Math.abs(state.lvSigRL - prevRL) + Math.abs(state.lvSigRR - prevRR) +
+    Math.abs(state.lvHead - prevH) + Math.abs(state.lvTail - prevT)
+  ) > 0.001;
   const flashActive = state.flashSeq.some(([a, b]) => now >= a && now <= b + 80);
   if (current && (showAnim || camAnim || controls.autoRotate || camMoved || lightsMoved || flashActive || state.fxPattern || dirtyFrames > 0)) {
     prevCamX = camera.position.x; prevCamY = camera.position.y; prevCamZ = camera.position.z;

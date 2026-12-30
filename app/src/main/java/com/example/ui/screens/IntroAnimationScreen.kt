@@ -39,10 +39,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.ui.components.ShowroomAssetCache
 import java.io.ByteArrayInputStream
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val INTRO_HOST = "appassets.androidplatform.net"
@@ -82,39 +80,17 @@ fun IntroAnimationScreen(
 
     val context = LocalContext.current
     val appCtx = remember(context) { context.applicationContext }
-    val introAssetCache = remember { ConcurrentHashMap<String, ByteArray>() }
 
     LaunchedEffect(appCtx) {
         withContext(Dispatchers.IO) {
-            listOf(
-                "intro/index.html",
-                "intro/models/head.glb",
-                "intro/models/body.glb"
-            ).forEach { path ->
-                launch {
-                    if (!introAssetCache.containsKey(path)) {
-                        runCatching {
-                            appCtx.assets.open(path).use { it.readBytes() }
-                        }.getOrNull()?.let { introAssetCache.putIfAbsent(path, it) }
-                    }
-                }
-            }
+            // Defer showroom JS preload until intro has started smoothly
+            kotlinx.coroutines.delay(2500L)
             listOf(
                 "showroom/three/three.min.js",
                 "showroom/three/GLTFLoader.js",
-                "showroom/three/meshopt_decoder.js",
-                "showroom/three/CopyShader.js",
-                "showroom/three/LuminosityHighPassShader.js",
-                "showroom/three/EffectComposer.js",
-                "showroom/three/RenderPass.js",
-                "showroom/three/ShaderPass.js",
-                "showroom/three/UnrealBloomPass.js",
-                "showroom/models/pars.glb",
-                "showroom/models/saipa.glb"
+                "showroom/three/meshopt_decoder.js"
             ).forEach { path ->
-                launch {
-                    ShowroomAssetCache.readBytes(appCtx, path)
-                }
+                ShowroomAssetCache.readBytes(appCtx, path)
             }
         }
     }
@@ -212,16 +188,9 @@ fun IntroAnimationScreen(
                                     ByteArrayInputStream(it)
                                 }
                             } else {
-                                introAssetCache[assetPath]?.let {
-                                    ByteArrayInputStream(it)
-                                } ?: runCatching {
-                                    appCtx.assets.open(assetPath).use { it.readBytes() }
-                                }.getOrNull()?.let { bytes ->
-                                    if (bytes.size <= 4 * 1024 * 1024) {
-                                        introAssetCache.putIfAbsent(assetPath, bytes)
-                                    }
-                                    ByteArrayInputStream(bytes)
-                                }
+                                runCatching {
+                                    appCtx.assets.open(assetPath)
+                                }.getOrNull()
                             }
 
                             return if (stream != null) {
@@ -282,7 +251,6 @@ fun IntroAnimationScreen(
 
     DisposableEffect(Unit) {
         onDispose {
-            introAssetCache.clear()
             webViewRef?.let { wv ->
                 runCatching {
                     wv.evaluateJavascript("window.mahzStopIntro && window.mahzStopIntro();", null)

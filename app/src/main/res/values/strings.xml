@@ -20,4 +20,7 @@
     <string name="speed_reset_cd">بازنشانی سرعت به عادی</string>
     <string name="quick_control_toggle_cd">نمایش یا مخفی کردن پنل کنترل سریع</string>
     <string name="speed_control_toggle_cd">نمایش یا مخفی کردن پنل سرعت</string>
+    <string name="settings_bg_video_title">ویدیوی پس‌زمینه موتور ریتم</string>
+    <string name="settings_bg_video_desc_on">پخش حلقه‌ای و بی‌صدا در بخش موزیک فعال است</string>
+    <string name="settings_bg_video_desc_off">غیرفعال · استفاده از پس‌زمینه ساده</string>
 </resources>

@@ -54,7 +54,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.model.BikeModel
 import com.example.model.CarBodyColor
 import com.example.model.CarModel
+import com.example.model.ShowroomCamera
 import com.example.model.ShowroomLightState
+import com.example.model.SignalLamp
 import com.example.model.SignalPosition
 import com.example.model.TurnSignalColor
 import com.example.ui.ActiveEffectPattern
@@ -177,6 +179,7 @@ fun Car3DShowroomView(
     bodyColor: CarBodyColor,
     signalColor: TurnSignalColor,
     signalPositions: Set<SignalPosition> = SignalPosition.ALL,
+    signalLamps: Set<SignalLamp> = SignalLamp.fromPositions(signalPositions),
     lamp0On: Boolean,
     lamp1On: Boolean,
     showroomLight: ShowroomLightState,
@@ -194,6 +197,7 @@ fun Car3DShowroomView(
             hasFog = carModel.hasFog,
             signalColor = signalColor,
             signalPositions = signalPositions,
+            signalLamps = signalLamps,
             lamp0On = lamp0On,
             lamp1On = lamp1On,
             lampStateFlow = lampStateFlow,
@@ -210,6 +214,8 @@ fun Bike3DShowroomView(
     bikeModel: BikeModel,
     paintKey: String,
     signalColor: TurnSignalColor,
+    signalPositions: Set<SignalPosition> = SignalPosition.ALL,
+    signalLamps: Set<SignalLamp> = SignalLamp.fromPositions(signalPositions),
     lamp0On: Boolean,
     lamp1On: Boolean,
     showroomLight: ShowroomLightState,
@@ -227,6 +233,8 @@ fun Bike3DShowroomView(
             paintKey = paintKey.ifBlank { "orig" },
             hasFog = false,
             signalColor = signalColor,
+            signalPositions = signalPositions,
+            signalLamps = signalLamps,
             lamp0On = lamp0On,
             lamp1On = lamp1On,
             lampStateFlow = lampStateFlow,
@@ -248,6 +256,7 @@ private fun ShowroomWebView(
     hasFog: Boolean,
     signalColor: TurnSignalColor,
     signalPositions: Set<SignalPosition> = SignalPosition.ALL,
+    signalLamps: Set<SignalLamp> = SignalLamp.fromPositions(signalPositions),
     lamp0On: Boolean,
     lamp1On: Boolean,
     lampStateFlow: StateFlow<LampVisualState>? = null,
@@ -266,8 +275,6 @@ private fun ShowroomWebView(
 
     var lastHandledFlashNonce by remember { mutableIntStateOf(showroomLight.flashNonce) }
     var lastHandledShowNonce by remember { mutableIntStateOf(showroomLight.welcomeShowNonce) }
-    var lastPushedLampKey by remember { mutableIntStateOf(-1) }
-    var lastAppliedPayload by remember { mutableStateOf<String?>(null) }
 
     val initialLamps = lampStateFlow?.value
     val effectiveLamp0 = initialLamps?.lamp0On ?: lamp0On
@@ -277,12 +284,72 @@ private fun ShowroomWebView(
     val latestLamp0 by rememberUpdatedState(effectiveLamp0)
     val latestLamp1 by rememberUpdatedState(effectiveLamp1)
     val latestAutoRotate by rememberUpdatedState(showroomLight.autoRotate)
-    val sigFront = isBike || (SignalPosition.FRONT in signalPositions)
-    val sigFender = !isBike && (SignalPosition.FENDER in signalPositions)
-    val sigRear = isBike || (SignalPosition.REAR in signalPositions)
-    val latestSigFront by rememberUpdatedState(sigFront)
-    val latestSigFender by rememberUpdatedState(sigFender)
-    val latestSigRear by rememberUpdatedState(sigRear)
+    val sigFrontL = SignalLamp.FRONT_LEFT in signalLamps
+    val sigFrontR = SignalLamp.FRONT_RIGHT in signalLamps
+    val sigFenderL = !isBike && (SignalLamp.FENDER_LEFT in signalLamps)
+    val sigFenderR = !isBike && (SignalLamp.FENDER_RIGHT in signalLamps)
+    val sigMirrorL = !isBike && (SignalLamp.MIRROR_LEFT in signalLamps)
+    val sigMirrorR = !isBike && (SignalLamp.MIRROR_RIGHT in signalLamps)
+    val sigRearL = SignalLamp.REAR_LEFT in signalLamps
+    val sigRearR = SignalLamp.REAR_RIGHT in signalLamps
+    val latestSigFrontL by rememberUpdatedState(sigFrontL)
+    val latestSigFrontR by rememberUpdatedState(sigFrontR)
+    val latestSigFenderL by rememberUpdatedState(sigFenderL)
+    val latestSigFenderR by rememberUpdatedState(sigFenderR)
+    val latestSigMirrorL by rememberUpdatedState(sigMirrorL)
+    val latestSigMirrorR by rememberUpdatedState(sigMirrorR)
+    val latestSigRearL by rememberUpdatedState(sigRearL)
+    val latestSigRearR by rememberUpdatedState(sigRearR)
+    val latestShowGuides by rememberUpdatedState(showroomLight.showGuides)
+
+    // Match the exact state already loaded via initialUrl + JS defaults so engineReady skips a redundant IPC call
+    val initialMatchesDefaults = remember {
+        showroomLight.headMode == 1 &&
+            !showroomLight.fogOn &&
+            !showroomLight.brakeOn &&
+            !showroomLight.reverseOn &&
+            !showroomLight.driveOn &&
+            showroomLight.camera == ShowroomCamera.REAR_HERO
+    }
+    var lastPushedLampKey by remember {
+        mutableIntStateOf(
+            if (initialMatchesDefaults) {
+                (if (effectiveLamp0) 1 else 0) or (if (effectiveLamp1) 2 else 0)
+            } else {
+                -1
+            }
+        )
+    }
+    var lastAppliedPayload by remember {
+        mutableStateOf<String?>(
+            if (initialMatchesDefaults) {
+                JSONObject().apply {
+                    put("model", modelKey)
+                    put("paint", paintKey)
+                    put("signalColor", signalColor.id)
+                    put("sigFrontL", sigFrontL)
+                    put("sigFrontR", sigFrontR)
+                    put("sigFenderL", sigFenderL)
+                    put("sigFenderR", sigFenderR)
+                    put("sigMirrorL", sigMirrorL)
+                    put("sigMirrorR", sigMirrorR)
+                    put("sigRearL", sigRearL)
+                    put("sigRearR", sigRearR)
+                    put("headMode", showroomLight.headMode)
+                    put("fogOn", false)
+                    put("brakeOn", false)
+                    put("revOn", false)
+                    put("driveOn", false)
+                    put("autoRotate", showroomLight.autoRotate)
+                    put("showGuides", showroomLight.showGuides)
+                    put("env", showroomLight.env.id)
+                    put("camera", showroomLight.camera.id)
+                }.toString()
+            } else {
+                null
+            }
+        )
+    }
 
     // Build initial URL with query params so the WebView starts fetching the GLB immediately
     val initialUrl = remember(entryUrl) {
@@ -290,13 +357,19 @@ private fun ShowroomWebView(
             .appendQueryParameter("model", modelKey)
             .appendQueryParameter("paint", paintKey)
             .appendQueryParameter("signalColor", signalColor.id)
-            .appendQueryParameter("sigFront", if (sigFront) "1" else "0")
-            .appendQueryParameter("sigFender", if (sigFender) "1" else "0")
-            .appendQueryParameter("sigRear", if (sigRear) "1" else "0")
+            .appendQueryParameter("sigFrontL", if (sigFrontL) "1" else "0")
+            .appendQueryParameter("sigFrontR", if (sigFrontR) "1" else "0")
+            .appendQueryParameter("sigFenderL", if (sigFenderL) "1" else "0")
+            .appendQueryParameter("sigFenderR", if (sigFenderR) "1" else "0")
+            .appendQueryParameter("sigMirrorL", if (sigMirrorL) "1" else "0")
+            .appendQueryParameter("sigMirrorR", if (sigMirrorR) "1" else "0")
+            .appendQueryParameter("sigRearL", if (sigRearL) "1" else "0")
+            .appendQueryParameter("sigRearR", if (sigRearR) "1" else "0")
             .appendQueryParameter("env", showroomLight.env.id)
             .appendQueryParameter("kitL", if (effectiveLamp0) "1" else "0")
             .appendQueryParameter("kitR", if (effectiveLamp1) "1" else "0")
             .appendQueryParameter("autoRotate", if (showroomLight.autoRotate) "1" else "0")
+            .appendQueryParameter("showGuides", if (showroomLight.showGuides) "1" else "0")
             .build()
             .toString()
     }
@@ -464,15 +537,21 @@ private fun ShowroomWebView(
         paintKey,
         hasFog,
         signalColor,
-        sigFront,
-        sigFender,
-        sigRear,
+        sigFrontL,
+        sigFrontR,
+        sigFenderL,
+        sigFenderR,
+        sigMirrorL,
+        sigMirrorR,
+        sigRearL,
+        sigRearR,
         showroomLight.headMode,
         showroomLight.fogOn,
         showroomLight.brakeOn,
         showroomLight.reverseOn,
         showroomLight.driveOn,
         showroomLight.autoRotate,
+        showroomLight.showGuides,
         showroomLight.env,
         showroomLight.camera
     ) {
@@ -484,15 +563,21 @@ private fun ShowroomWebView(
             put("model", modelKey)
             put("paint", paintKey)
             put("signalColor", signalColor.id)
-            put("sigFront", sigFront)
-            put("sigFender", sigFender)
-            put("sigRear", sigRear)
+            put("sigFrontL", sigFrontL)
+            put("sigFrontR", sigFrontR)
+            put("sigFenderL", sigFenderL)
+            put("sigFenderR", sigFenderR)
+            put("sigMirrorL", sigMirrorL)
+            put("sigMirrorR", sigMirrorR)
+            put("sigRearL", sigRearL)
+            put("sigRearR", sigRearR)
             put("headMode", showroomLight.headMode)
             put("fogOn", showroomLight.fogOn && hasFog)
             put("brakeOn", showroomLight.brakeOn)
             put("revOn", showroomLight.reverseOn)
             put("driveOn", showroomLight.driveOn)
             put("autoRotate", showroomLight.autoRotate)
+            put("showGuides", showroomLight.showGuides)
             put("env", showroomLight.env.id)
             put("camera", showroomLight.camera.id)
         }.toString()
@@ -568,7 +653,7 @@ private fun ShowroomWebView(
                         val l1 = latestLamp1
                         lastPushedLampKey = (if (l0) 1 else 0) or (if (l1) 2 else 0)
                         wv.evaluateJavascript(
-                            "window.mahzClearEffectPattern&&window.mahzClearEffectPattern();window.mahzApplyState&&window.mahzApplyState({autoRotate:$latestAutoRotate,sigFront:$latestSigFront,sigFender:$latestSigFender,sigRear:$latestSigRear,kitL:$l0,kitR:$l1});window.mahzSetPaused(false);",
+                            "window.mahzClearEffectPattern&&window.mahzClearEffectPattern();window.mahzApplyState&&window.mahzApplyState({autoRotate:$latestAutoRotate,showGuides:$latestShowGuides,sigFrontL:$latestSigFrontL,sigFrontR:$latestSigFrontR,sigFenderL:$latestSigFenderL,sigFenderR:$latestSigFenderR,sigMirrorL:$latestSigMirrorL,sigMirrorR:$latestSigMirrorR,sigRearL:$latestSigRearL,sigRearR:$latestSigRearR,kitL:$l0,kitR:$l1});window.mahzSetPaused(false);",
                             null
                         )
                     }
