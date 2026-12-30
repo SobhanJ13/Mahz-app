@@ -402,7 +402,7 @@ private fun ShowroomWebView(
                         allowContentAccess = false
                         useWideViewPort = true
                         loadWithOverviewMode = true
-                        cacheMode = WebSettings.LOAD_CACHE_ELSE_NETWORK
+                        cacheMode = WebSettings.LOAD_NO_CACHE
                     }
 
                     setOnTouchListener { v, event ->
@@ -468,7 +468,7 @@ private fun ShowroomWebView(
                                 val encoding = if (isTextMimeType(mime)) "UTF-8" else null
                                 val headers = mapOf(
                                     "Access-Control-Allow-Origin" to "*",
-                                    "Cache-Control" to "private, max-age=86400, immutable"
+                                    "Cache-Control" to "no-store"
                                 )
                                 WebResourceResponse(
                                     mime,

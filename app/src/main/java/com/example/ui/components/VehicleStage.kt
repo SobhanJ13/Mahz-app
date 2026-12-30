@@ -37,7 +37,6 @@ import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Highlight
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.TwoWheeler
 import androidx.compose.material.icons.filled.Visibility
@@ -149,12 +148,6 @@ fun VehicleStage(
 
     var controlsExpanded by rememberSaveable { mutableStateOf(false) }
     var is3DHidden by rememberSaveable { mutableStateOf(false) }
-    var localShowGuides by rememberSaveable { mutableStateOf(showroomLight.showGuides) }
-    val effectiveShowGuides = if (onToggleGuides != null) showroomLight.showGuides else localShowGuides
-    val effectiveShowroomLight = remember(showroomLight, effectiveShowGuides) {
-        if (showroomLight.showGuides == effectiveShowGuides) showroomLight
-        else showroomLight.copy(showGuides = effectiveShowGuides)
-    }
     val hide3DView = is3DStage && is3DHidden
     val hasShowroomLightControls = is3DStage && (
         onHeadModeChange != null ||
@@ -217,7 +210,7 @@ fun VehicleStage(
                         lamp0On = lamp0On,
                         lamp1On = lamp1On,
                         lampStateFlow = lampStateFlow,
-                        showroomLight = effectiveShowroomLight,
+                        showroomLight = showroomLight,
                         activeEffectPattern = activeEffectPattern,
                         activeEffectPatternFlow = activeEffectPatternFlow,
                         isFullscreen = isFullscreen
@@ -293,49 +286,6 @@ fun VehicleStage(
                                     tint = if (hide3DView) Color(0xFF9BA8BE) else LedCyan,
                                     modifier = Modifier.size(17.dp)
                                 )
-                            }
-                        }
-
-                        if (!hide3DView) {
-                            Box(
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .clip(CircleShape)
-                                    .clickable {
-                                        if (onToggleGuides != null) {
-                                            onToggleGuides()
-                                        } else {
-                                            localShowGuides = !localShowGuides
-                                        }
-                                    }
-                                    .testTag("toggle_3d_guides_showroom"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(32.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (effectiveShowGuides) Color(0xD9102336) else Color(0xBA0E1420)
-                                        )
-                                        .border(
-                                            1.dp,
-                                            if (effectiveShowGuides) LedCyan.copy(alpha = 0.8f) else Color(0xFF2B3952),
-                                            CircleShape
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Info,
-                                        contentDescription = if (effectiveShowGuides) {
-                                            "مخفی کردن راهنمای اجزای چراغ"
-                                        } else {
-                                            "نمایش راهنمای اجزای چراغ"
-                                        },
-                                        tint = if (effectiveShowGuides) LedCyan else Color(0xFF9BA8BE),
-                                        modifier = Modifier.size(17.dp)
-                                    )
-                                }
                             }
                         }
                     }
