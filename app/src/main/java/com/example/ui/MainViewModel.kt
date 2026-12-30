@@ -7,7 +7,9 @@ import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
+import java.io.File
 import com.example.audio.DemoBeatGenerator
 import com.example.audio.MusicPlaybackState
 import com.example.audio.MusicSyncEngine
@@ -153,7 +155,10 @@ data class MainUiState(
 
 private const val PREVIEW_EDIT_LOCK_MSG = "اول پیش‌نمایش را غیرفعال کنید، بعد ویرایش کنید"
 
-class MainViewModel(application: Application) : AndroidViewModel(application) {
+class MainViewModel(
+    application: Application,
+    private val savedStateHandle: SavedStateHandle = SavedStateHandle()
+) : AndroidViewModel(application) {
     private val appContext = application.applicationContext
     private val db = KitDatabase.getInstance(appContext)
     private val settingsRepo = SettingsRepository(appContext)
@@ -161,8 +166,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val playlistRepo = PlaylistRepository(db.playlistDao())
     private val espClient = EspKitClient(appContext)
 
-    private val _uiState = MutableStateFlow(MainUiState())
+    private val restoredInMain: Boolean = savedStateHandle.get<Boolean>(KEY_IN_MAIN) == true
+    private val restoredTab: MainTab = savedStateHandle.get<String>(KEY_ACTIVE_TAB)
+        ?.let { name -> MainTab.entries.firstOrNull { it.name == name } }
+        ?: MainTab.EFFECTS
+    private val restoredDemoMode: Boolean = savedStateHandle.get<Boolean>(KEY_DEMO_MODE) == true
+    private val restoredPlaylistId: Long = savedStateHandle.get<Long>(KEY_ACTIVE_PLAYLIST_ID) ?: -1L
+
+    private val _uiState = MutableStateFlow(
+        if (restoredInMain) {
+            MainUiState(
+                destination = AppDestination.MAIN,
+                activeTab = restoredTab,
+                demoMode = restoredDemoMode,
+                connectionMode = if (restoredDemoMode) ConnectionMode.DEMO else ConnectionMode.CHECKING,
+                activePlaylistId = restoredPlaylistId
+            )
+        } else {
+            MainUiState()
+        }
+    )
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
+
+    private companion object {
+        const val KEY_ACTIVE_TAB = "active_tab"
+        const val KEY_IN_MAIN = "in_main"
+        const val KEY_DEMO_MODE = "demo_mode"
+        const val KEY_ACTIVE_PLAYLIST_ID = "active_playlist_id"
+    }
 
     private val _lampState = MutableStateFlow(LampVisualState())
     val lampState: StateFlow<LampVisualState> = _lampState.asStateFlow()
@@ -463,7 +494,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val sessionId = effectSessionId
         val speed = speedForEffect(effect, isPreview = false)
         viewModelScope.launch(Dispatchers.IO) {
-            val csv = effect.copy(steps = steps).toCsv(speedMultiplier = speed, swapChannels = s.settings.swapChannels)
+            val csv = EffectPlaybackTimeline.encodeStepsToCsv(steps, speedMultiplier = speed, swapChannels = s.settings.swapChannels)
             val res = espClient.sendEffectCsvWithTiming(s.settings.deviceIp, csv, s.settings.bindWifi, false)
             withContext(Dispatchers.Main.immediate) {
                 if (sessionId == effectSessionId && res.ok) {
@@ -580,10 +611,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     bikeModel = stored.bikeModel
                 )
             }
-            val pingJob = launch { probeDevice(stored.deviceIp, stored.bindWifi) }
-            delay(2500L)
-            pingJob.join()
-            finishSplash()
+            val pingJob = launch {
+                if (!restoredDemoMode) {
+                    probeDevice(stored.deviceIp, stored.bindWifi)
+                }
+            }
+            if (!restoredInMain) {
+                delay(2500L)
+                pingJob.join()
+                finishSplash()
+            } else {
+                pingJob.join()
+            }
         }
     }
 
@@ -600,6 +639,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             state.connectionMode != ConnectionMode.ONLINE && !state.demoMode -> AppDestination.CONNECT
             !state.settings.onboardingDone -> AppDestination.VEHICLE_PICK
             else -> AppDestination.MAIN
+        }
+        if (next == AppDestination.MAIN) {
+            savedStateHandle[KEY_IN_MAIN] = true
         }
         _uiState.update { it.copy(destination = next) }
     }
@@ -626,6 +668,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             if (curr.settings.onboardingDone) AppDestination.MAIN else AppDestination.VEHICLE_PICK
                         } else {
                             curr.destination
+                        }
+                        if (autoRoute == AppDestination.MAIN) {
+                            savedStateHandle[KEY_IN_MAIN] = true
                         }
                         curr.copy(
                             connectionMode = updatedMode,
@@ -714,8 +759,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val visualDurationMs = 900L
         effectCommandJob?.cancel()
         effectCommandJob = viewModelScope.launch(Dispatchers.IO) {
-            val csv = LightEffect(name = "__handshake__", steps = handshakeSteps)
-                .toCsv(speedMultiplier = 1f, swapChannels = s.settings.swapChannels)
+            val csv = EffectPlaybackTimeline.encodeStepsToCsv(
+                steps = handshakeSteps,
+                speedMultiplier = 1f,
+                swapChannels = s.settings.swapChannels
+            )
             val result = espClient.sendEffectCsvWithTiming(
                 ip = s.settings.deviceIp,
                 csv = csv,
@@ -753,7 +801,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _activeEffectPattern.value = null
             }
             deviceFxLoopActive = false
-            _lampState.value = LampVisualState(lamp0On = false, lamp1On = false)
+            _lampState.value = EffectPlaybackTimeline.lampStateForBits(0)
             _uiState.update { curr ->
                 if (curr.activeEffectName == "__handshake__") {
                     curr.copy(activeEffectName = null)
@@ -806,10 +854,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             probeDevice(s.deviceIp, s.bindWifi)
             val curr = _uiState.value
             if (curr.connectionMode == ConnectionMode.ONLINE && curr.destination == AppDestination.CONNECT) {
+                val targetDest = if (curr.settings.onboardingDone) AppDestination.MAIN else AppDestination.VEHICLE_PICK
+                if (targetDest == AppDestination.MAIN) {
+                    savedStateHandle[KEY_IN_MAIN] = true
+                }
                 _uiState.update {
-                    it.copy(
-                        destination = if (curr.settings.onboardingDone) AppDestination.MAIN else AppDestination.VEHICLE_PICK
-                    )
+                    it.copy(destination = targetDest)
                 }
             }
         }
@@ -818,11 +868,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun enableDemoMode() {
         isDevicePairedOnline = false
         musicEngine.updateLookaheadLatencyMs(null, isDemo = true)
+        savedStateHandle[KEY_DEMO_MODE] = true
         _uiState.update { curr ->
             val nextDest = if (curr.destination == AppDestination.CONNECT) {
                 if (curr.settings.onboardingDone) AppDestination.MAIN else AppDestination.VEHICLE_PICK
             } else {
                 curr.destination
+            }
+            if (nextDest == AppDestination.MAIN) {
+                savedStateHandle[KEY_IN_MAIN] = true
             }
             curr.copy(
                 demoMode = true,
@@ -837,6 +891,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val currentDemo = _uiState.value.demoMode
         if (currentDemo) {
             isDevicePairedOnline = false
+            savedStateHandle[KEY_DEMO_MODE] = false
             _uiState.update {
                 it.copy(
                     demoMode = false,
@@ -1034,13 +1089,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 settingsRepo.markIntroAnimationSeen()
             }
             stopAllOutputs(sendToDevice = true)
+            val nextDest = if (!alreadySeen) AppDestination.INTRO else AppDestination.MAIN
+            if (nextDest == AppDestination.MAIN) {
+                savedStateHandle[KEY_IN_MAIN] = true
+            }
             _uiState.update {
                 it.copy(
                     settings = it.settings.copy(
                         onboardingDone = true,
                         introAnimationSeen = true
                     ),
-                    destination = if (!alreadySeen) AppDestination.INTRO else AppDestination.MAIN
+                    destination = nextDest
                 )
             }
         }
@@ -1048,6 +1107,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun finishIntro() {
         if (_uiState.value.destination == AppDestination.INTRO) {
+            savedStateHandle[KEY_IN_MAIN] = true
             _uiState.update { it.copy(destination = AppDestination.MAIN) }
         }
     }
@@ -1056,6 +1116,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         stopAllOutputs(sendToDevice = true)
         isMusicSessionActive.value = false
         musicEngine.stop()
+        savedStateHandle[KEY_IN_MAIN] = false
+        savedStateHandle[KEY_ACTIVE_TAB] = MainTab.EFFECTS.name
         viewModelScope.launch {
             settingsRepo.resetOnboarding()
             _uiState.update {
@@ -1068,7 +1130,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectTab(tab: MainTab) {
+        savedStateHandle[KEY_ACTIVE_TAB] = tab.name
         _uiState.update { it.copy(activeTab = tab) }
+    }
+
+    fun enterMusicSection() {
+        savedStateHandle[KEY_ACTIVE_TAB] = MainTab.MUSIC.name
+        _uiState.update { state ->
+            val nextDest = if (state.destination == AppDestination.MAIN || state.settings.onboardingDone) {
+                savedStateHandle[KEY_IN_MAIN] = true
+                AppDestination.MAIN
+            } else {
+                state.destination
+            }
+            state.copy(
+                destination = nextDest,
+                activeTab = MainTab.MUSIC
+            )
+        }
+    }
+
+    fun showPickerError(message: String) {
+        _uiState.update { it.copy(snackbarMessage = message) }
     }
 
     // --- Effects & Manual Control (with Music-vs-Effect conflict protection) ---
@@ -1222,11 +1305,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         isPreview: Boolean,
         settledFromMusic: Boolean = false
     ) {
+        val wasMusicSession = isMusicSessionActive.value
         val wasMusicActive = settledFromMusic || musicEngine.state.value.isPlaying
         val hadActiveLoop = deviceFxLoopActive || wasMusicActive
         isMusicSessionActive.value = false
-        musicEngine.pause()
-        cancelMusicSendJob()
+        if (wasMusicActive || wasMusicSession) {
+            musicEngine.pause()
+            cancelMusicSendJob()
+        }
         speedSyncJob?.cancel()
         composerPlayJob?.cancel()
         composerPlayJob = null
@@ -1236,19 +1322,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val sessionId = ++effectSessionId
 
         val steps = effect.steps.ifEmpty { listOf(EffectStep(true, true, 500)) }
-        val firstStep = steps[0]
         val appliedSpeed = speedForEffect(effect, isPreview = isPreview)
         val displayLabel = if (effect.name == "__composer__") "افکت ترکیبی" else "افکت «${effect.name}»"
 
-        // Reset all lights synchronously to the effect's exact first-step state before starting any timer/coroutine
+        // Always drive the stage from _lampState (single source of truth).
+        // On real hardware we wait for the ESP-07 ACK before switching _lampState so the UI never
+        // flashes step 0, freezes during RTT/settle, and then jumps mid-cycle.
         _activeEffectPattern.value = null
-        _lampState.value = LampVisualState(lamp0On = firstStep.ch0, lamp1On = firstStep.ch1)
 
         val nextActiveName = if (isPreview) "__preview__" else effect.name
         if (!isPreview && effect.name != "__handshake__") {
             hasPlayedInitialHandshake = true
             viewModelScope.launch { settingsRepo.setLastActiveEffectName(effect.name) }
         }
+
+        val s = _uiState.value.settings
+        val demo = _uiState.value.demoMode
+        if (demo) {
+            deviceFxLoopActive = true
+            _uiState.update {
+                it.copy(
+                    activeEffectName = nextActiveName,
+                    builder = it.builder.copy(isPreviewing = isPreview),
+                    pendingMusicConflict = null,
+                    lastCommandLog = "اجرای $displayLabel (${steps.size} مرحله) ✓"
+                )
+            }
+            startEffectPreviewLoop(
+                steps = steps,
+                speedMultiplier = appliedSpeed,
+                originElapsedMs = SystemClock.elapsedRealtime(),
+                anchorToFirstStep = true
+            )
+            return
+        }
+
         _uiState.update {
             it.copy(
                 activeEffectName = nextActiveName,
@@ -1257,26 +1365,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
 
-        val s = _uiState.value.settings
-        val demo = _uiState.value.demoMode
-        if (demo) {
-            deviceFxLoopActive = true
-            startEffectPreviewLoop(
-                steps = steps,
-                speedMultiplier = appliedSpeed,
-                originElapsedMs = SystemClock.elapsedRealtime(),
-                anchorToFirstStep = true
-            )
-            _uiState.update {
-                it.copy(lastCommandLog = "اجرای $displayLabel (${steps.size} مرحله) ✓")
-            }
-            return
-        }
-
         // Wait for ESP-07 ACK and anchor the visual loop to the estimated device start instant
         // so alternating effects stay strictly in phase with the physical lamps instead of inverting.
         effectCommandJob = viewModelScope.launch(Dispatchers.IO) {
-            val csv = effect.copy(steps = steps).toCsv(
+            val csv = EffectPlaybackTimeline.encodeStepsToCsv(
+                steps = steps,
                 speedMultiplier = appliedSpeed,
                 swapChannels = s.swapChannels
             )
@@ -1326,7 +1419,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 reportCommandOutcome(false)
                 deviceFxLoopActive = false
-                _lampState.value = LampVisualState(lamp0On = false, lamp1On = false)
+                _lampState.value = EffectPlaybackTimeline.lampStateForBits(0)
                 _uiState.update {
                     it.copy(
                         activeEffectName = null,
@@ -1346,46 +1439,80 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         anchorToFirstStep: Boolean = false
     ) {
         effectJob?.cancel()
-        val stepDurations = steps.map { it.scaledDurationMs(speedMultiplier).toLong() }
-        val cycleMs = stepDurations.sum().coerceAtLeast(20L)
+        val timeline = EffectPlaybackTimeline.compile(steps, speedMultiplier)
 
         // Drive both the status chips and the 3D showroom from _lampState (single source of truth)
         // so the WebView never runs a separate out-of-phase JS timer loop.
         _activeEffectPattern.value = null
 
-        if (steps.size == 1) {
-            val only = steps[0]
-            _lampState.value = LampVisualState(lamp0On = only.ch0, lamp1On = only.ch1)
+        if (timeline.isConstant) {
+            _lampState.value = EffectPlaybackTimeline.lampStateForBits(timeline.stateBits[0])
             effectJob = null
             return
         }
 
+        val cycleMs = timeline.cycleMs
+        val stateBits = timeline.stateBits
+        val endOffsets = timeline.endOffsetsMs
+        val count = stateBits.size
+
         if (anchorToFirstStep) {
-            val first = steps[0]
-            _lampState.value = LampVisualState(lamp0On = first.ch0, lamp1On = first.ch1)
+            _lampState.value = EffectPlaybackTimeline.lampStateForBits(stateBits[0])
         }
 
         effectJob = viewModelScope.launch(Dispatchers.Main.immediate, start = CoroutineStart.UNDISPATCHED) {
+            var index: Int
+            var cycleBaseMs: Long
+            var lastEmittedBits: Int
+
             if (anchorToFirstStep) {
-                delay(stepDurations[0].coerceAtLeast(1L))
-            }
-            while (isActive) {
+                index = 0
+                cycleBaseMs = originElapsedMs
+                lastEmittedBits = stateBits[0]
+                val firstWait = (cycleBaseMs + endOffsets[0] - SystemClock.elapsedRealtime()).coerceAtLeast(1L)
+                delay(firstWait)
+            } else {
                 val now = SystemClock.elapsedRealtime()
                 val elapsed = (now - originElapsedMs).coerceAtLeast(0L)
-                val posInCycle = elapsed % cycleMs
-                var stepEnd = 0L
-                var stepIndex = 0
-                for (i in stepDurations.indices) {
-                    stepEnd += stepDurations[i]
-                    if (posInCycle < stepEnd) {
-                        stepIndex = i
-                        break
+                val cycleNumber = elapsed / cycleMs
+                val posInCycle = elapsed - cycleNumber * cycleMs
+                cycleBaseMs = originElapsedMs + cycleNumber * cycleMs
+                index = timeline.findSegmentIndex(posInCycle)
+                val bits = stateBits[index]
+                _lampState.value = EffectPlaybackTimeline.lampStateForBits(bits)
+                lastEmittedBits = bits
+                val waitMs = (cycleBaseMs + endOffsets[index] - now).coerceAtLeast(1L)
+                delay(waitMs)
+            }
+
+            while (isActive) {
+                val now = SystemClock.elapsedRealtime()
+                var deadline = cycleBaseMs + endOffsets[index]
+                if (now >= deadline) {
+                    if (now - cycleBaseMs >= cycleMs * 2L) {
+                        val totalElapsed = (now - originElapsedMs).coerceAtLeast(0L)
+                        val cycleNumber = totalElapsed / cycleMs
+                        val posInCycle = totalElapsed - cycleNumber * cycleMs
+                        cycleBaseMs = originElapsedMs + cycleNumber * cycleMs
+                        index = timeline.findSegmentIndex(posInCycle)
+                        deadline = cycleBaseMs + endOffsets[index]
+                    } else {
+                        while (now >= deadline) {
+                            index++
+                            if (index >= count) {
+                                index = 0
+                                cycleBaseMs += cycleMs
+                            }
+                            deadline = cycleBaseMs + endOffsets[index]
+                        }
+                    }
+                    val bits = stateBits[index]
+                    if (bits != lastEmittedBits) {
+                        _lampState.value = EffectPlaybackTimeline.lampStateForBits(bits)
+                        lastEmittedBits = bits
                     }
                 }
-                val step = steps[stepIndex]
-                _lampState.value = LampVisualState(lamp0On = step.ch0, lamp1On = step.ch1)
-                val remaining = (stepEnd - posInCycle).coerceAtLeast(1L)
-                delay(remaining)
+                delay((deadline - now).coerceAtLeast(1L))
             }
         }
     }
@@ -1670,7 +1797,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             effectCommandJob?.cancel()
             val sessionId = ++effectSessionId
             val csv = withContext(Dispatchers.IO) {
-                effect.copy(steps = steps).toCsv(effectiveSpeed, swapChannels = s.settings.swapChannels)
+                EffectPlaybackTimeline.encodeStepsToCsv(steps, effectiveSpeed, swapChannels = s.settings.swapChannels)
             }
             if (deviceFxLoopActive) {
                 delay(70L)
@@ -1839,17 +1966,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val items = _uiState.value.composerItems
         if (items.isEmpty()) return
 
-        val hadActiveLoop = settledFromMusic || deviceFxLoopActive || musicEngine.state.value.isPlaying
+        var totalStepCount = 0
+        for (item in items) {
+            totalStepCount += item.effect.steps.size * item.safeRepeat
+            if (totalStepCount > 72) break
+        }
+
+        val wasMusicSession = isMusicSessionActive.value
+        val wasMusicActive = settledFromMusic || musicEngine.state.value.isPlaying
+        val hadActiveLoop = deviceFxLoopActive || wasMusicActive
+
+        if (totalStepCount <= 72) {
+            val flattened = ArrayList<EffectStep>(totalStepCount.coerceAtLeast(1))
+            for (item in items) {
+                val steps = item.scaledSteps
+                repeat(item.safeRepeat) {
+                    flattened.addAll(steps)
+                }
+            }
+            runEffect(
+                LightEffect(name = "__composer__", steps = flattened),
+                isPreview = false,
+                settledFromMusic = hadActiveLoop
+            )
+            return
+        }
+
         isMusicSessionActive.value = false
-        musicEngine.pause()
-        cancelMusicSendJob()
+        if (wasMusicActive || wasMusicSession) {
+            musicEngine.pause()
+            cancelMusicSendJob()
+        }
         speedSyncJob?.cancel()
         composerPlayJob?.cancel()
         effectJob?.cancel()
         effectJob = null
         _activeEffectPattern.value = null
-        val firstStep = items.first().scaledSteps.firstOrNull() ?: EffectStep(true, true, 500)
-        _lampState.value = LampVisualState(lamp0On = firstStep.ch0, lamp1On = firstStep.ch1)
         effectCommandJob?.cancel()
         val sessionId = ++effectSessionId
         val appliedSpeed = 1.0f
@@ -1863,24 +2015,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         composerPlayJob = viewModelScope.launch(Dispatchers.Default) {
-            val flattened = items.flatMap { item ->
-                val steps = item.scaledSteps
-                List(item.safeRepeat) { steps }.flatten()
-            }
-            if (!isActive || sessionId != effectSessionId) return@launch
-            if (flattened.size <= 72) {
-                withContext(Dispatchers.Main.immediate) {
-                    if (sessionId == effectSessionId) {
-                        runEffect(
-                            LightEffect(name = "__composer__", steps = flattened),
-                            isPreview = false,
-                            settledFromMusic = hadActiveLoop
-                        )
-                    }
-                }
-                return@launch
-            }
-
             // For very large sequences (>72 steps), stream each segment cleanly to stay well within ESP-07 HTTP GET limits.
             if (hadActiveLoop && !_uiState.value.demoMode) {
                 delay(80L)
@@ -1896,7 +2030,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     SystemClock.elapsedRealtime()
                 } else {
                     val res = withContext(Dispatchers.IO) {
-                        val csv = item.effect.copy(steps = steps).toCsv(
+                        val csv = EffectPlaybackTimeline.encodeStepsToCsv(
+                            steps = steps,
                             speedMultiplier = appliedSpeed,
                             swapChannels = s.swapChannels
                         )
@@ -1906,7 +2041,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (!res.ok) {
                         reportCommandOutcome(false)
                         deviceFxLoopActive = false
-                        _lampState.value = LampVisualState(lamp0On = false, lamp1On = false)
+                        _lampState.value = EffectPlaybackTimeline.lampStateForBits(0)
                         _uiState.update {
                             it.copy(
                                 activeEffectName = null,
@@ -1932,8 +2067,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
 
-                val segmentMs = (steps.sumOf { it.scaledDurationMs(appliedSpeed) }.toLong() * item.safeRepeat)
-                    .coerceAtLeast(40L)
+                val segmentCycleMs = EffectPlaybackTimeline.compile(steps, appliedSpeed).cycleMs
+                val segmentMs = (segmentCycleMs * item.safeRepeat).coerceAtLeast(40L)
                 val elapsed = (SystemClock.elapsedRealtime() - originMs).coerceAtLeast(0L)
                 delay((segmentMs - elapsed).coerceAtLeast(20L))
                 idx++
@@ -2217,12 +2352,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (clean.isEmpty()) return
         viewModelScope.launch {
             val newId = playlistRepo.createPlaylist(clean)
+            savedStateHandle[KEY_ACTIVE_PLAYLIST_ID] = newId
             isMusicSessionActive.value = false
             cancelMusicSendJob()
             musicEngine.stop()
             _uiState.update {
                 it.copy(
                     activePlaylistId = newId,
+                    playlist = emptyList(),
                     activeTrackIndex = -1,
                     searchQuery = "",
                     pendingMusicConflict = null,
@@ -2235,6 +2372,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun selectPlaylist(playlistId: Long) {
         val target = _uiState.value.playlists.firstOrNull { it.id == playlistId } ?: return
         if (_uiState.value.activePlaylistId == playlistId) return
+        savedStateHandle[KEY_ACTIVE_PLAYLIST_ID] = playlistId
         isMusicSessionActive.value = false
         cancelMusicSendJob()
         musicEngine.stop()
@@ -2265,11 +2403,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             cancelMusicSendJob()
             musicEngine.stop()
         }
+        savedStateHandle[KEY_ACTIVE_PLAYLIST_ID] = -1L
         viewModelScope.launch {
             playlistRepo.deletePlaylist(playlistId)
             _uiState.update {
                 it.copy(
                     activePlaylistId = -1L,
+                    playlist = it.demoTracks,
                     activeTrackIndex = -1,
                     pendingMusicConflict = null,
                     snackbarMessage = "پلی‌لیست حذف شد"
@@ -2282,28 +2422,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val curr = _uiState.value
         if (curr.activePlaylistId > 0L) return curr.activePlaylistId
         val existingUser = curr.playlists.firstOrNull { !it.isDemoPlaylist && it.id > 0L }
+            ?: playlistRepo.getAllPlaylistsOnce().firstOrNull { !it.isDemoPlaylist && it.id > 0L }
         if (existingUser != null) {
-            withContext(Dispatchers.Main) {
-                _uiState.update { it.copy(activePlaylistId = existingUser.id) }
-            }
             return existingUser.id
         }
-        val newId = playlistRepo.createPlaylist(suggestedName)
-        withContext(Dispatchers.Main) {
-            _uiState.update { it.copy(activePlaylistId = newId, activeTrackIndex = -1) }
-        }
-        return newId
+        return playlistRepo.createPlaylist(suggestedName)
     }
 
     fun loadPickedAudioFiles(uris: List<Uri>) {
         if (uris.isEmpty()) return
+        enterMusicSection()
         viewModelScope.launch(Dispatchers.IO) {
+            val previousPlaylistId = _uiState.value.activePlaylistId
             val targetId = ensureTargetUserPlaylistId("پلی‌لیست من")
             val pairs = uris.mapIndexed { idx, uri ->
-                val name = queryFileName(appContext, uri) ?: "آهنگ ${idx + 1}"
-                uri.toString() to name.substringBeforeLast('.')
+                val rawName = (queryFileName(appContext, uri) ?: "آهنگ ${idx + 1}")
+                    .substringAfterLast('/')
+                    .substringAfterLast(':')
+                    .trim()
+                val title = rawName.substringBeforeLast('.').ifBlank { rawName.ifBlank { "آهنگ ${idx + 1}" } }
+                uri.toString() to title
             }.sortedBy { it.second }
             playlistRepo.addTracks(targetId, pairs)
+            val savedLists = playlistRepo.getAllPlaylistsOnce()
             val queuedItems = pairs.mapIndexed { idx, (uriStr, title) ->
                 AudioTrackItem(
                     id = "pending_${System.currentTimeMillis()}_$idx",
@@ -2313,11 +2454,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             analysisQueue.enqueue(queuedItems, prioritizeFirst = true)
+            savedStateHandle[KEY_ACTIVE_PLAYLIST_ID] = targetId
+            savedStateHandle[KEY_ACTIVE_TAB] = MainTab.MUSIC.name
             withContext(Dispatchers.Main) {
-                _uiState.update {
-                    it.copy(
+                if (previousPlaylistId != targetId && (isMusicSessionActive.value || musicEngine.state.value.isPlaying)) {
+                    isMusicSessionActive.value = false
+                    cancelMusicSendJob()
+                    musicEngine.stop()
+                }
+                _uiState.update { state ->
+                    val merged = buildAllPlaylists(state.demoTracks, savedLists)
+                    val targetTracks = merged.firstOrNull { it.id == targetId }?.tracks ?: state.playlist
+                    val safeIndex = if (previousPlaylistId == targetId && state.activeTrackIndex in targetTracks.indices) {
+                        state.activeTrackIndex
+                    } else {
+                        -1
+                    }
+                    val nextDest = if (state.destination == AppDestination.MAIN || state.settings.onboardingDone) {
+                        savedStateHandle[KEY_IN_MAIN] = true
+                        AppDestination.MAIN
+                    } else {
+                        state.destination
+                    }
+                    state.copy(
+                        destination = nextDest,
+                        activeTab = MainTab.MUSIC,
+                        playlists = merged,
                         activePlaylistId = targetId,
+                        playlist = targetTracks,
+                        activeTrackIndex = safeIndex,
                         searchQuery = "",
+                        pendingMusicConflict = null,
                         snackbarMessage = "${pairs.size} آهنگ اضافه شد — تحلیل ریتم در پس‌زمینه شروع شد"
                     )
                 }
@@ -2325,42 +2492,125 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun loadPickedFolder(treeUri: Uri) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val audioExts = setOf("mp3", "m4a", "aac", "wav", "ogg", "oga", "opus", "flac", "weba")
-            val found = mutableListOf<Pair<String, String>>()
-            var folderTitle = "آهنگ‌های پوشه"
-            runCatching {
-                val docId = DocumentsContract.getTreeDocumentId(treeUri)
-                folderTitle = docId.substringAfterLast('/').substringAfterLast(':').ifBlank { "آهنگ‌های پوشه" }
-                val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
-                val projection = arrayOf(
-                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-                    DocumentsContract.Document.COLUMN_MIME_TYPE
-                )
-                appContext.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
-                    while (cursor.moveToNext()) {
-                        val childId = cursor.getString(0) ?: continue
-                        val name = cursor.getString(1) ?: continue
-                        val mime = cursor.getString(2) ?: ""
-                        if (mime == DocumentsContract.Document.MIME_TYPE_DIR) continue
-                        val ext = name.substringAfterLast('.', "").lowercase()
-                        if (mime.startsWith("audio/") || ext in audioExts) {
-                            val fileUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId)
-                            found.add(fileUri.toString() to name.substringBeforeLast('.'))
+    private fun scanAudioFilesInFolder(treeUri: Uri): Pair<String, List<Pair<String, String>>> {
+        val audioExts = setOf(
+            "mp3", "m4a", "aac", "wav", "ogg", "oga", "opus",
+            "flac", "weba", "wma", "amr", "aiff", "aif", "mka", "3gp"
+        )
+        val audioMimes = setOf("application/ogg", "application/x-flac")
+        val found = mutableListOf<Pair<String, String>>()
+        val seenUris = HashSet<String>()
+        var folderTitle = "آهنگ‌های پوشه"
+
+        if (treeUri.scheme == "file") {
+            val rootPath = treeUri.path
+            if (!rootPath.isNullOrBlank()) {
+                val rootDir = File(rootPath)
+                if (rootDir.exists() && rootDir.isDirectory) {
+                    folderTitle = rootDir.name.ifBlank { "آهنگ‌های پوشه" }
+                    val queue = ArrayDeque<File>()
+                    val visited = HashSet<String>()
+                    queue.addLast(rootDir)
+                    while (queue.isNotEmpty() && visited.size < 500 && found.size < 5000) {
+                        val dir = queue.removeFirst()
+                        val canonical = runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath)
+                        if (!visited.add(canonical)) continue
+                        val children = dir.listFiles() ?: continue
+                        for (child in children) {
+                            if (child.isDirectory) {
+                                queue.addLast(child)
+                            } else if (child.isFile) {
+                                val ext = child.extension.lowercase()
+                                if (ext in audioExts) {
+                                    val uriStr = Uri.fromFile(child).toString()
+                                    if (seenUris.add(uriStr)) {
+                                        val title = child.nameWithoutExtension.ifBlank { child.name }
+                                        found.add(uriStr to title)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
-            val sorted = found.sortedBy { it.second }
+            return folderTitle to found.sortedBy { it.second }
+        }
+
+        runCatching {
+            val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }
+                .getOrElse { DocumentsContract.getDocumentId(treeUri) }
+            folderTitle = rootDocId.substringAfterLast('/').substringAfterLast(':').ifBlank { "آهنگ‌های پوشه" }
+            val projection = arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE
+            )
+            val dirQueue = ArrayDeque<String>()
+            val visitedDirs = HashSet<String>()
+            dirQueue.addLast(rootDocId)
+
+            while (dirQueue.isNotEmpty() && visitedDirs.size < 500 && found.size < 5000) {
+                val currentDirId = dirQueue.removeFirst()
+                if (!visitedDirs.add(currentDirId)) continue
+                val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, currentDirId)
+                appContext.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                    val idCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                    val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                    val mimeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                    if (idCol < 0) return@use
+                    while (cursor.moveToNext() && found.size < 5000) {
+                        val childId = cursor.getString(idCol) ?: continue
+                        val rawName = if (nameCol >= 0) cursor.getString(nameCol) else null
+                        val name = rawName?.takeIf { it.isNotBlank() }
+                            ?: childId.substringAfterLast('/').substringAfterLast(':')
+                        val mime = if (mimeCol >= 0) cursor.getString(mimeCol) ?: "" else ""
+                        if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                            if (childId !in visitedDirs) {
+                                dirQueue.addLast(childId)
+                            }
+                            continue
+                        }
+                        val ext = name.substringAfterLast('.', "").lowercase()
+                        if (mime.startsWith("audio/") || mime in audioMimes || ext in audioExts) {
+                            val fileUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId)
+                            val uriStr = fileUri.toString()
+                            if (seenUris.add(uriStr)) {
+                                val title = name.substringBeforeLast('.').ifBlank { name }
+                                found.add(uriStr to title)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return folderTitle to found.sortedBy { it.second }
+    }
+
+    fun loadPickedFolder(treeUri: Uri) {
+        enterMusicSection()
+        viewModelScope.launch(Dispatchers.IO) {
+            val (folderTitle, sorted) = scanAudioFilesInFolder(treeUri)
             if (sorted.isEmpty()) {
                 withContext(Dispatchers.Main) {
-                    _uiState.update { it.copy(snackbarMessage = "آهنگی در این پوشه پیدا نشد") }
+                    _uiState.update { state ->
+                        val nextDest = if (state.destination == AppDestination.MAIN || state.settings.onboardingDone) {
+                            savedStateHandle[KEY_IN_MAIN] = true
+                            AppDestination.MAIN
+                        } else {
+                            state.destination
+                        }
+                        state.copy(
+                            destination = nextDest,
+                            activeTab = MainTab.MUSIC,
+                            snackbarMessage = "آهنگی در این پوشه پیدا نشد"
+                        )
+                    }
                 }
             } else {
+                val previousPlaylistId = _uiState.value.activePlaylistId
                 val targetId = ensureTargetUserPlaylistId(folderTitle)
                 playlistRepo.addTracks(targetId, sorted)
+                val savedLists = playlistRepo.getAllPlaylistsOnce()
                 val queuedItems = sorted.mapIndexed { idx, (uriStr, title) ->
                     AudioTrackItem(
                         id = "pending_dir_${System.currentTimeMillis()}_$idx",
@@ -2370,11 +2620,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 analysisQueue.enqueue(queuedItems, prioritizeFirst = true)
+                savedStateHandle[KEY_ACTIVE_PLAYLIST_ID] = targetId
+                savedStateHandle[KEY_ACTIVE_TAB] = MainTab.MUSIC.name
                 withContext(Dispatchers.Main) {
-                    _uiState.update {
-                        it.copy(
+                    if (previousPlaylistId != targetId && (isMusicSessionActive.value || musicEngine.state.value.isPlaying)) {
+                        isMusicSessionActive.value = false
+                        cancelMusicSendJob()
+                        musicEngine.stop()
+                    }
+                    _uiState.update { state ->
+                        val merged = buildAllPlaylists(state.demoTracks, savedLists)
+                        val targetTracks = merged.firstOrNull { it.id == targetId }?.tracks ?: state.playlist
+                        val safeIndex = if (previousPlaylistId == targetId && state.activeTrackIndex in targetTracks.indices) {
+                            state.activeTrackIndex
+                        } else {
+                            -1
+                        }
+                        val nextDest = if (state.destination == AppDestination.MAIN || state.settings.onboardingDone) {
+                            savedStateHandle[KEY_IN_MAIN] = true
+                            AppDestination.MAIN
+                        } else {
+                            state.destination
+                        }
+                        state.copy(
+                            destination = nextDest,
+                            activeTab = MainTab.MUSIC,
+                            playlists = merged,
                             activePlaylistId = targetId,
+                            playlist = targetTracks,
+                            activeTrackIndex = safeIndex,
                             searchQuery = "",
+                            pendingMusicConflict = null,
                             snackbarMessage = "${sorted.size} آهنگ از پوشه اضافه شد — تحلیل ریتم در پس‌زمینه شروع شد"
                         )
                     }
@@ -2465,6 +2741,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun restoreDemoPlaylist() {
+        savedStateHandle[KEY_ACTIVE_PLAYLIST_ID] = -1L
         viewModelScope.launch {
             val demos = DemoBeatGenerator.ensureDemoTracks(appContext)
             isMusicSessionActive.value = false
@@ -3030,7 +3307,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     effectCommandJob?.cancel()
                     val effectSpeed = speedForEffect(activeEffect, isPreview = activeName == "__preview__")
                     effectCommandJob = viewModelScope.launch(Dispatchers.IO) {
-                        val csv = activeEffect.copy(steps = steps).toCsv(
+                        val csv = EffectPlaybackTimeline.encodeStepsToCsv(
+                            steps = steps,
                             speedMultiplier = effectSpeed,
                             swapChannels = newSwap
                         )

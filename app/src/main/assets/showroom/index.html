@@ -2743,6 +2743,48 @@ function syncGroundLightCoords(rig) {
   _lastCamPos.set(1e9, 1e9, 1e9);
 }
 
+let _ulCoolCol = null, _ulHotCol = null, _ulSigBoost = 3.4, _ulEnvBoost = 1.0;
+let _ulDoOcc = false, _ulOccluders = null, _ulDt = 0.016, _ulAnyFlareSettling = false;
+let _ulLastModel = null, _ulLastEnv = '', _ulLastSigCol = '';
+let _ulLastCamX = 1e9, _ulLastCamY = 1e9, _ulLastCamZ = 1e9;
+let _ulL = { low: -1, high: -1, drl: -1, fog: -1, tail: -1, brake: -1, rev: -1, sigFL: -1, sigFR: -1, sigML: -1, sigMR: -1, sigMrL: -1, sigMrR: -1, sigRL: -1, sigRR: -1 };
+function _applySigMat(mat, lvl) {
+  _cTmp.copy(_ulCoolCol).lerp(_ulHotCol, lvl);
+  mat.color.copy(_cTmp).multiplyScalar(lvl * _ulSigBoost);
+  mat.opacity = Math.min(1, lvl * 0.96);
+}
+function _updateFlareList(list, level, colHex, hdrMult, scaleBoost) {
+  const sb = scaleBoost === undefined ? 1 : scaleBoost;
+  for (let i = 0; i < list.length; i++) {
+    const f = list[i];
+    if (level <= 0.005) { f.mat.opacity = 0; f.sprite.visible = false; continue; }
+    f.sprite.getWorldPosition(_wPos);
+    _toCam.subVectors(_camPos, _wPos);
+    const dist = _toCam.length();
+    if (dist < 0.05) { f.mat.opacity = 0; f.sprite.visible = false; continue; }
+    _toCam.multiplyScalar(1 / dist);
+    const rawDot = _toCam.dot(f.dir);
+    if (rawDot <= 0.05) { f.mat.opacity = 0; f.sprite.visible = false; f.vis = 0; continue; }
+    if (_ulDoOcc && _ulOccluders && _ulOccluders.length) {
+      _rayDir.copy(_toCam).negate();
+      _ray.set(_camPos, _rayDir);
+      _ray.near = 0.05;
+      _ray.far = Math.max(0.05, dist - 0.11);
+      f.occTarget = _ray.intersectObjects(_ulOccluders, false).length > 0 ? 0 : 1;
+    }
+    f.vis = approach(f.vis, f.occTarget, 26, 36, _ulDt);
+    if (Math.abs(f.vis - f.occTarget) > 0.002) _ulAnyFlareSettling = true;
+    const t = Math.min(1, (rawDot - 0.05) / 0.95);
+    const ang = Math.pow(t, 1.55);
+    const op = Math.min(1, level * ang * f.vis * _ulEnvBoost * 0.88);
+    f.sprite.visible = op > 0.008;
+    f.mat.opacity = op;
+    f.mat.color.setHex(colHex).multiplyScalar(1.0 + level * hdrMult * t);
+    const sc = f.baseScale * (0.78 + 0.36 * level * (0.55 + 0.45 * t)) * sb;
+    f.sprite.scale.set(sc * 1.24, sc, 1);
+  }
+}
+
 function updateLights(now, dt) {
   let tDrl = state.headMode >= 1 ? 1 : 0;
   let tLow = state.headMode >= 2 ? 1 : 0;
@@ -2805,30 +2847,55 @@ function updateLights(now, dt) {
 
   if (!current) return;
 
+  camera.getWorldPosition(_camPos);
+  const camDirty = Math.abs(_camPos.x - _ulLastCamX) + Math.abs(_camPos.y - _ulLastCamY) + Math.abs(_camPos.z - _ulLastCamZ) > 0.0005;
+  const levelsUnchanged = (
+    current === _ulLastModel &&
+    state.env === _ulLastEnv &&
+    state.signalColor === _ulLastSigCol &&
+    !camDirty &&
+    !_ulAnyFlareSettling &&
+    state.wheelSpeed <= 0.01 &&
+    lv.low === _ulL.low && lv.high === _ulL.high && lv.drl === _ulL.drl &&
+    lv.fog === _ulL.fog && lv.tail === _ulL.tail && lv.brake === _ulL.brake && lv.rev === _ulL.rev &&
+    lv.sigFrontL === _ulL.sigFL && lv.sigFrontR === _ulL.sigFR &&
+    lv.sigFenderL === _ulL.sigML && lv.sigFenderR === _ulL.sigMR &&
+    lv.sigMirrorL === _ulL.sigMrL && lv.sigMirrorR === _ulL.sigMrR &&
+    lv.sigRearL === _ulL.sigRL && lv.sigRearR === _ulL.sigRR
+  );
+  if (levelsUnchanged) return;
+
+  _ulLastModel = current;
+  _ulLastEnv = state.env;
+  _ulLastSigCol = state.signalColor;
+  _ulLastCamX = _camPos.x; _ulLastCamY = _camPos.y; _ulLastCamZ = _camPos.z;
+  _ulL.low = lv.low; _ulL.high = lv.high; _ulL.drl = lv.drl;
+  _ulL.fog = lv.fog; _ulL.tail = lv.tail; _ulL.brake = lv.brake; _ulL.rev = lv.rev;
+  _ulL.sigFL = lv.sigFrontL; _ulL.sigFR = lv.sigFrontR;
+  _ulL.sigML = lv.sigFenderL; _ulL.sigMR = lv.sigFenderR;
+  _ulL.sigMrL = lv.sigMirrorL; _ulL.sigMrR = lv.sigMirrorR;
+  _ulL.sigRL = lv.sigRearL; _ulL.sigRR = lv.sigRearR;
+
   const isNight = state.env === 'night';
   const isSunset = state.env === 'sunset';
   const envBoost = isNight ? 1.0 : (isSunset ? 0.84 : 0.56);
   const coneBoost = isNight ? 1.0 : (isSunset ? 0.52 : 0.14);
   const { lMats, bulbMats, flares, beamMats, cfg, occluders } = current;
   const isWhiteSig = state.signalColor === 'white';
-  const coolCol = isWhiteSig ? _cWhiteCool : _cAmberCool;
-  const hotCol = isWhiteSig ? _cWhiteHot : _cAmberHot;
-  const sigBoost = isWhiteSig ? 4.2 : 3.4;
+  _ulCoolCol = isWhiteSig ? _cWhiteCool : _cAmberCool;
+  _ulHotCol = isWhiteSig ? _cWhiteHot : _cAmberHot;
+  _ulSigBoost = isWhiteSig ? 4.2 : 3.4;
+  _ulEnvBoost = envBoost;
 
   // --- Layer 1: HDR Emissive Recessed Reflector Overlays ---
-  const applySigMat = (mat, lvl) => {
-    _cTmp.copy(coolCol).lerp(hotCol, lvl);
-    mat.color.copy(_cTmp).multiplyScalar(lvl * sigBoost);
-    mat.opacity = Math.min(1, lvl * 0.96);
-  };
-  applySigMat(lMats.sigFrontL,  lv.sigFrontL);
-  applySigMat(lMats.sigFrontR,  lv.sigFrontR);
-  applySigMat(lMats.sigFenderL, lv.sigFenderL);
-  applySigMat(lMats.sigFenderR, lv.sigFenderR);
-  applySigMat(lMats.sigMirrorL, lv.sigMirrorL);
-  applySigMat(lMats.sigMirrorR, lv.sigMirrorR);
-  applySigMat(lMats.sigRearL,   lv.sigRearL);
-  applySigMat(lMats.sigRearR,   lv.sigRearR);
+  _applySigMat(lMats.sigFrontL,  lv.sigFrontL);
+  _applySigMat(lMats.sigFrontR,  lv.sigFrontR);
+  _applySigMat(lMats.sigFenderL, lv.sigFenderL);
+  _applySigMat(lMats.sigFenderR, lv.sigFenderR);
+  _applySigMat(lMats.sigMirrorL, lv.sigMirrorL);
+  _applySigMat(lMats.sigMirrorR, lv.sigMirrorR);
+  _applySigMat(lMats.sigRearL,   lv.sigRearL);
+  _applySigMat(lMats.sigRearR,   lv.sigRearR);
 
   if (lMats.rearSigL) {
     lMats.rearSigL.color.copy(lMats.sigRearL.color);
@@ -2885,7 +2952,6 @@ function updateLights(now, dt) {
   bulbMats.sigRearR.uniforms.uPower.value   = lv.sigRearR * sigBulbMult;
 
   // --- Layer 2: Physically Occluded, Tight Optical Lens Flares (throttled raycast) ---
-  camera.getWorldPosition(_camPos);
   const camMoved = _camPos.distanceToSquared(_lastCamPos) > 0.04;
   const doOccCheck = camMoved && (now - _lastOccCheckMs > 260);
   if (doOccCheck) {
@@ -2893,52 +2959,27 @@ function updateLights(now, dt) {
     _lastCamPos.copy(_camPos);
     _lastOccCheckMs = now;
   }
-  const updateFlareList = (list, level, colHex, hdrMult, scaleBoost = 1) => {
-    for (let i = 0; i < list.length; i++) {
-      const f = list[i];
-      if (level <= 0.005) { f.mat.opacity = 0; f.sprite.visible = false; continue; }
-      f.sprite.getWorldPosition(_wPos);
-      _toCam.subVectors(_camPos, _wPos);
-      const dist = _toCam.length();
-      if (dist < 0.05) { f.mat.opacity = 0; f.sprite.visible = false; continue; }
-      _toCam.multiplyScalar(1 / dist);
-      const rawDot = _toCam.dot(f.dir);
-      if (rawDot <= 0.05) { f.mat.opacity = 0; f.sprite.visible = false; f.vis = 0; continue; }
-      if (doOccCheck && occluders && occluders.length) {
-        _rayDir.copy(_toCam).negate();
-        _ray.set(_camPos, _rayDir);
-        _ray.near = 0.05;
-        _ray.far = Math.max(0.05, dist - 0.11);
-        f.occTarget = _ray.intersectObjects(occluders, false).length > 0 ? 0 : 1;
-      }
-      f.vis = approach(f.vis, f.occTarget, 26, 36, dt);
-      const t = Math.min(1, (rawDot - 0.05) / 0.95);
-      const ang = Math.pow(t, 1.55);
-      const op = Math.min(1, level * ang * f.vis * envBoost * 0.88);
-      f.sprite.visible = op > 0.008;
-      f.mat.opacity = op;
-      f.mat.color.setHex(colHex).multiplyScalar(1.0 + level * hdrMult * t);
-      const sc = f.baseScale * (0.78 + 0.36 * level * (0.55 + 0.45 * t)) * scaleBoost;
-      f.sprite.scale.set(sc * 1.24, sc, 1);
-    }
-  };
+  _ulDoOcc = doOccCheck;
+  _ulOccluders = occluders;
+  _ulDt = dt;
+  _ulAnyFlareSettling = false;
   const sigFlareHex = isWhiteSig ? 0xf4f9ff : 0xffd500;
-  updateFlareList(flares.low,    lowGlow,   0xe8f4ff, 1.25);
-  updateFlareList(flares.high,   lv.high,   0xdff2ff, 2.35, 1.12);
-  updateFlareList(flares.drl,    lv.drl,    0xe6f8ff, 0.85);
-  updateFlareList(flares.fog,    lv.fog,    0xffe6b3, 1.2);
-  updateFlareList(flares.tail,   sepB ? Math.min(1, lv.tail * 0.55 + lv.brake * 0.25) : Math.min(1, lv.tail * 0.45 + lv.brake * 0.92), 0xff1c22, (!sepB && lv.brake > 0.1) ? 1.7 : 0.72);
-  updateFlareList(flares.brake,  lv.brake,  0xff161e, 1.85, 1.06);
-  updateFlareList(flares.brake3, lv.brake,  0xff141c, 1.5);
-  updateFlareList(flares.rev,    lv.rev,    0xf0f6ff, 1.05);
-  updateFlareList(flares.sigFrontL,  lv.sigFrontL,  sigFlareHex, 1.35);
-  updateFlareList(flares.sigFrontR,  lv.sigFrontR,  sigFlareHex, 1.35);
-  updateFlareList(flares.sigFenderL, lv.sigFenderL, sigFlareHex, 1.35);
-  updateFlareList(flares.sigFenderR, lv.sigFenderR, sigFlareHex, 1.35);
-  updateFlareList(flares.sigMirrorL, lv.sigMirrorL, sigFlareHex, 1.35);
-  updateFlareList(flares.sigMirrorR, lv.sigMirrorR, sigFlareHex, 1.35);
-  updateFlareList(flares.sigRearL,   lv.sigRearL,   sigFlareHex, 1.35);
-  updateFlareList(flares.sigRearR,   lv.sigRearR,   sigFlareHex, 1.35);
+  _updateFlareList(flares.low,    lowGlow,   0xe8f4ff, 1.25);
+  _updateFlareList(flares.high,   lv.high,   0xdff2ff, 2.35, 1.12);
+  _updateFlareList(flares.drl,    lv.drl,    0xe6f8ff, 0.85);
+  _updateFlareList(flares.fog,    lv.fog,    0xffe6b3, 1.2);
+  _updateFlareList(flares.tail,   sepB ? Math.min(1, lv.tail * 0.55 + lv.brake * 0.25) : Math.min(1, lv.tail * 0.45 + lv.brake * 0.92), 0xff1c22, (!sepB && lv.brake > 0.1) ? 1.7 : 0.72);
+  _updateFlareList(flares.brake,  lv.brake,  0xff161e, 1.85, 1.06);
+  _updateFlareList(flares.brake3, lv.brake,  0xff141c, 1.5);
+  _updateFlareList(flares.rev,    lv.rev,    0xf0f6ff, 1.05);
+  _updateFlareList(flares.sigFrontL,  lv.sigFrontL,  sigFlareHex, 1.35);
+  _updateFlareList(flares.sigFrontR,  lv.sigFrontR,  sigFlareHex, 1.35);
+  _updateFlareList(flares.sigFenderL, lv.sigFenderL, sigFlareHex, 1.35);
+  _updateFlareList(flares.sigFenderR, lv.sigFenderR, sigFlareHex, 1.35);
+  _updateFlareList(flares.sigMirrorL, lv.sigMirrorL, sigFlareHex, 1.35);
+  _updateFlareList(flares.sigMirrorR, lv.sigMirrorR, sigFlareHex, 1.35);
+  _updateFlareList(flares.sigRearL,   lv.sigRearL,   sigFlareHex, 1.35);
+  _updateFlareList(flares.sigRearR,   lv.sigRearR,   sigFlareHex, 1.35);
 
   // --- Layer 3: Dual-Layer Volumetric Light Cones ---
   beamMats.lowCore.uniforms.uIntensity.value  = lv.low  * coneBoost;

@@ -6,12 +6,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 
 class PlaylistRepository(private val dao: PlaylistDao) {
     val playlists: Flow<List<MusicPlaylist>> =
         dao.getAllPlaylistsWithTracks()
             .map { list -> list.map { it.toDomain() } }
             .flowOn(Dispatchers.Default)
+
+    suspend fun getAllPlaylistsOnce(): List<MusicPlaylist> = withContext(Dispatchers.IO) {
+        dao.getAllPlaylistsWithTracksOnce().map { it.toDomain() }
+    }
 
     suspend fun createPlaylist(name: String): Long {
         return dao.insertPlaylist(PlaylistEntity(name = name.trim()))

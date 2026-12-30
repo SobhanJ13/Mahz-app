@@ -72,9 +72,10 @@ class ExampleUnitTest {
     @Test
     fun presetCatalogHasRichUniqueEffects() {
         val presets = PresetEffects.builtIn
-        assertEquals(39, presets.size)
+        assertEquals(59, presets.size)
         assertEquals(presets.size, presets.map { it.id }.distinct().size)
         assertEquals(presets.size, presets.map { it.name }.distinct().size)
+        assertEquals(presets.size, presets.map { it.steps }.distinct().size)
         val requiredSignatureNames = listOf(
             "اختصاصی Mahz",
             "سلطان جاده",

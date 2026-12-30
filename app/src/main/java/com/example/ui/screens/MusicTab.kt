@@ -146,6 +146,9 @@ fun MusicTab(
     onClearPlaylist: () -> Unit,
     onPickFiles: (List<android.net.Uri>) -> Unit,
     onPickFolder: (android.net.Uri) -> Unit,
+    onLaunchPickFiles: (() -> Unit)? = null,
+    onLaunchPickFolder: (() -> Unit)? = null,
+    onPickerError: ((String) -> Unit)? = null,
     onRestoreDemoBeats: () -> Unit,
     onPlayTrack: (Int) -> Unit,
     onRemoveTrack: (Int) -> Unit,
@@ -180,6 +183,23 @@ fun MusicTab(
 
     val multiFilesLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments(),
+        onResult = { uris ->
+            if (uris.isNotEmpty()) {
+                uris.forEach { uri ->
+                    runCatching {
+                        context.contentResolver.takePersistableUriPermission(
+                            uri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        )
+                    }
+                }
+                onPickFiles(uris)
+            }
+        }
+    )
+
+    val multiFilesFallbackLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetMultipleContents(),
         onResult = { uris ->
             if (uris.isNotEmpty()) {
                 uris.forEach { uri ->
@@ -374,7 +394,14 @@ fun MusicTab(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedButton(
-                        onClick = { folderLauncher.launch(null) },
+                        onClick = {
+                            if (onLaunchPickFolder != null) {
+                                onLaunchPickFolder()
+                            } else {
+                                runCatching { folderLauncher.launch(null) }
+                                    .onFailure { onPickerError?.invoke("باز کردن انتخابگر پوشه ممکن نشد") }
+                            }
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .minimumInteractiveComponentSize()
@@ -386,7 +413,21 @@ fun MusicTab(
                         Text("افزودن پوشه", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     OutlinedButton(
-                        onClick = { multiFilesLauncher.launch(arrayOf("audio/*")) },
+                        onClick = {
+                            if (onLaunchPickFiles != null) {
+                                onLaunchPickFiles()
+                            } else {
+                                runCatching {
+                                    multiFilesLauncher.launch(arrayOf("audio/*", "application/ogg", "application/x-flac"))
+                                }.onFailure {
+                                    runCatching {
+                                        multiFilesFallbackLauncher.launch("audio/*")
+                                    }.onFailure {
+                                        onPickerError?.invoke("باز کردن انتخابگر آهنگ ممکن نشد")
+                                    }
+                                }
+                            }
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .minimumInteractiveComponentSize()

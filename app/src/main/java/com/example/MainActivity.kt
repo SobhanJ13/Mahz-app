@@ -1,6 +1,7 @@
 package com.example
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -218,6 +219,80 @@ private fun MahzRootApp(
     val notifPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { }
+
+    val musicFilesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+        onResult = { uris ->
+            if (uris.isNotEmpty()) {
+                uris.forEach { uri ->
+                    runCatching {
+                        context.contentResolver.takePersistableUriPermission(
+                            uri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        )
+                    }
+                }
+                viewModel.enterMusicSection()
+                viewModel.loadPickedAudioFiles(uris)
+            }
+        }
+    )
+
+    val musicFilesFallbackLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetMultipleContents(),
+        onResult = { uris ->
+            if (uris.isNotEmpty()) {
+                uris.forEach { uri ->
+                    runCatching {
+                        context.contentResolver.takePersistableUriPermission(
+                            uri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        )
+                    }
+                }
+                viewModel.enterMusicSection()
+                viewModel.loadPickedAudioFiles(uris)
+            }
+        }
+    )
+
+    val musicFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree(),
+        onResult = { uri ->
+            if (uri != null) {
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                }
+                viewModel.enterMusicSection()
+                viewModel.loadPickedFolder(uri)
+            }
+        }
+    )
+
+    val launchPickMusicFiles: () -> Unit = {
+        viewModel.enterMusicSection()
+        runCatching {
+            musicFilesLauncher.launch(arrayOf("audio/*", "application/ogg", "application/x-flac"))
+        }.onFailure {
+            runCatching {
+                musicFilesFallbackLauncher.launch("audio/*")
+            }.onFailure {
+                viewModel.showPickerError("باز کردن انتخابگر آهنگ ممکن نشد")
+            }
+        }
+    }
+
+    val launchPickMusicFolder: () -> Unit = {
+        viewModel.enterMusicSection()
+        runCatching {
+            musicFolderLauncher.launch(null)
+        }.onFailure {
+            viewModel.showPickerError("باز کردن انتخابگر پوشه ممکن نشد")
+        }
+    }
 
     val isAnyPlaybackActive = isMusicPlayingForPerm ||
         (uiState.destination == AppDestination.MAIN &&
@@ -488,7 +563,9 @@ private fun MahzRootApp(
                                     uiState = uiState,
                                     viewModel = viewModel,
                                     isShowroomFullscreen = isCarMainFullscreen,
-                                    onToggleShowroomFullscreen = { isShowroomFullscreen = !isShowroomFullscreen }
+                                    onToggleShowroomFullscreen = { isShowroomFullscreen = !isShowroomFullscreen },
+                                    onLaunchPickMusicFiles = launchPickMusicFiles,
+                                    onLaunchPickMusicFolder = launchPickMusicFolder
                                 )
 
                                 AppDestination.SPLASH,
@@ -739,7 +816,9 @@ private fun MainDashboardContent(
     uiState: MainUiState,
     viewModel: MainViewModel,
     isShowroomFullscreen: Boolean,
-    onToggleShowroomFullscreen: () -> Unit
+    onToggleShowroomFullscreen: () -> Unit,
+    onLaunchPickMusicFiles: () -> Unit,
+    onLaunchPickMusicFolder: () -> Unit
 ) {
     val density = LocalDensity.current
     val imeInsets = WindowInsets.ime
@@ -844,6 +923,9 @@ private fun MainDashboardContent(
                             onClearPlaylist = viewModel::clearActivePlaylist,
                             onPickFiles = viewModel::loadPickedAudioFiles,
                             onPickFolder = viewModel::loadPickedFolder,
+                            onLaunchPickFiles = onLaunchPickMusicFiles,
+                            onLaunchPickFolder = onLaunchPickMusicFolder,
+                            onPickerError = viewModel::showPickerError,
                             onRestoreDemoBeats = viewModel::restoreDemoPlaylist,
                             onPlayTrack = viewModel::playTrackAt,
                             onRemoveTrack = viewModel::removeTrackFromPlaylist,

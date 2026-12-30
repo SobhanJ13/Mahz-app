@@ -13,6 +13,10 @@ interface PlaylistDao {
     @Query("SELECT * FROM playlists ORDER BY createdAt ASC")
     fun getAllPlaylistsWithTracks(): Flow<List<PlaylistWithTracks>>
 
+    @Transaction
+    @Query("SELECT * FROM playlists ORDER BY createdAt ASC")
+    suspend fun getAllPlaylistsWithTracksOnce(): List<PlaylistWithTracks>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPlaylist(playlist: PlaylistEntity): Long
 

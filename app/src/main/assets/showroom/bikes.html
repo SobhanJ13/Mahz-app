@@ -1069,8 +1069,22 @@ function evalKitLamps(now) {
   return { l: last.c0, r: last.c1, fast: pat.fastSnap };
 }
 
+function _isBikeFlashActive(now, pad) {
+  const seq = state.flashSeq;
+  for (let i = 0; i < seq.length; i++) {
+    const pair = seq[i];
+    if (now >= pair[0] && now <= pair[1] + pad) return true;
+  }
+  return false;
+}
+function _setEmissiveList(arr, val) {
+  for (let i = 0; i < arr.length; i++) arr[i].emissiveIntensity = val;
+}
+let _bkLastModel = null, _bkLastMode = -1, _bkLastDay = -1, _bkLastBrake = false;
+let _bkLastH = -1, _bkLastT = -1, _bkLastFL = -1, _bkLastFR = -1, _bkLastRL = -1, _bkLastRR = -1;
+
 function updateLights(now, dt) {
-  const flashing = state.flashSeq.some(([a, b]) => now >= a && now <= b);
+  const flashing = _isBikeFlashActive(now, 0);
   let mode = flashing ? 3 : state.headMode;
   if (showAnim) {
     const t = showAnim.t;
@@ -1094,6 +1108,20 @@ function updateLights(now, dt) {
   state.lvSigRL = (kit.l && state.sigRearL)  ? 1 : 0;
   state.lvSigRR = (kit.r && state.sigRearR)  ? 1 : 0;
 
+  if (
+    current === _bkLastModel && mode === _bkLastMode && day === _bkLastDay &&
+    state.brakeOn === _bkLastBrake &&
+    state.lvHead === _bkLastH && state.lvTail === _bkLastT &&
+    state.lvSigFL === _bkLastFL && state.lvSigFR === _bkLastFR &&
+    state.lvSigRL === _bkLastRL && state.lvSigRR === _bkLastRR
+  ) {
+    return;
+  }
+  _bkLastModel = current; _bkLastMode = mode; _bkLastDay = day; _bkLastBrake = state.brakeOn;
+  _bkLastH = state.lvHead; _bkLastT = state.lvTail;
+  _bkLastFL = state.lvSigFL; _bkLastFR = state.lvSigFR;
+  _bkLastRL = state.lvSigRL; _bkLastRR = state.lvSigRR;
+
   headMat.opacity = mode === 0 ? 0 : (mode === 1 ? 0.72 : 1.0) * Math.min(1, state.lvHead * 1.15);
   haloHeadMat.opacity = [0, 0.28, 0.62, 0.68][mode] || 0;
   haloHiMat.opacity = [0, 0, 0.55, 0.96][mode] || 0;
@@ -1110,10 +1138,12 @@ function updateLights(now, dt) {
   if (rig) {
     rig.beams.visible = vol > 0.005;
     if (rig.beams.visible) {
-      rig.beams.children.forEach((b, i) => {
+      const ch = rig.beams.children;
+      for (let i = 0; i < ch.length; i++) {
+        const b = ch[i];
         b.visible = !rig.cfg.real || i === 1 || mode >= 2;
         b.rotation.x = hi && !(rig.cfg.real && i === 1) ? 0.02 : 0.11;
-      });
+      }
     }
   }
 
@@ -1149,12 +1179,12 @@ function updateLights(now, dt) {
   );
 
   if (current && current.lamps) {
-    current.lamps.head.forEach(m => { m.emissiveIntensity = [0, 0.5, 1.25, 1.35][mode] || 0; });
-    current.lamps.headHi.forEach(m => { m.emissiveIntensity = [0, 0, 1.15, 2.4][mode] || 0; });
-    current.lamps.sigFL.forEach(m => { m.emissiveIntensity = state.lvSigFL * 1.9; });
-    current.lamps.sigFR.forEach(m => { m.emissiveIntensity = state.lvSigFR * 1.9; });
-    current.lamps.sigRL.forEach(m => { m.emissiveIntensity = state.lvSigRL * 1.9; });
-    current.lamps.sigRR.forEach(m => { m.emissiveIntensity = state.lvSigRR * 1.9; });
+    _setEmissiveList(current.lamps.head, [0, 0.5, 1.25, 1.35][mode] || 0);
+    _setEmissiveList(current.lamps.headHi, [0, 0, 1.15, 2.4][mode] || 0);
+    _setEmissiveList(current.lamps.sigFL, state.lvSigFL * 1.9);
+    _setEmissiveList(current.lamps.sigFR, state.lvSigFR * 1.9);
+    _setEmissiveList(current.lamps.sigRL, state.lvSigRL * 1.9);
+    _setEmissiveList(current.lamps.sigRR, state.lvSigRR * 1.9);
   }
 }
 
@@ -1430,7 +1460,7 @@ function tick() {
     Math.abs(state.lvSigRL - prevRL) + Math.abs(state.lvSigRR - prevRR) +
     Math.abs(state.lvHead - prevH) + Math.abs(state.lvTail - prevT)
   ) > 0.001;
-  const flashActive = state.flashSeq.some(([a, b]) => now >= a && now <= b + 80);
+  const flashActive = _isBikeFlashActive(now, 80);
   if (current && (showAnim || camAnim || controls.autoRotate || camMoved || lightsMoved || flashActive || state.fxPattern || dirtyFrames > 0)) {
     prevCamX = camera.position.x; prevCamY = camera.position.y; prevCamZ = camera.position.z;
     if (dirtyFrames > 0) dirtyFrames--;

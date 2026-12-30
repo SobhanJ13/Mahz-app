@@ -439,7 +439,7 @@ private fun ShowroomWebView(
                             val key = (if (l0) 1 else 0) or (if (l1) 2 else 0)
                             if (key != lastPushedLampKey) {
                                 lastPushedLampKey = key
-                                webViewRef?.evaluateJavascript("window.mahzSetKitLamps($l0, $l1);", null)
+                                webViewRef?.evaluateJavascript(KIT_LAMP_JS[key], null)
                             }
                         },
                         onError = { _, msg ->
@@ -599,7 +599,7 @@ private fun ShowroomWebView(
             val key = (if (lamps.lamp0On) 1 else 0) or (if (lamps.lamp1On) 2 else 0)
             if (key != lastPushedLampKey) {
                 lastPushedLampKey = key
-                webView.evaluateJavascript("window.mahzSetKitLamps(${lamps.lamp0On}, ${lamps.lamp1On});", null)
+                webView.evaluateJavascript(KIT_LAMP_JS[key], null)
             }
         }
     }
@@ -613,7 +613,7 @@ private fun ShowroomWebView(
             val key = (if (lamp0On) 1 else 0) or (if (lamp1On) 2 else 0)
             if (key != lastPushedLampKey) {
                 lastPushedLampKey = key
-                webView.evaluateJavascript("window.mahzSetKitLamps($lamp0On, $lamp1On);", null)
+                webView.evaluateJavascript(KIT_LAMP_JS[key], null)
             }
         }
     }
@@ -724,3 +724,10 @@ private fun guessAssetMimeType(path: String): String = when {
     path.endsWith(".png", ignoreCase = true) -> "image/png"
     else -> "application/octet-stream"
 }
+
+private val KIT_LAMP_JS = arrayOf(
+    "window.mahzSetKitLamps(false,false);",
+    "window.mahzSetKitLamps(true,false);",
+    "window.mahzSetKitLamps(false,true);",
+    "window.mahzSetKitLamps(true,true);"
+)
